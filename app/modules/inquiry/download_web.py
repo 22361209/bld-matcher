@@ -10,6 +10,7 @@ from flask import flash, jsonify, redirect, request, send_file, url_for
 from app.config import OUTPUT_DIR
 from app.helpers import (
     clean_original_filename,
+    download_name,
     result_output_path,
     unique_prefixed_path,
     user_file_label,
@@ -262,7 +263,8 @@ def register(app) -> None:
                     "skipped": skipped,
                     "quote_no": quote_no,
                     "quotes_url": quotes_url,
-                    **workbook_download_link(output_path),
+                    "download_url": url_for("download", name=download_name(output_path)),
+                    "download_filename": output_path.name,
                 }
             )
         flash(f"已写入 {written} 条报价记录（跳过 {skipped} 条未命中或无单价行）。", "success")
