@@ -15,6 +15,7 @@ from tests.web_app_test_base import (
 class TestWebInquiryExport(WebAppTestBase):
     def test_download_only_link_preserves_each_export_and_its_filename(self):
         from openpyxl import Workbook, load_workbook
+        from werkzeug.http import parse_options_header
         from app.modules.products.persistence import upsert_product
 
         with self.web.connect(self.web.DB_PATH) as conn:
@@ -53,7 +54,9 @@ class TestWebInquiryExport(WebAppTestBase):
         for url, price_heading in zip(exports, ("含税单价", "不含税单价")):
             with self.client.get(url) as attachment:
                 self.assertEqual(attachment.status_code, 200)
-                self.assertIn("attachment;", attachment.headers["Content-Disposition"])
+                disposition, options = parse_options_header(attachment.headers["Content-Disposition"])
+                self.assertEqual(disposition, "attachment")
+                self.assertEqual(options["filename"], filename)
                 workbook = load_workbook(io.BytesIO(attachment.get_data()))
                 self.assertIn(price_heading, [cell.value for cell in workbook.active[1]])
                 workbook.close()
@@ -61,6 +64,12 @@ class TestWebInquiryExport(WebAppTestBase):
         history = self.client.get("/history-files", query_string={"history_q": filename}).get_json()
         self.assertEqual({row["download_url"] for row in history["rows"]}, set(exports))
         self.assertEqual({row["operator"] for row in history["rows"]}, {"007"})
+        page = self.client.get("/", query_string={"history_q": filename}).get_data(as_text=True)
+        for url in exports:
+            links = re.findall(rf'(<a\b[^>]* href="{re.escape(url)}"[^>]*>)([^<]+)</a>', page)
+            self.assertCountEqual([text for _, text in links], [filename, "下载"])
+            for tag, _ in links:
+                self.assertNotIn("data-save-quote-excel", tag)
         self.assertEqual(self.web.app.test_client().get(exports[0]).status_code, 302)
 
         missing = self.client.post("/match/download", data={}, headers=headers)

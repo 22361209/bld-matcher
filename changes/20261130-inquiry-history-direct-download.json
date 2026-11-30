@@ -1,0 +1,9 @@
+{
+  "date": "2026-11-30",
+  "version": "unreleased",
+  "title": "询价处理页直接下载历史文件",
+  "entries": [
+    "展开历史报价文件或按关键词搜索后，点击文件名或同一行的「下载」即可直接下载所选的原文件。"
+  ],
+  "impact": {"data": "none", "api": "compatible", "operations": "quick-update"}
+}
