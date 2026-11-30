@@ -249,6 +249,39 @@ class SharedMaterialBOMTests(unittest.TestCase):
             self.assertEqual(MaterialBOM(conn).production()["W2"][0]["assembly_qty"], 2)
             self.assertEqual(conn.execute("SELECT count(*) FROM bom_removed_links").fetchone()[0], 0)
 
+    def test_sync_replaces_relationship_for_same_legacy_source_only_when_selected(self):
+        from app.modules.business_sync.infrastructure import BusinessSyncRepository
+        from app.modules.materials.bom_common import link_id
+
+        self.legacy("W", "KA1")
+        migrate_rows(self.conn)
+        self.create("KA2", "主板", "冲压件", spec="3.5*416*126", pieces=4)
+        self.conn.commit()
+        source = BusinessSyncRepository(self.root / "test.sqlite3")
+        target_path = self.root / "target.sqlite3"
+        target = BusinessSyncRepository(target_path)
+        backup = self.root / "backup.sqlite3"
+
+        def apply_package(name, selected_conflicts):
+            package = source.export(output_path=self.root / name, selected=("materials",), actor="test")
+            preview = target.preview(package)
+            target.apply(package, backup_path=backup, actor="test",
+                         expected_token=preview["token"], selected_conflicts=selected_conflicts)
+            return preview["summary"]["bom_links"]["counts"]
+
+        apply_package("before.tar.gz", {})
+        old_id, new_id = link_id("W", "KA1"), link_id("W", "KA2")
+        self.conn.execute("UPDATE bom_links SET sync_id=?, child=? WHERE sync_id=?", (new_id, "KA2", old_id))
+        self.conn.commit()
+
+        self.assertEqual(apply_package("moved.tar.gz", {})["conflict"], 1)
+        with connect(target_path) as conn:
+            self.assertEqual([r[0] for r in conn.execute("SELECT sync_id FROM bom_links")], [old_id])
+        self.assertEqual(apply_package("selected.tar.gz", {"bom_links": {new_id}})["conflict"], 1)
+        with connect(target_path) as conn:
+            self.assertEqual([r[0] for r in conn.execute("SELECT sync_id FROM bom_links")], [new_id])
+        self.assertEqual(apply_package("repeat.tar.gz", {})["unchanged"], 1)
+
     def test_v16_packages_remain_compatible_without_overriding_a_removal(self):
         from app.modules.business_sync.infrastructure import BusinessSyncRepository
         self.create("W", "焊接总成", "焊接件")

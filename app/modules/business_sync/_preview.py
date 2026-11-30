@@ -10,6 +10,7 @@ from app.modules.products.catalog_language import CATALOG_FIELDS
 
 from ._comparison import (
     MATERIAL_IDENTITY_CONFLICT,
+    bom_origin_matches,
     check_archived_material_changes,
     all_comparison_fields,
     package_digest,
@@ -81,6 +82,7 @@ def _preview_package(
             local_rows = connection.execute(f"SELECT * FROM {table}").fetchall()
             local = {str(row[identity]): row for row in local_rows}
             material_matches = legacy_material_matches(local, syncable_rows, material_sources) if key == "materials" else None
+            bom_matches = bom_origin_matches(local_rows, syncable_rows) if key == "bom_links" else {}
             counts = {
                 "new": 0,
                 "updated": 0,
@@ -101,6 +103,7 @@ def _preview_package(
                     incoming,
                     record_columns,
                     material_matches,
+                    bom_matches,
                 )
                 counts[row_status] += 1
                 if row_status == "conflict":

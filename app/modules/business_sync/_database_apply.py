@@ -13,6 +13,7 @@ from app.platform.sync_identity import stable_sync_id
 
 from ._comparison import (
     MATERIAL_IDENTITY_CONFLICT,
+    bom_origin_matches,
     check_archived_material_changes,
     columns,
     package_digest,
@@ -286,6 +287,7 @@ def _apply_package(
             local_rows = connection.execute(f"SELECT * FROM {table}").fetchall()
             local = {str(row[identity]): row for row in local_rows}
             material_matches = legacy_material_matches(local, syncable_rows, material_sources) if key == "materials" else None
+            bom_matches = bom_origin_matches(local_rows, syncable_rows) if key == "bom_links" else {}
             counts = {
                 "new": 0,
                 "updated": 0,
@@ -302,6 +304,7 @@ def _apply_package(
                     incoming,
                     record_columns,
                     material_matches,
+                    bom_matches,
                 )
                 selected_conflict = (
                     row_status == "conflict"
@@ -314,7 +317,14 @@ def _apply_package(
                 counts[row_status] += 1
                 if row_status in {"unchanged", "conflict"}:
                     continue
-                if selected_conflict and local_row is not None and str(local_row[identity]) != str(incoming[identity]):
+                if selected_conflict and str(incoming[identity]) in bom_matches:
+                    previous_id = bom_matches[str(incoming[identity])]["sync_id"]
+                    # Other historical sources may still own the previous relationship.
+                    if connection.execute("SELECT 1 FROM bom_source_aliases WHERE relation = ?", (previous_id,)).fetchone():
+                        connection.execute("UPDATE bom_links SET origin = NULL WHERE sync_id = ?", (previous_id,))
+                    else:
+                        connection.execute("DELETE FROM bom_links WHERE sync_id = ?", (previous_id,))
+                elif selected_conflict and local_row is not None and str(local_row[identity]) != str(incoming[identity]):
                     assignments = ", ".join(f"{column} = ?" for column in write_columns)
                     connection.execute(
                         f"UPDATE {table} SET {assignments} WHERE id = ?",

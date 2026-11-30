@@ -54,6 +54,12 @@
       {% else %}<p>本账号可比较此数据包。确认导入需要维护权限（{{ import_denied_labels|join('、') }}）。</p>{% endif %}
     </div>
     {% if can_import %}<div class="command-actions">
+      {% for info in preview.summary.values() if info.conflicts|rejectattr('selectable', 'sameas', false)|first %}
+        {% if loop.first %}
+          <button type="button" class="linear-button subtle" data-bulk-action="keep-current" data-bulk-scope="form">冲突全部保留本机</button>
+          <button type="button" class="linear-button subtle" data-bulk-action="use-package" data-bulk-scope="form">冲突全部使用数据包</button>
+        {% endif %}
+      {% endfor %}
       <button class="linear-button primary" type="submit">确认按所选规则导入</button>
     </div>{% endif %}
   </section>
@@ -120,9 +126,9 @@
       {% endif %}
       <div class="import-preview-dataset-tools">
         <input data-search-shortcut aria-keyshortcuts="Shift+f" type="search" class="import-preview-search" data-dataset="{{ key }}" placeholder="搜索 {{ info.label }}...">
-        {% if can_import and info.conflicts and key != 'costing' %}
-          <button type="button" class="linear-button subtle" data-bulk-action="keep-current" data-dataset="{{ key }}">全部保留当前端</button>
-          <button type="button" class="linear-button subtle" data-bulk-action="use-package" data-dataset="{{ key }}">全部使用数据包</button>
+        {% if can_import and info.conflicts|rejectattr('selectable', 'sameas', false)|first %}
+          <button type="button" class="linear-button subtle" data-bulk-action="keep-current" data-dataset="{{ key }}">本类别冲突保留本机</button>
+          <button type="button" class="linear-button subtle" data-bulk-action="use-package" data-dataset="{{ key }}">本类别冲突使用数据包</button>
         {% endif %}
       </div>
 
