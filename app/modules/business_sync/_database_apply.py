@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from datetime import datetime
 from pathlib import Path
+from typing import cast
 
 from app.database import connect
 from app.modules.costing.business_sync import apply_costing, current_stamping_source_ids
@@ -13,6 +14,7 @@ from app.platform.sync_identity import stable_sync_id
 
 from ._comparison import (
     MATERIAL_IDENTITY_CONFLICT,
+    bom_origin_matches,
     check_archived_material_changes,
     columns,
     package_digest,
@@ -23,6 +25,7 @@ from ._comparison import (
     syncable_incoming_rows,
     unresolved_customers,
 )
+from ._date_changes import Selection, apply_deletions
 from ._package_archive import Manifest, PackageReader, Payload
 from ._package_snapshot import prepared_package
 from ._schema import DATASETS, LOCAL_MEDIA_COLUMNS, MEDIA_DATASETS
@@ -205,6 +208,8 @@ def _apply_package(
     include_images: bool,
     include_material_drawings: bool,
     deactivate_local_only: bool,
+    selected_deletions: Selection,
+    permitted_deletions: Collection[str],
     content: tuple[Manifest, Payload],
     normalized_incoming_fn: IncomingNormalizer = normalized_incoming,
     media_copy_fn: MediaCopy,
@@ -218,6 +223,9 @@ def _apply_package(
 ) -> dict[str, dict[str, int]]:
     initial_digest = package_digest(package_path)
     manifest, payload = content
+    date_changes = cast(dict | None, manifest.get("date_changes"))
+    if date_changes is not None and deactivate_local_only:
+        raise ValueError("日期业务包不能停用包外产品。")
     if "development" in payload and not allow_development:
         raise ValueError("没有开发资料编辑及文件访问权限。")
     if "costing" in payload and not allow_costing:
@@ -275,7 +283,7 @@ def _apply_package(
                 result[key], development_verification = apply_aggregates(connection, package_path, incoming_rows, development_file_dir, selected_conflicts.get(key, set()), development_changes)
                 continue
             table, identity, _label = DATASETS[key]
-            syncable_rows, ignored_inactive = syncable_incoming_rows(key, incoming_rows)
+            syncable_rows, ignored_inactive = syncable_incoming_rows(key, incoming_rows, include_inactive=date_changes is not None)
             record_columns = columns(connection, table)
             write_columns = [
                 column for column in record_columns if column not in LOCAL_MEDIA_COLUMNS.get(key, set())
@@ -286,6 +294,7 @@ def _apply_package(
             local_rows = connection.execute(f"SELECT * FROM {table}").fetchall()
             local = {str(row[identity]): row for row in local_rows}
             material_matches = legacy_material_matches(local, syncable_rows, material_sources) if key == "materials" else None
+            bom_matches = bom_origin_matches(local_rows, syncable_rows) if key == "bom_links" else {}
             counts = {
                 "new": 0,
                 "updated": 0,
@@ -302,6 +311,7 @@ def _apply_package(
                     incoming,
                     record_columns,
                     material_matches,
+                    bom_matches,
                 )
                 selected_conflict = (
                     row_status == "conflict"
@@ -314,7 +324,14 @@ def _apply_package(
                 counts[row_status] += 1
                 if row_status in {"unchanged", "conflict"}:
                     continue
-                if selected_conflict and local_row is not None and str(local_row[identity]) != str(incoming[identity]):
+                if selected_conflict and str(incoming[identity]) in bom_matches:
+                    previous_id = bom_matches[str(incoming[identity])]["sync_id"]
+                    # Other historical sources may still own the previous relationship.
+                    if connection.execute("SELECT 1 FROM bom_source_aliases WHERE relation = ?", (previous_id,)).fetchone():
+                        connection.execute("UPDATE bom_links SET origin = NULL WHERE sync_id = ?", (previous_id,))
+                    else:
+                        connection.execute("DELETE FROM bom_links WHERE sync_id = ?", (previous_id,))
+                elif selected_conflict and local_row is not None and str(local_row[identity]) != str(incoming[identity]):
                     assignments = ", ".join(f"{column} = ?" for column in write_columns)
                     connection.execute(
                         f"UPDATE {table} SET {assignments} WHERE id = ?",
@@ -376,6 +393,9 @@ def _apply_package(
                 preexisting_quote_ids=preexisting_quote_ids,
                 imported_quote_ids=imported_quote_ids,
             )
+        for key, count in apply_deletions(connection, database_path, date_changes["deletions"] if date_changes else [],
+                                          selected_deletions, permitted_deletions, actor).items():
+            result[key]["deleted"] = count
         log_event(
             connection,
             "导入业务数据包",
@@ -384,6 +404,7 @@ def _apply_package(
             "；".join(
                 f"{DATASETS[key][2]}新增 {counts['new']}、更新 {counts['updated']}、冲突 {counts['conflict']}"
                 + (f"、忽略禁用 {counts['ignored_inactive']}" if counts["ignored_inactive"] else "")
+                + (f"、删除 {counts['deleted']}" if counts.get("deleted") else "")
                 for key, counts in result.items()
             ),
             actor=actor,

@@ -28,10 +28,14 @@ def changed(
     incoming: dict[str, object],
     record_columns: list[str],
 ) -> bool:
+    ignored = LOCAL_MEDIA_COLUMNS.get(key, set())
+    if key == "products":
+        # Importing images advances the local timestamp without changing catalog fields.
+        ignored = ignored | {"updated_at", "created_at"}
     return local is None or any(
         local[column] != incoming.get(column)
         for column in record_columns
-        if column not in LOCAL_MEDIA_COLUMNS.get(key, set())
+        if column not in ignored
     )
 
 
@@ -160,6 +164,21 @@ def equivalent_without_sync(
     return all(local[column] == incoming.get(column) for column in record_columns if column not in ignored)
 
 
+def bom_origin_matches(
+    local_rows: list[sqlite3.Row], incoming_rows: list[dict[str, object]],
+) -> dict[str, sqlite3.Row]:
+    """Match a legacy source whose assembly relationship has a different sync ID."""
+    incoming_ids = {row["sync_id"] for row in incoming_rows}
+    local_by_origin = {
+        row["origin"]: row for row in local_rows
+        if row["origin"] is not None and row["sync_id"] not in incoming_ids
+    }
+    return {
+        str(row["sync_id"]): local_by_origin[row["origin"]]
+        for row in incoming_rows if row["origin"] in local_by_origin
+    }
+
+
 def incoming_status(
     key: str,
     local: dict[str, sqlite3.Row],
@@ -167,6 +186,7 @@ def incoming_status(
     incoming: dict[str, object],
     record_columns: list[str],
     material_matches: MaterialIdentityMatches | None,
+    bom_matches: dict[str, sqlite3.Row],
 ) -> tuple[str, sqlite3.Row | None, bool]:
     identity = DATASETS[key][1]
     local_row = local.get(str(incoming[identity]))
@@ -174,6 +194,9 @@ def incoming_status(
         incoming.update(catalog_values(incoming, dict(local_row) if local_row else {}))
     if key == "tubes":
         normalize_synced_tube(incoming, dict(local_row) if local_row is not None else None)
+    bom_match = bom_matches.get(str(incoming[identity]))
+    if bom_match is not None:
+        return "conflict", bom_match, False
     candidate = None
     if local_row is None and key == "quotes":
         match = quote_match_key(incoming)
@@ -266,10 +289,12 @@ def normalized_incoming(key: str, incoming: object) -> dict[str, object]:
 def syncable_incoming_rows(
     key: str,
     incoming_rows: list[dict[str, object]],
+    *,
+    include_inactive: bool = False,
 ) -> tuple[list[dict[str, object]], int]:
     """Exclude disabled products from cross-device business synchronization."""
 
-    if key != "products":
+    if key != "products" or include_inactive:
         return incoming_rows, 0
     syncable = [row for row in incoming_rows if row.get("active") not in (0, False, "0")]
     return syncable, len(incoming_rows) - len(syncable)

@@ -1384,6 +1384,55 @@ def _rename_material_plate_codes(conn: sqlite3.Connection) -> None:
     migrate_plate_codes(conn)
 
 
+def _track_business_date_changes(conn: sqlite3.Connection) -> None:
+    conn.execute("""
+        CREATE TABLE business_date_changes (
+            dataset TEXT NOT NULL, identity TEXT NOT NULL,
+            changed_at TEXT NOT NULL, added_at TEXT, deleted INTEGER NOT NULL CHECK (deleted IN (0, 1)),
+            PRIMARY KEY (dataset, identity)
+        )
+    """)
+    conn.execute("CREATE INDEX idx_business_date_changes_date ON business_date_changes(dataset, changed_at)")
+    for dataset, table, identity in (
+        ("products", "products", "bld_no"), ("customers", "customers", "sync_id"),
+        ("quotes", "quote_records", "sync_id"), ("tubes", "tube_items", "code"),
+    ):
+        if identity not in _columns(conn, table):
+            continue
+        timestamp = "strftime('%Y-%m-%d %H:%M:%f', 'now', 'localtime')"
+        for event in ("INSERT", "UPDATE"):
+            added_at = timestamp if event == "INSERT" else (
+                f"CASE WHEN OLD.{identity} <> NEW.{identity} THEN {timestamp} END"
+            )
+            conn.execute(f"""
+                CREATE TRIGGER business_date_{dataset}_{event.lower()} AFTER {event} ON {table}
+                WHEN NEW.{identity} <> ''
+                BEGIN
+                    INSERT INTO business_date_changes VALUES ('{dataset}', NEW.{identity},
+                        {timestamp}, {added_at}, 0)
+                    ON CONFLICT(dataset, identity) DO UPDATE SET
+                        changed_at=excluded.changed_at,
+                        added_at=COALESCE(excluded.added_at, business_date_changes.added_at),
+                        deleted=0;
+                END
+            """)
+        if dataset in {"products", "quotes"}:
+            for suffix, event, guard in (
+                ("delete", "DELETE", f"OLD.{identity} <> ''"),
+                ("rekey", f"UPDATE OF {identity}", f"OLD.{identity} <> '' AND OLD.{identity} <> NEW.{identity}"),
+            ):
+                conn.execute(f"""
+                    CREATE TRIGGER business_date_{dataset}_{suffix} AFTER {event} ON {table}
+                    WHEN {guard}
+                    BEGIN
+                        INSERT INTO business_date_changes VALUES ('{dataset}', OLD.{identity},
+                            {timestamp}, NULL, 1)
+                        ON CONFLICT(dataset, identity) DO UPDATE SET
+                            changed_at=excluded.changed_at, added_at=NULL, deleted=1;
+                    END
+                """)
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     ("001_audit_log_actor", _add_audit_actor),
     ("002_product_price_and_image", _add_product_price_and_image),
@@ -1439,6 +1488,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     ("052_material_bom_removals", _install_material_bom_removals),
     ("053_material_bom_parent_model", _add_material_bom_parent_model),
     ("054_material_plate_codes", _rename_material_plate_codes),
+    ("055_business_date_changes", _track_business_date_changes),
 )
 
 

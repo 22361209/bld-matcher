@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import sqlite3
 import tarfile
+from collections.abc import Collection
 from pathlib import Path
 from typing import IO
+
+from ._date_changes import DateRange, Selection
 
 from ._comparison import media_summary, normalized_incoming
 from ._database_apply import resolve_quote_customers
@@ -57,6 +60,7 @@ class BusinessSyncRepository:
         include_drawings: bool = False,
         include_images: bool = False,
         include_material_drawings: bool = False,
+        date_range: DateRange | None = None,
     ) -> Path:
         if "development" in selected and not self.allow_development:
             raise ValueError("没有开发资料及文件访问权限。")
@@ -66,6 +70,7 @@ class BusinessSyncRepository:
             self.database_path,
             output_path=output_path,
             selected=selected,
+            date_range=date_range,
             actor=actor,
             include_drawings=include_drawings,
             include_images=include_images,
@@ -85,12 +90,13 @@ class BusinessSyncRepository:
 
     package_datasets = staticmethod(package_datasets)
 
-    def preview(self, package_path: Path) -> dict[str, object]:
+    def preview(self, package_path: Path, *, permitted_deletions: Collection[str] = ()) -> dict[str, object]:
         return preview_package(
             self.database_path,
             package_path,
             read_package_fn=self.read,
             normalized_incoming_fn=self._normalized_incoming,
+            permitted_deletions=permitted_deletions,
             media_summary_fn=self._media_summary,
             development_file_dir=self.development_file_dir,
             allow_development=self.allow_development,
@@ -126,6 +132,8 @@ class BusinessSyncRepository:
         include_images: bool = False,
         include_material_drawings: bool = False,
         deactivate_local_only: bool = False,
+        selected_deletions: Selection | None = None,
+        permitted_deletions: Collection[str] = (),
     ) -> dict[str, dict[str, int]]:
         return apply_package(
             self.database_path,
@@ -139,6 +147,8 @@ class BusinessSyncRepository:
             include_images=include_images,
             include_material_drawings=include_material_drawings,
             deactivate_local_only=deactivate_local_only,
+            selected_deletions=selected_deletions or {},
+            permitted_deletions=permitted_deletions,
             read_package_fn=self.read,
             normalized_incoming_fn=self._normalized_incoming,
             media_copy_fn=self._copy_requested_media,

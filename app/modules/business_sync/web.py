@@ -15,7 +15,8 @@ from app.locks import ImportLockError, import_lock
 from app.modules.costing.domain import CostingValidationError
 from app.security import actor_name, permission_required
 
-from .access import can_access_package, costing_access, development_access, permitted_datasets
+from .access import can_access_package, costing_access, development_access, permitted_datasets, permitted_deletions
+from ._schema import DATE_DATASETS, DELETION_PERMISSIONS
 from .infrastructure import DATASETS, PACKAGE_SUFFIX, BusinessSyncRepository
 from .service import BusinessSyncService
 
@@ -56,12 +57,12 @@ def _uploaded_path() -> Path | None:
     return path if root in path.parents and path.is_file() and path.name.endswith(PACKAGE_SUFFIX) else None
 
 
-def _selected_conflicts() -> dict[str, set[str]]:
-    selected = {key: set() for key in DATASETS}
-    for value in request.form.getlist("use_package"):
+def _selected_actions(field: str, datasets: dict) -> dict[str, set[str]]:
+    selected: dict[str, set[str]] = {}
+    for value in request.form.getlist(field):
         key, separator, identity = value.partition(":")
-        if separator and key in DATASETS and identity:
-            selected[key].add(identity)
+        if separator and key in datasets and identity:
+            selected.setdefault(key, set()).add(identity)
     return selected
 
 
@@ -80,7 +81,7 @@ def register(app) -> None:
     @app.get("/business-data-sync")
     @permission_required("sync_product_data")
     def business_data_sync():
-        return render_template("business_data_sync.html", datasets=permitted_datasets(), preview=None)
+        return render_template("business_data_sync.html", datasets=permitted_datasets(), date_datasets=DATE_DATASETS, preview=None)
 
     @app.post("/business-data-sync/export")
     @permission_required("sync_product_data")
@@ -93,11 +94,15 @@ def register(app) -> None:
             return redirect(url_for("business_data_sync"))
         export_id = f"{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}-{uuid4().hex[:8]}"
         path = user_output_dir() / f"business-data-{user_file_label()}-{export_id}{PACKAGE_SUFFIX}"
+        date_range = None
+        if request.form.get("export_mode") == "date":
+            date_range = (request.form.get("date_start", ""), request.form.get("date_end", ""))
         try:
             return send_file(
                 _service().export(
                     output_path=path,
                     selected=selected,
+                    date_range=date_range,
                     include_drawings=request.form.get("include_drawings") == "1",
                     include_images=request.form.get("include_images") == "1",
                     include_material_drawings=request.form.get("include_material_drawings") == "1",
@@ -107,6 +112,9 @@ def register(app) -> None:
             )
         except CostingValidationError as exc:
             flash(exc.message, "error")
+            return redirect(url_for("business_data_sync"))
+        except ValueError as exc:
+            flash(str(exc), "error")
             return redirect(url_for("business_data_sync"))
         except Exception:
             logger.exception("Business data package export failed")
@@ -124,7 +132,7 @@ def register(app) -> None:
         file.save(path)
         try:
             _authorize_package(path)
-            preview = _service().preview(path)
+            preview = _service().preview(path, permitted_deletions=permitted_deletions())
         except HTTPException:
             raise
         except ValueError as exc:
@@ -136,7 +144,7 @@ def register(app) -> None:
             return redirect(url_for("business_data_sync"))
         writable = permitted_datasets(write=True)
         return render_template(
-            "business_data_sync.html", datasets=permitted_datasets(), preview={**preview, "package_path": str(path)},
+            "business_data_sync.html", datasets=permitted_datasets(), date_datasets=DATE_DATASETS, preview={**preview, "package_path": str(path)},
             import_denied_labels=[DATASETS[key][2] for key in cast(dict, preview["summary"]) if key not in writable],
         )
 
@@ -156,7 +164,9 @@ def register(app) -> None:
                     backup_path=DATA_DIR / "local-backups" / f"before-business-sync-{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}.sqlite3",
                     actor=actor,
                     expected_token=request.form.get("preview_token", ""),
-                    selected_conflicts=_selected_conflicts(),
+                    selected_conflicts=_selected_actions("use_package", DATASETS),
+                    selected_deletions=_selected_actions("use_deletion", DELETION_PERMISSIONS),
+                    permitted_deletions=permitted_deletions(),
                     customer_mappings=_customer_mappings(),
                     include_drawings=request.form.get("include_drawings") == "1",
                     include_images=request.form.get("include_images") == "1",
@@ -180,6 +190,7 @@ def register(app) -> None:
             + "；".join(
                 f"{DATASETS[key][2]}新增 {value['new']}、更新 {value['updated']}、冲突 {value['conflict']}"
                 + (f"、忽略禁用 {value['ignored_inactive']}" if value["ignored_inactive"] else "")
+                + (f"、删除 {value['deleted']}" if value.get("deleted") else "")
                 for key, value in result.items()
             ),
             "success",

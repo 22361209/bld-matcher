@@ -1,0 +1,174 @@
+from __future__ import annotations
+
+import io
+import re
+from datetime import date
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from app.database import connect
+from app.modules.business_sync.infrastructure import BusinessSyncRepository
+from tests.web_app_test_base import WebAppTestBase
+
+
+class BusinessSyncDateChangesTest(unittest.TestCase):
+    def setUp(self):
+        workspace = TemporaryDirectory()
+        self.addCleanup(workspace.cleanup)
+        self.root = Path(workspace.name)
+        self.source = self.root / "source.sqlite3"
+        self.target = self.root / "target.sqlite3"
+        self.today = date.today().isoformat()
+        with connect(self.source) as connection:
+            connection.executemany(
+                "INSERT INTO products (bld_no, created_at, updated_at) VALUES (?, '2020-01-01', '2020-01-01')",
+                [("CHANGED",), ("DELETED",), ("OUTSIDE",)],
+            )
+            connection.execute("DELETE FROM business_date_changes")
+            connection.execute("UPDATE products SET series='FORD', active=0 WHERE bld_no='CHANGED'")
+            connection.execute("DELETE FROM products WHERE bld_no='DELETED'")
+            connection.execute("INSERT INTO products (bld_no, created_at, updated_at) VALUES ('ADDED', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)")
+        with connect(self.target) as connection:
+            connection.executemany("INSERT INTO products (bld_no, created_at, updated_at) VALUES (?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)", [("DELETED",), ("LOCAL",)])
+        self.repo = BusinessSyncRepository(self.target)
+
+    def package(self, selected=("products",)):
+        return BusinessSyncRepository(self.source).export(
+            output_path=self.root / "changes.tar.gz", actor="test", selected=selected,
+            date_range=(self.today, self.today),
+        )
+
+    def apply(self, package, preview, **options):
+        return self.repo.apply(
+            package, backup_path=self.root / "backup.sqlite3", actor="test",
+            expected_token=preview["token"], selected_conflicts={}, **options,
+        )
+
+    def test_exports_latest_changes_and_deletes_only_after_separate_confirmation(self):
+        package = self.package()
+        manifest, payload = self.repo.read(package)
+        self.assertEqual(manifest["version"], 20)
+        self.assertEqual(
+            [(row["bld_no"], row["change_kind"]) for row in payload["products"]],
+            [("ADDED", "added"), ("CHANGED", "modified")],
+        )
+        preview = self.repo.preview(package, permitted_deletions={"products"})
+        self.assertEqual([row["identity"] for row in preview["deletions"]], ["DELETED"])
+        self.assertTrue(preview["deletions"][0]["selectable"])
+        self.assertNotIn("local_only", preview["summary"]["products"]["counts"])
+        self.apply(package, preview, permitted_deletions={"products"})
+        with connect(self.target) as connection:
+            self.assertEqual([r[0] for r in connection.execute("SELECT bld_no FROM products ORDER BY bld_no")],
+                             ["ADDED", "CHANGED", "DELETED", "LOCAL"])
+            self.assertEqual(connection.execute("SELECT active FROM products WHERE bld_no='CHANGED'").fetchone()[0], 0)
+
+        preview = self.repo.preview(package, permitted_deletions={"products"})
+        result = self.apply(package, preview, selected_deletions={"products": {"DELETED"}},
+                            permitted_deletions={"products"})
+        self.assertEqual(result["products"]["deleted"], 1)
+        repeated = self.repo.preview(package, permitted_deletions={"products"})
+        self.assertFalse(repeated["deletions"][0]["selectable"])
+        self.assertEqual(repeated["summary"]["products"]["counts"]["unchanged"], 2)
+        with connect(self.target) as connection:
+            self.assertEqual([r[0] for r in connection.execute("SELECT bld_no FROM products ORDER BY bld_no")],
+                             ["ADDED", "CHANGED", "LOCAL"])
+
+    def test_delete_permissions_and_scope_are_checked_on_apply(self):
+        package = self.package()
+        preview = self.repo.preview(package)
+        self.assertFalse(preview["deletions"][0]["selectable"])
+        with self.assertRaisesRegex(ValueError, "无删除权限"):
+            self.apply(package, preview, selected_deletions={"products": {"DELETED"}})
+        with self.assertRaisesRegex(ValueError, "删除选择无效"):
+            self.apply(package, preview, selected_deletions={"products": {"LOCAL"}},
+                       permitted_deletions={"products"})
+        with self.assertRaisesRegex(ValueError, "不能停用包外产品"):
+            self.apply(package, preview, deactivate_local_only=True)
+        with connect(self.target) as connection:
+            self.assertEqual(connection.execute("SELECT count(*) FROM products").fetchone()[0], 2)
+            connection.execute("UPDATE products SET series='FORD' WHERE bld_no='DELETED'")
+        with self.assertRaisesRegex(ValueError, "重新上传预览"):
+            self.apply(package, preview, selected_deletions={"products": {"DELETED"}},
+                       permitted_deletions={"products"})
+
+    def test_confirmed_quote_removal_reuses_quote_cleanup(self):
+        for path in (self.source, self.target):
+            with connect(path) as connection:
+                quote_id = connection.execute("""
+                    INSERT INTO quote_records (sync_id, customer_name, product_model, currency, quote_date, created_at, updated_at)
+                    VALUES ('quote-sync-key', 'CLIENT', 'MODEL', 'CNY', '2020-01-01', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                """).lastrowid
+                connection.execute("""
+                    INSERT INTO quote_record_revisions (quote_id, before_json, after_json, created_at)
+                    VALUES (?, '{}', '{}', CURRENT_TIMESTAMP)
+                """, (quote_id,))
+                if path == self.source:
+                    connection.execute("DELETE FROM quote_records WHERE id=?", (quote_id,))
+        package = self.package(("quotes",))
+        preview = self.repo.preview(package, permitted_deletions={"quotes"})
+        result = self.apply(package, preview, selected_deletions={"quotes": {"quote-sync-key"}},
+                            permitted_deletions={"quotes"})
+        self.assertEqual(result["quotes"]["deleted"], 1)
+        with connect(self.target) as connection:
+            self.assertEqual(connection.execute("SELECT count(*) FROM quote_records").fetchone()[0], 0)
+            self.assertEqual(connection.execute("SELECT count(*) FROM quote_record_revisions").fetchone()[0], 0)
+
+    def test_existing_rows_use_stored_dates_without_fabricating_deletions(self):
+        path = self.root / "legacy-date.tar.gz"
+        BusinessSyncRepository(self.source).export(
+            output_path=path, actor="test", selected=("products",), date_range=("2020-01-01", "2020-01-01"),
+        )
+        manifest, payload = self.repo.read(path)
+        self.assertEqual([(r["bld_no"], r["change_kind"]) for r in payload["products"]], [("OUTSIDE", "added")])
+        self.assertEqual(manifest["date_changes"]["deletions"], [])
+
+    def test_can_export_an_empty_day_and_rejects_reversed_range(self):
+        repository = BusinessSyncRepository(self.source)
+        path = self.root / "past.tar.gz"
+        package = repository.export(
+            output_path=path, actor="test", selected=("customers", "products", "quotes", "tubes"),
+            date_range=("2021-01-01", "2021-01-01"),
+        )
+        manifest, payload = repository.read(package)
+        self.assertEqual(manifest["date_changes"]["deletions"], [])
+        self.assertTrue(all(not rows for rows in payload.values()))
+        with self.assertRaisesRegex(ValueError, "起始日期不能晚于"):
+            repository.export(output_path=path, actor="test", selected=("products",),
+                              date_range=("2021-01-02", "2021-01-01"))
+
+
+class BusinessSyncDateChangesWebTest(WebAppTestBase):
+    def test_date_export_and_delete_preview_use_the_normal_sync_routes(self):
+        self.login()
+        with connect(self.root / "other.sqlite3") as connection:
+            connection.execute("INSERT INTO products (bld_no, created_at, updated_at) VALUES ('REMOVE-ME', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)")
+            connection.execute("DELETE FROM products WHERE bld_no='REMOVE-ME'")
+        with connect(self.web.DB_PATH) as connection:
+            connection.execute("INSERT INTO products (bld_no, created_at, updated_at) VALUES ('REMOVE-ME', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)")
+        today = date.today().isoformat()
+        exported = BusinessSyncRepository(self.root / "other.sqlite3").export(
+            output_path=self.root / "date.tar.gz", selected=("products",), actor="test",
+            date_range=(today, today),
+        )
+        page = self.client.get("/business-data-sync").get_data(as_text=True)
+        self.assertIn("按日期导出变更", page)
+        self.assertIn('name="date_start"', page)
+        download = self.client.post("/business-data-sync/export", data={
+            "export_mode": "date", "date_start": today, "date_end": today, "dataset": "products",
+        })
+        self.assertEqual(download.status_code, 200)
+        download.close()
+        response = self.client.post("/business-data-sync/preview", data={
+            "package": (io.BytesIO(exported.read_bytes()), "date.tar.gz"),
+        })
+        html = response.get_data(as_text=True)
+        self.assertIn("待确认删除（1）", html)
+        self.assertIn('name="use_deletion" value="products:REMOVE-ME"', html)
+        self.assertNotIn('name="deactivate_local_only"', html)
+        fields = dict(re.findall(r'name="(package_path|preview_token)" value="([^"]+)"', html))
+        result = self.client.post("/business-data-sync/apply", data={**fields, "use_deletion": "products:REMOVE-ME"},
+                                  follow_redirects=True)
+        self.assertIn("删除 1", result.get_data(as_text=True))
+        with connect(self.web.DB_PATH) as connection:
+            self.assertIsNone(connection.execute("SELECT 1 FROM products WHERE bld_no='REMOVE-ME'").fetchone())

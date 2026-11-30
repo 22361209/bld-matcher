@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from pathlib import Path
+from typing import cast
 
 from app.database import connect
 from app.modules.costing.business_sync import current_stamping_source_ids, preview_costing
@@ -10,6 +11,7 @@ from app.modules.products.catalog_language import CATALOG_FIELDS
 
 from ._comparison import (
     MATERIAL_IDENTITY_CONFLICT,
+    bom_origin_matches,
     check_archived_material_changes,
     all_comparison_fields,
     package_digest,
@@ -24,6 +26,7 @@ from ._comparison import (
     syncable_incoming_rows,
     unresolved_customers,
 )
+from ._date_changes import preview_deletions
 from ._package_archive import Manifest, PackageReader, Payload
 from ._package_snapshot import prepared_package
 from ._schema import DATASETS
@@ -45,15 +48,17 @@ def _preview_package(
     development_file_dir: Path | None = None,
     allow_development: bool = True,
     allow_costing: bool = False,
+    permitted_deletions: Collection[str] = (),
 ) -> dict[str, object]:
     manifest, payload = content
+    date_changes = cast(dict | None, manifest.get("date_changes"))
     if "development" in payload and not allow_development:
         raise ValueError("没有开发资料及文件访问权限。")
     if "costing" in payload and not allow_costing:
         raise ValueError("没有成本核算查看权限。")
     summary: dict[str, dict[str, object]] = {}
     with connect(database_path) as connection:
-        if {"development", "costing", "materials"}.intersection(payload):
+        if date_changes is not None or {"development", "costing", "materials"}.intersection(payload):
             connection.execute("BEGIN")
         check_archived_material_changes(connection, payload)
         material_sources = current_stamping_source_ids(connection) if "materials" in payload else set()
@@ -68,7 +73,7 @@ def _preview_package(
                 summary[key] = preview_aggregates(connection, incoming_rows, development_file_dir)
                 continue
             table, identity, label = DATASETS[key]
-            syncable_rows, ignored_inactive = syncable_incoming_rows(key, incoming_rows)
+            syncable_rows, ignored_inactive = syncable_incoming_rows(key, incoming_rows, include_inactive=date_changes is not None)
             record_columns = columns(connection, table)
             optional_columns = {"products": CATALOG_FIELDS, "materials": ("net_weight", "material_grade"),
                                 "tubes": TUBE_WEIGHT_FIELDS}.get(key, ())
@@ -81,6 +86,7 @@ def _preview_package(
             local_rows = connection.execute(f"SELECT * FROM {table}").fetchall()
             local = {str(row[identity]): row for row in local_rows}
             material_matches = legacy_material_matches(local, syncable_rows, material_sources) if key == "materials" else None
+            bom_matches = bom_origin_matches(local_rows, syncable_rows) if key == "bom_links" else {}
             counts = {
                 "new": 0,
                 "updated": 0,
@@ -101,6 +107,7 @@ def _preview_package(
                     incoming,
                     record_columns,
                     material_matches,
+                    bom_matches,
                 )
                 counts[row_status] += 1
                 if row_status == "conflict":
@@ -126,9 +133,11 @@ def _preview_package(
                             "label": preview_label(key, incoming),
                             "local_updated_at": local_row["updated_at"] if local_row else "",
                             "incoming_updated_at": incoming.get("updated_at", ""),
+                            "change_kind": incoming.get("change_kind"),
+                            "change_at": incoming.get("change_at"),
                         }
                     )
-            if key == "products":
+            if key == "products" and date_changes is None:
                 incoming_ids = {str(row[identity]) for row in syncable_rows}
                 counts["local_only"] = sum(
                     1
@@ -147,7 +156,10 @@ def _preview_package(
             if missing_customers
             else []
         )
+        removals = preview_deletions(connection, date_changes["deletions"], permitted_deletions) if date_changes else []
     return {
+        "date_changes": date_changes,
+        "deletions": removals,
         "manifest": manifest,
         "summary": summary,
         "token": token,

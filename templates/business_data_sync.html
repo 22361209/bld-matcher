@@ -30,6 +30,22 @@
     <div class="sync-panel-foot"><p>导入前会生成完整数据库备份；包含媒体时将在比较后选择是否导入。</p><button class="linear-button primary" type="submit">上传并比较</button></div>
   </form>
 </section>
+<form action="{{ url_for('export_business_data_sync') }}" method="post" class="sync-panel sync-export-panel">
+  {{ csrf_field() }}
+  <input type="hidden" name="export_mode" value="date">
+  <div class="sync-panel-head"><div><h2>按日期导出变更</h2><p>按本机日期选择起止范围，含当天。按条目最近变更日期导出当前版本。删除记录从启用此功能起登记。</p></div></div>
+  <div class="sync-option-grid">
+    <label class="sync-file-field"><span>起始日期</span><input type="date" name="date_start" required></label>
+    <label class="sync-file-field"><span>结束日期</span><input type="date" name="date_end" required></label>
+  </div>
+  <div class="sync-option-grid sync-option-grid-unified">
+    {% for key in date_datasets if key in datasets %}
+      <label class="sync-option"><input type="checkbox" name="dataset" value="{{ key }}" checked><span>{{ datasets[key][2] }}</span></label>
+    {% endfor %}
+    <label class="sync-option"><input type="checkbox" name="include_images" value="1"><span>附带包内启用产品图片</span></label>
+  </div>
+  <div class="sync-panel-foot"><p>材料、BOM、成本、开发单和图纸可通过上方完整数据包导出。</p><button class="linear-button primary" type="submit">导出日期变更包</button></div>
+</form>
 {% if preview %}
 {% set can_import = not import_denied_labels|default([]) %}
 {% if preview.summary.products and preview.summary.products.counts.ignored_inactive %}<section class="workspace-command"><div><h2>已忽略禁用型号</h2><p class="note">数据包内有 {{ preview.summary.products.counts.ignored_inactive }} 个已禁用产品型号，不会导入当前系统。</p></div></section>{% endif %}
@@ -50,14 +66,44 @@
   <section class="workspace-command">
     <div>
       <h2>导入预览</h2>
+      {% if preview.date_changes %}<p>按日期导出 · {{ preview.date_changes.start }} 至 {{ preview.date_changes.end }}</p>{% endif %}
       {% if can_import %}<p>确认后导入标为“新增”和“更新”的记录。{% if preview.summary.development %}开发单差异按整单确认，仅导入所选开发单的文件，保留已有历史修订。{% endif %}</p>
       {% else %}<p>本账号可比较此数据包。确认导入需要维护权限（{{ import_denied_labels|join('、') }}）。</p>{% endif %}
     </div>
     {% if can_import %}<div class="command-actions">
+      {% for info in preview.summary.values() if info.conflicts|rejectattr('selectable', 'sameas', false)|first %}
+        {% if loop.first %}
+          <button type="button" class="linear-button subtle" data-bulk-action="keep-current" data-bulk-scope="form">冲突全部保留本机</button>
+          <button type="button" class="linear-button subtle" data-bulk-action="use-package" data-bulk-scope="form">冲突全部使用数据包</button>
+        {% endif %}
+      {% endfor %}
       <button class="linear-button primary" type="submit">确认按所选规则导入</button>
     </div>{% endif %}
   </section>
 
+  {% if preview.deletions %}
+    <section class="import-preview-dataset">
+      <h3 class="import-preview-dataset-title">待确认删除（{{ preview.deletions|length }}）</h3>
+      <p class="note">确认导入时会删除勾选的本机条目。导入前会生成数据库备份。</p>
+      <div class="workspace-table-wrap">
+        <table class="workspace-table">
+          <thead><tr><th scope="col">处理</th><th scope="col">类别与编号</th><th scope="col">时间</th></tr></thead>
+          <tbody>
+            {% for item in preview.deletions %}
+            <tr>
+              <td>{% if can_import and item.selectable %}
+                <label><input type="checkbox" name="use_deletion" value="{{ item.dataset }}:{{ item.identity }}"> 删除 {{ item.identity }}</label>
+              {% else %}{{ item.reason or '仅查看' }}{% endif %}</td>
+              <td>{{ item.label }} · {{ item.identity }}</td>
+              <td>包内删除 {{ item.deleted_at }}{% if item.local_updated_at %}<br>本机更新 {{ item.local_updated_at }}{% endif %}
+                {% if item.local_updated_at > item.deleted_at %}<br><strong>本机条目更新较晚</strong>{% endif %}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  {% endif %}
   <nav class="import-preview-summary" aria-label="数据集概览">
     {% for key, info in preview.summary.items() %}
       <a class="import-preview-summary-item" href="#import-preview-{{ key }}">
@@ -120,9 +166,9 @@
       {% endif %}
       <div class="import-preview-dataset-tools">
         <input data-search-shortcut aria-keyshortcuts="Shift+f" type="search" class="import-preview-search" data-dataset="{{ key }}" placeholder="搜索 {{ info.label }}...">
-        {% if can_import and info.conflicts and key != 'costing' %}
-          <button type="button" class="linear-button subtle" data-bulk-action="keep-current" data-dataset="{{ key }}">全部保留当前端</button>
-          <button type="button" class="linear-button subtle" data-bulk-action="use-package" data-dataset="{{ key }}">全部使用数据包</button>
+        {% if can_import and info.conflicts|rejectattr('selectable', 'sameas', false)|first %}
+          <button type="button" class="linear-button subtle" data-bulk-action="keep-current" data-dataset="{{ key }}">本类别冲突保留本机</button>
+          <button type="button" class="linear-button subtle" data-bulk-action="use-package" data-dataset="{{ key }}">本类别冲突使用数据包</button>
         {% endif %}
       </div>
 
@@ -142,7 +188,7 @@
                 {% for row in info.rows %}
                   <tr class="import-preview-row" data-search-text="{{ row.key }} {{ row.label }} {{ row.peer_code }}">
                     <td>{% if row.status == "new" %}新增{% elif row.status == "conflict" %}待确认冲突{% else %}更新{% endif %}</td>
-                    <td>{{ row.label }}{% if row.peer_code %} <small>（对侧 {{ row.peer_code }}）</small>{% endif %}</td>
+                    <td>{{ row.label }}{% if row.change_kind %}<br><small>包内{{ "新增" if row.change_kind == "added" else "修改" }} · {{ row.change_at }}</small>{% endif %}{% if row.peer_code %} <small>（对侧 {{ row.peer_code }}）</small>{% endif %}</td>
                     <td>数据包：{{ row.incoming_updated_at or "—" }}<br>当前端：{{ row.local_updated_at or "—" }}</td>
                   </tr>
                 {% endfor %}

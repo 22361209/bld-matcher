@@ -481,7 +481,7 @@ class BusinessSyncServiceTest(unittest.TestCase):
         package = self._package()
         with connect(self.target) as connection:
             self._seed(connection, updated_at="2026-07-18 10:00:00", quote_remark="target")
-            connection.execute("UPDATE products SET image_path = 'target-image.jpg' WHERE bld_no = 'SYNC-PRODUCT'")
+            connection.execute("UPDATE products SET image_path = 'target-image.jpg', series = 'FORD' WHERE bld_no = 'SYNC-PRODUCT'")
             connection.execute("UPDATE quote_records SET attachment_path = 'target-quote.pdf' WHERE sync_id = 'quote-sync-id'")
             connection.commit()
 
@@ -506,6 +506,17 @@ class BusinessSyncServiceTest(unittest.TestCase):
             quote = connection.execute("SELECT remark, attachment_path FROM quote_records WHERE sync_id = 'quote-sync-id'").fetchone()
         self.assertEqual(tuple(product), ("2026-07-17 10:00:00", "target-image.jpg"))
         self.assertEqual(tuple(quote), ("source", "target-quote.pdf"))
+
+    def test_product_preview_ignores_local_media_and_timestamp_only_changes(self) -> None:
+        package = self._package()
+        with connect(self.target) as connection:
+            self._seed(connection, updated_at="2026-07-18 10:00:00")
+            connection.execute("UPDATE products SET image_path = 'local.webp' WHERE bld_no = 'SYNC-PRODUCT'")
+            connection.commit()
+
+        preview = BusinessSyncRepository(self.target).preview(package)
+        self.assertEqual(preview["summary"]["products"]["counts"]["unchanged"], 1)
+        self.assertEqual(preview["summary"]["products"]["conflicts"], [])
 
     def test_export_omits_local_media_paths(self) -> None:
         with connect(self.source) as connection:

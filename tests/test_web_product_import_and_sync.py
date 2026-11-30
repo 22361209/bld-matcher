@@ -29,8 +29,9 @@ class TestWebProductImportAndSync(WebAppTestBase):
             self.assertIn("<h3>导出内容</h3>", html)
             self.assertIn("<strong>物料图纸</strong>", html)
             self.assertNotIn("包含物料图纸", html)
-            self.assertEqual(html.count('class="sync-option-grid sync-option-grid-unified"'), 1)
-            self.assertEqual(html.count('class="sync-option"'), 10)
+            full_export = html.split('class="sync-panel sync-export-panel"', 1)[1].split("</form>", 1)[0]
+            self.assertEqual(full_export.count('class="sync-option-grid sync-option-grid-unified"'), 1)
+            self.assertEqual(full_export.count('class="sync-option"'), 10)
             self.assertIn('name="dataset" value="costing" checked', html)
             self.assertIn("明细金额、修改记录及参考资料", html)
             for media_field in ("include_drawings", "include_images", "include_material_drawings"):

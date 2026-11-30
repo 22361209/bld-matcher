@@ -1,13 +1,13 @@
 /* Import preview interactions: bulk conflict actions and per-dataset search. */
 
 document.addEventListener("DOMContentLoaded", () => {
-  // Bulk "keep current" / "use package" buttons within each dataset card.
+  // Bulk conflict choices for the whole import or a single dataset.
   document.querySelectorAll("[data-bulk-action]").forEach((button) => {
     button.addEventListener("click", () => {
-      const datasetCard = button.closest(".import-preview-dataset");
-      if (!datasetCard) return;
+      const scope = button.closest(button.dataset.bulkScope === "form" ? "form" : ".import-preview-dataset");
+      if (!scope) return;
       const checked = button.dataset.bulkAction === "use-package";
-      datasetCard.querySelectorAll('input[type="checkbox"][data-dataset]').forEach((checkbox) => {
+      scope.querySelectorAll('input[type="checkbox"][data-dataset]:enabled').forEach((checkbox) => {
         checkbox.checked = checked;
       });
     });
