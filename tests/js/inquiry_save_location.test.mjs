@@ -66,6 +66,45 @@ class FormControl {
   focus() {}
 }
 
+test("opening inquiry history renders both download links for each distinct stored file", async (t) => {
+  class Cell extends FormControl {
+    appendChild(child) { this.append(child); }
+  }
+  const rows = new Cell();
+  const drawer = new FormControl();
+  drawer.dataset.historyUrl = "/history-files";
+  drawer.querySelector = selector => selector === "[data-history-rows]" ? rows : null;
+  const globals = {
+    HTMLElement: Cell, HTMLFormElement: class {}, HTMLInputElement: class {},
+    window: { location: { origin: "http://nas.test" } },
+    document: {
+      querySelector: () => null,
+      querySelectorAll: selector => selector === "[data-history-loader]" ? [drawer] : [],
+      createElement: () => new Cell(),
+      addEventListener() {},
+    },
+  };
+  Object.assign(globalThis, globals);
+  t.after(() => { for (const name of Object.keys(globals)) delete globalThis[name]; });
+  const files = ["first", "second"].map(dir => ({
+    name: "报价(1).xls", download_url: `/download/${dir}/%E6%8A%A5%E4%BB%B7(1).xls`,
+  }));
+  t.mock.method(globalThis, "fetch", async () => Response.json({ rows: files }));
+  await import("../../static/pages/home.js");
+  drawer.open = true;
+  drawer.listeners.get("toggle")();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(rows.children.length, files.length);
+  rows.children.forEach((row, index) => {
+    const links = row.children.flatMap(cell => cell.children);
+    assert.deepEqual(links.map(link => link.textContent), [files[index].name, "下载"]);
+    for (const link of links) {
+      assert.equal(link.href, files[index].download_url);
+      assert.equal(link.dataset.saveQuoteExcel, undefined);
+    }
+  });
+});
+
 function downloadForm({ writeAccess = true, secure = false, respond } = {}) {
   const form = new FormControl();
   const download = new FormControl();

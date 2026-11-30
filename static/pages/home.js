@@ -192,7 +192,6 @@ document.querySelectorAll("[data-history-loader]").forEach((drawer) => {
     if (file?.download_url) {
       const link = document.createElement("a");
       link.href = file.download_url;
-      if (/\.xlsx?$/i.test(file.name)) link.dataset.saveQuoteExcel = file.name;
       link.textContent = text;
       cell.appendChild(link);
     } else {
