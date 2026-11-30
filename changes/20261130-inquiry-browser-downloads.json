@@ -1,0 +1,9 @@
+{
+  "date": "2026-11-30",
+  "version": "unreleased",
+  "title": "询价结果直接下载 Excel",
+  "entries": [
+    "在查询结果页点击「仅下载 Excel」即可开始下载。「写入报价并下载」会先写入价格，再自动下载这次报价的 Excel。重新下载同一附件不会重复写入报价。"
+  ],
+  "impact": {"data": "none", "api": "compatible", "operations": "quick-update"}
+}

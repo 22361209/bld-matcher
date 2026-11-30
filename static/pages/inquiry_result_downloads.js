@@ -1,12 +1,10 @@
-import { chooseExcelDestination, saveExcelResponse } from "../components/excel_save.js?v=20261122-1";
-
 export { inquiryAttachmentFilename } from "../components/excel_save.js?v=20261122-1";
 
 export const clearQuoteCustomerValidity = (input) => {
   if (input && typeof input.setCustomValidity === "function") input.setCustomValidity("");
 };
 
-export function setupInquiryDownloadForm(form, { validate, close }) {
+export function setupInquiryDownloadForm(form, { validate }) {
   const doc = form.ownerDocument;
   const win = doc.defaultView;
   const downloadButton = form.querySelector("[data-download-only-submit]");
@@ -28,9 +26,8 @@ export function setupInquiryDownloadForm(form, { validate, close }) {
     if (receipt?.download_url && receipt.download_filename) {
       const attachment = doc.createElement("a");
       attachment.href = receipt.download_url;
-      attachment.dataset.saveQuoteExcel = receipt.download_filename;
       attachment.download = receipt.download_filename;
-      attachment.textContent = "重新保存本次报价附件";
+      attachment.textContent = "重新下载本次报价附件";
       recovery.append(attachment, "　");
     }
     const quotes = doc.createElement("a");
@@ -39,14 +36,6 @@ export function setupInquiryDownloadForm(form, { validate, close }) {
     recovery.append(quotes);
     recovery.hidden = false;
   };
-  const fetchAttachment = async (url, options) => {
-    try {
-      return await win.fetch(url, { credentials: "same-origin", ...options });
-    } catch {
-      throw new Error("获取 Excel 附件失败，请检查网络连接。");
-    }
-  };
-
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const writeQuotes = Boolean(writeButton && event.submitter === writeButton);
@@ -70,70 +59,45 @@ export function setupInquiryDownloadForm(form, { validate, close }) {
     let receipt = null;
     try {
       const body = new win.FormData(form);
-      showStatus("", "");
-      const destination = await chooseExcelDestination(win, form.dataset.excelFilename, { writeQuotes });
-      if (!destination) return;
       generatedLink.hidden = true;
-
-      if (!writeQuotes) {
-        showStatus("正在生成 Excel…", "active");
-        if (destination.kind === "manual") {
-          const response = await fetchAttachment(form.action, {
-            method: "POST", body, headers: { Accept: "application/json" },
-          });
-          if (response.redirected || !response.headers.get("Content-Type")?.includes("application/json")) {
-            throw new Error("未取得 Excel 下载链接，请检查登录状态后重试。");
-          }
-          const result = await response.json();
-          if (!response.ok || !result?.ok || !result.download_url || !result.download_filename) {
-            throw new Error(result?.error || "未取得 Excel 下载链接，请重试。");
-          }
-          generatedLink.href = result.download_url;
-          generatedLink.textContent = result.download_filename;
-          generatedLink.hidden = false;
-          showStatus("Excel 已生成。点击文件名下载，或右键选择“将链接另存为”指定位置。", "done");
-          generatedLink.focus();
-          return;
-        }
-        const response = await fetchAttachment(form.action, { method: "POST", body });
-        await saveExcelResponse(destination, response);
-        showStatus("Excel 已保存。", "done");
-        close();
-        return;
-      }
-
-      showStatus("正在生成 Excel 并写入报价记录…", "active");
-      awaitingWriteResponse = true;
-      const response = await win.fetch(writeButton.formAction, {
+      showStatus(writeQuotes ? "正在生成 Excel 并写入报价记录…" : "正在生成 Excel…", "active");
+      awaitingWriteResponse = writeQuotes;
+      const response = await win.fetch(writeQuotes ? writeButton.formAction : form.action, {
         method: "POST", body, credentials: "same-origin",
         headers: { Accept: "application/json", "X-Requested-With": "fetch" },
       });
+      if (response.redirected || !response.headers.get("Content-Type")?.includes("application/json")) {
+        throw new Error("未收到导出结果，请检查登录状态后重试。");
+      }
       const payload = await response.json();
       if (payload?.ok === false) {
         awaitingWriteResponse = false;
-        throw new Error(payload.error || "写入报价失败，请核对后重试。");
+        throw new Error(payload.error || "生成 Excel 失败，请核对后重试。");
       }
-      if (!response.ok || payload?.ok !== true) throw new Error("未收到报价写入确认。");
-      receipt = payload;
-      writeLocked = true;
-      awaitingWriteResponse = false;
-      if (!receipt.download_url) throw new Error("未取得本次报价的附件链接。");
-      showStatus("报价已写入，正在保存本次附件…", "active");
-      const attachment = await fetchAttachment(receipt.download_url);
-      await saveExcelResponse(destination, attachment);
-      showStatus(destination.kind === "manual" ? "本次报价附件已生成。" : "本次报价附件已保存。", "done");
-      win.location.assign(receipt.quotes_url || form.dataset.quotesUrl);
+      if (!response.ok || payload?.ok !== true) throw new Error("未收到导出结果。");
+      if (writeQuotes) {
+        receipt = payload;
+        writeLocked = true;
+        awaitingWriteResponse = false;
+      }
+      if (!payload.download_url || !payload.download_filename) throw new Error("未取得 Excel 附件链接。");
+      generatedLink.href = payload.download_url;
+      generatedLink.download = payload.download_filename;
+      generatedLink.hidden = writeQuotes;
+      generatedLink.click();
+      showStatus(writeQuotes ? "报价已写入，已向浏览器发起附件下载。" : "已向浏览器发起 Excel 下载。", "done");
+      if (receipt) showRecovery(receipt);
     } catch (error) {
       const message = error instanceof TypeError ? "附件读取失败，请检查网络连接。" : error.message;
       if (receipt) {
-        showStatus(`报价已写入，附件未保存。${message}`, "error");
+        showStatus(`报价已写入，未能发起附件下载。${message}`, "error");
         showRecovery(receipt);
       } else if (awaitingWriteResponse) {
         writeLocked = true;
         showStatus("未能确认报价是否已写入，请先到报价记录核对。", "error");
         showRecovery(null);
       } else {
-        showStatus(message || "保存失败，请重试。", "error");
+        showStatus(message || "下载失败，请重试。", "error");
       }
     } finally {
       busy = false;
@@ -187,7 +151,7 @@ export const setupInquiryDownloads = (root, { validateAdjustments }) => {
   });
 
   const form = root.querySelector("[data-inquiry-download-form]");
-  if (form) setupInquiryDownloadForm(form, { validate, close });
+  if (form) setupInquiryDownloadForm(form, { validate });
 
   doc.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && modal?.classList.contains("open") && !doc.querySelector("dialog[open]")) close();
