@@ -314,6 +314,7 @@
               <p class="note">选择「下载并写入报价」后，系统按所选单价方式写入报价记录，并保存本次报价附件。</p>
             {% endif %}
             <p class="submit-wait-message" data-submit-wait-message aria-live="polite"></p>
+            <a data-generated-excel-link hidden></a>
             {% if can("add_customer_prices") %}<p data-quote-recovery hidden></p>{% endif %}
             <div class="download-modal-actions{% if can("add_customer_prices") %} inquiry-download-modal-actions{% endif %}">
               <button class="download-cancel-button" type="button" data-close-download-modal>取消</button>

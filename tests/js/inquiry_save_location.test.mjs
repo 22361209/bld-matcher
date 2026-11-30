@@ -63,6 +63,7 @@ class FormControl {
   replaceChildren(...children) { this.children = children; }
   reportValidity() { return true; }
   setCustomValidity() {}
+  focus() {}
 }
 
 function downloadForm({ picker, writeAccess = true, confirm = () => assert.fail("unexpected fallback") }) {
@@ -71,6 +72,7 @@ function downloadForm({ picker, writeAccess = true, confirm = () => assert.fail(
   const write = writeAccess ? new FormControl() : null;
   const customer = writeAccess ? new FormControl() : null;
   const status = new FormControl();
+  const generatedLink = new FormControl();
   const recovery = new FormControl();
   const requests = [];
   const navigations = [];
@@ -85,6 +87,9 @@ function downloadForm({ picker, writeAccess = true, confirm = () => assert.fail(
       if (url === WRITE_URL) return Response.json({
         ok: true, download_url: ATTACHMENT_URL, download_filename: "one.xlsx", quotes_url: RECORD_URL,
       });
+      if (url === GENERATED_URL && options?.headers?.Accept === "application/json") {
+        return Response.json({ ok: true, download_url: ATTACHMENT_URL, download_filename: "one.xlsx" });
+      }
       if (url === GENERATED_URL || url === ATTACHMENT_URL) return attachment();
       throw new Error("Unexpected request: " + url);
     },
@@ -98,6 +103,7 @@ function downloadForm({ picker, writeAccess = true, confirm = () => assert.fail(
   const controls = new Map([
     ["[data-write-quotes-submit]", write], ["[data-download-only-submit]", download],
     ["input[name='customer_name']", customer], ["[data-submit-wait-message]", status],
+    ["[data-generated-excel-link]", generatedLink],
     ["[data-quote-recovery]", recovery],
   ]);
   form.querySelector = selector => controls.get(selector) ?? null;
@@ -112,7 +118,7 @@ function downloadForm({ picker, writeAccess = true, confirm = () => assert.fail(
     assert.equal(event.defaultPrevented, true, "must prevent the native form POST synchronously");
     return completed;
   };
-  return { submit, download, write, recovery, requests, navigations, win };
+  return { submit, download, write, recovery, requests, navigations, generatedLink, status, win };
 }
 
 for (const [label, writeAccess, writesQuote] of [
@@ -168,6 +174,18 @@ test("if the browser cannot open the picker, declining the fallback leaves the q
     assert.deepEqual(form.requests, []);
     assert.deepEqual(form.navigations, []);
   }
+});
+
+test("download only exposes a normal server link when the browser lacks a save picker", async () => {
+  const form = downloadForm({ confirm: () => true });
+  await form.submit();
+  assert.deepEqual(form.requests, [[GENERATED_URL, "POST"]]);
+  assert.deepEqual(form.navigations, []);
+  assert.equal(form.generatedLink.href, ATTACHMENT_URL);
+  assert.equal(form.generatedLink.textContent, "one.xlsx");
+  assert.equal(form.generatedLink.hidden, false);
+  assert.equal(form.generatedLink.listeners.has("click"), false);
+  assert.match(form.status.textContent, /将链接另存为/);
 });
 
 test("a disk failure after the quote is written exposes the original attachment and locks out a second write", async () => {

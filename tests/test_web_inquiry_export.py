@@ -13,6 +13,60 @@ from tests.web_app_test_base import (
 
 
 class TestWebInquiryExport(WebAppTestBase):
+    def test_download_only_link_preserves_each_export_and_its_filename(self):
+        from openpyxl import Workbook, load_workbook
+        from app.modules.products.persistence import upsert_product
+
+        with self.web.connect(self.web.DB_PATH) as conn:
+            upsert_product(conn, {
+                "bld_no": "KSAVE01", "oe_no_1": "SAVE-TEST-001", "price_cny": "88.8", "active": "1",
+            }, actor="tester")
+            conn.commit()
+
+        upload_dir = self.root / "uploads" / "u1-007"
+        upload_dir.mkdir(parents=True, exist_ok=True)
+        source = upload_dir / "询价另存(1).xlsx"
+        filename = "re-询价另存(1).xlsx"
+        workbook = Workbook()
+        workbook.active.append(["OE号"])
+        workbook.active.append(["SAVE-TEST-001"])
+        workbook.save(source)
+        workbook.close()
+
+        self.login()
+        form = {
+            "upload_path": str(source),
+            "output_name": filename,
+            "match_column": "0",
+        }
+        headers = {"Accept": "application/json"}
+        exports = []
+        for mode in ("tax", "net"):
+            response = self.client.post("/match/download", data={**form, "price_mode": mode}, headers=headers)
+            payload = response.get_json()
+            self.assertEqual(response.status_code, 200, payload)
+            self.assertTrue(payload["ok"])
+            self.assertEqual(payload["download_filename"], filename)
+            exports.append(payload["download_url"])
+
+        self.assertNotEqual(*exports)
+        for url, price_heading in zip(exports, ("含税单价", "不含税单价")):
+            with self.client.get(url) as attachment:
+                self.assertEqual(attachment.status_code, 200)
+                self.assertIn("attachment;", attachment.headers["Content-Disposition"])
+                workbook = load_workbook(io.BytesIO(attachment.get_data()))
+                self.assertIn(price_heading, [cell.value for cell in workbook.active[1]])
+                workbook.close()
+
+        history = self.client.get("/history-files", query_string={"history_q": filename}).get_json()
+        self.assertEqual({row["download_url"] for row in history["rows"]}, set(exports))
+        self.assertEqual({row["operator"] for row in history["rows"]}, {"007"})
+        self.assertEqual(self.web.app.test_client().get(exports[0]).status_code, 302)
+
+        missing = self.client.post("/match/download", data={}, headers=headers)
+        self.assertEqual(missing.status_code, 400)
+        self.assertIn("请重新上传", missing.get_json()["error"])
+
     def test_uploaded_inquiry_can_export_tax_price(self):
         from PIL import Image
         from app.modules.products.persistence import upsert_product

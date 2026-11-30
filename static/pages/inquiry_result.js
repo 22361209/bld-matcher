@@ -1,7 +1,7 @@
 import { setupDataGridControls } from "../components/data_grid_controls.js?v=20261122-1";
 import { setupQuoteFieldComboboxes } from "../components/quote_comboboxes.js?v=20260728-1";
 import { setupInquiryAdjustments } from "./inquiry_result_adjustments.js?v=20260808-1";
-import { setupInquiryDownloads } from "./inquiry_result_downloads.js?v=20261122-1";
+import { setupInquiryDownloads } from "./inquiry_result_downloads.js?v=20261130-1";
 import { setupInquiryManualMapping } from "./inquiry_result_manual_mapping.js?v=20260808-1";
 import { setupInquiryResultOptions } from "./inquiry_result_options.js?v=20260829-1";
 import { setupInquirySourceColumns } from "./inquiry_result_source_columns.js?v=20261122-1";
@@ -11,7 +11,7 @@ import { createInquiryInitializationGate } from "./inquiry_result_rules.js?v=202
 export {
   clearQuoteCustomerValidity,
   inquiryAttachmentFilename,
-} from "./inquiry_result_downloads.js?v=20261122-1";
+} from "./inquiry_result_downloads.js?v=20261130-1";
 export { inquiryImageGallery } from "./inquiry_result_images.js?v=20260808-1";
 export {
   findInquiryOption,

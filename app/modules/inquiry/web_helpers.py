@@ -5,10 +5,10 @@ from pathlib import Path
 import re
 from uuid import uuid4
 
-from flask import request
+from flask import request, url_for
 
 from app.excel_io import PRICE_EXPORT_MODES
-from app.helpers import column_display, result_output_path, user_upload_dir
+from app.helpers import column_display, download_name, result_output_path, user_upload_dir
 from app.modules.inquiry.adjustments import InquiryAdjustment, parse_adjustments
 
 
@@ -37,6 +37,20 @@ def quote_output_paths(original_filename: str, fallback_suffix: str) -> tuple[Pa
     output_path = base_path.with_name(f"{base_path.stem}-{request_id}{base_path.suffix}")
     temporary_path = output_path.with_name(f".{output_path.stem}.tmp{output_path.suffix}")
     return output_path, temporary_path
+
+
+def workbook_download_paths(base_path: Path, return_link: bool) -> tuple[Path, Path]:
+    if not return_link:
+        return base_path, base_path
+    output_path = base_path.parent / uuid4().hex / base_path.name
+    return output_path, output_path.with_name(f".export{base_path.suffix}")
+
+
+def workbook_download_link(output_path: Path) -> dict[str, str]:
+    return {
+        "download_url": url_for("download", name=download_name(output_path)),
+        "download_filename": output_path.name,
+    }
 
 
 def match_columns_from_request(*, required: bool) -> list[int] | None:
