@@ -66,149 +66,170 @@ class FormControl {
   focus() {}
 }
 
-function downloadForm({ picker, writeAccess = true, confirm = () => assert.fail("unexpected fallback") }) {
+function downloadForm({ writeAccess = true, secure = false, respond } = {}) {
   const form = new FormControl();
   const download = new FormControl();
   const write = writeAccess ? new FormControl() : null;
   const customer = writeAccess ? new FormControl() : null;
   const status = new FormControl();
-  const generatedLink = new FormControl();
-  const recovery = new FormControl();
+  const recovery = writeAccess ? new FormControl() : null;
   const requests = [];
+  const downloads = [];
   const navigations = [];
+  const createLink = () => {
+    const link = new FormControl();
+    link.click = () => downloads.push([link.href, link.download]);
+    return link;
+  };
+  const generatedLink = createLink();
+  const doc = new FormControl();
+  doc.createElement = tag => tag === "a" ? createLink() : new FormControl();
   const win = {
-    isSecureContext: true,
-    showSaveFilePicker: picker,
-    confirm,
+    isSecureContext: secure,
+    showSaveFilePicker: secure ? () => assert.fail("unexpected save picker") : undefined,
+    confirm() { assert.fail("unexpected manual save prompt"); },
     FormData: class { constructor(source) { assert.equal(source, form); } },
     location: { assign: url => navigations.push(url) },
     async fetch(url, options) {
       requests.push([url, options?.method || "GET"]);
-      if (url === WRITE_URL) return Response.json({
+      assert.equal(options?.headers?.Accept, "application/json");
+      assert.ok(options.body instanceof win.FormData);
+      if (respond) return respond();
+      return Response.json({
         ok: true, download_url: ATTACHMENT_URL, download_filename: "one.xlsx", quotes_url: RECORD_URL,
       });
-      if (url === GENERATED_URL && options?.headers?.Accept === "application/json") {
-        return Response.json({ ok: true, download_url: ATTACHMENT_URL, download_filename: "one.xlsx" });
-      }
-      if (url === GENERATED_URL || url === ATTACHMENT_URL) return attachment();
-      throw new Error("Unexpected request: " + url);
     },
   };
-  const doc = new FormControl();
   doc.defaultView = win;
-  doc.createElement = () => new FormControl();
   form.ownerDocument = win.document = doc;
   form.action = GENERATED_URL;
-  form.dataset = { excelFilename: "中文结果.xlsx", quotesUrl: "/quotes" };
+  form.dataset.quotesUrl = "/quotes";
   const controls = new Map([
     ["[data-write-quotes-submit]", write], ["[data-download-only-submit]", download],
     ["input[name='customer_name']", customer], ["[data-submit-wait-message]", status],
-    ["[data-generated-excel-link]", generatedLink],
-    ["[data-quote-recovery]", recovery],
+    ["[data-generated-excel-link]", generatedLink], ["[data-quote-recovery]", recovery],
   ]);
   form.querySelector = selector => controls.get(selector) ?? null;
   if (write) {
     write.formAction = WRITE_URL;
     customer.value = "示例客户";
   }
-  setupInquiryDownloadForm(form, { validate: () => true, close() {} });
+  setupInquiryDownloadForm(form, { validate: () => true });
   const submit = (submitter = download) => {
-    const event = { submitter, preventDefault() { this.defaultPrevented = true; }, stopImmediatePropagation() {} };
+    const event = { submitter, preventDefault() { this.defaultPrevented = true; } };
     const completed = form.listeners.get("submit")(event);
     assert.equal(event.defaultPrevented, true, "must prevent the native form POST synchronously");
     return completed;
   };
-  return { submit, download, write, recovery, requests, navigations, generatedLink, status, win };
+  return { submit, download, write, customer, recovery, requests, downloads, navigations, status };
 }
 
-for (const [label, writeAccess, writesQuote] of [
-  ["download only", true, false], ["write and download", true, true], ["read-only confirmation", false, false],
+for (const [label, writeAccess, secure] of [
+  ["HTTP download", true, false], ["secure download", true, true], ["read-only confirmation", false, false],
 ]) {
-  test(label + " chooses a file before the first request and writes the returned attachment bytes", async () => {
-    let releasePicker;
-    const form = downloadForm({
-      writeAccess,
-      picker(options) {
-        assert.equal(options.suggestedName, "中文结果.xlsx");
-        return new Promise(resolve => { releasePicker = resolve; });
-      },
-    });
-    const pending = form.submit(writesQuote ? form.write : form.download);
-    assert.equal(typeof releasePicker, "function", "picker must open within the submit gesture");
-    assert.deepEqual(form.requests, []);
-    let written;
-    let closed = false;
-    releasePicker({ async createWritable() {
-      return {
-        async write(blob) { written = new Uint8Array(await blob.arrayBuffer()); },
-        async close() { closed = true; }, async abort() { assert.fail("unexpected abort"); },
-      };
-    } });
-    await pending;
-    assert.deepEqual(written, BOOK);
-    assert.equal(closed, true);
-    assert.deepEqual(form.requests, writesQuote
-      ? [[WRITE_URL, "POST"], [ATTACHMENT_URL, "GET"]]
-      : [[GENERATED_URL, "POST"]]);
-    assert.deepEqual(form.navigations, writesQuote ? [RECORD_URL] : []);
+  test(label + " starts a normal browser attachment download from one submit", async () => {
+    const form = downloadForm({ writeAccess, secure });
+    await form.submit();
+    assert.deepEqual(form.requests, [[GENERATED_URL, "POST"]]);
+    assert.deepEqual(form.downloads, [[ATTACHMENT_URL, "one.xlsx"]]);
+    assert.match(form.status.textContent, /下载/);
+    assert.doesNotMatch(form.status.textContent, /已保存/);
   });
 }
 
-test("cancelling either form action leaves both the server and the user's file untouched", async () => {
-  for (const writesQuote of [false, true]) {
-    const form = downloadForm({ picker: async () => { throw new DOMException("cancel", "AbortError"); } });
-    await form.submit(writesQuote ? form.write : form.download);
-    assert.deepEqual(form.requests, []);
-    assert.deepEqual(form.navigations, []);
-    assert.equal(form.write.disabled, false);
-  }
-});
-
-test("if the browser cannot open the picker, declining the fallback leaves the quotation unwritten", async () => {
-  for (const picker of [undefined, async () => { throw new DOMException("unavailable", "SecurityError"); }]) {
-    let prompt;
-    const form = downloadForm({ picker, confirm(message) { prompt = message; return false; } });
-    await form.submit(form.write);
-    assert.match(prompt, /另存为/);
-    assert.match(prompt, /写入报价/);
-    assert.deepEqual(form.requests, []);
-    assert.deepEqual(form.navigations, []);
-  }
-});
-
-test("download only exposes a normal server link when the browser lacks a save picker", async () => {
-  const form = downloadForm({ confirm: () => true });
-  await form.submit();
-  assert.deepEqual(form.requests, [[GENERATED_URL, "POST"]]);
-  assert.deepEqual(form.navigations, []);
-  assert.equal(form.generatedLink.href, ATTACHMENT_URL);
-  assert.equal(form.generatedLink.textContent, "one.xlsx");
-  assert.equal(form.generatedLink.hidden, false);
-  assert.equal(form.generatedLink.listeners.has("click"), false);
-  assert.match(form.status.textContent, /将链接另存为/);
-});
-
-test("a disk failure after the quote is written exposes the original attachment and locks out a second write", async () => {
-  const form = downloadForm({ picker: async () => ({
-    createWritable: async () => { throw new Error("disk unavailable"); },
-  }) });
+test("a double submit writes one quote, downloads its attachment once, and keeps the receipt available", async () => {
+  let finishWrite;
+  const result = new Promise(resolve => { finishWrite = resolve; });
+  const form = downloadForm({ respond: () => result });
+  const pending = form.submit(form.write);
   await form.submit(form.write);
   assert.equal(form.write.disabled, true);
-  const links = form.recovery.children.filter(node => node?.href);
-  const retry = links.find(link => link.href === ATTACHMENT_URL && link.dataset.saveQuoteExcel === "one.xlsx");
-  assert.ok(retry);
-  assert.ok(links.some(link => link.href === RECORD_URL));
+  assert.deepEqual(form.requests, [[WRITE_URL, "POST"]]);
+  assert.deepEqual(form.downloads, []);
+  finishWrite(Response.json({
+    ok: true, download_url: ATTACHMENT_URL, download_filename: "one.xlsx", quotes_url: RECORD_URL,
+  }));
+  await pending;
   await form.submit(form.write);
-  assert.deepEqual(form.requests, [[WRITE_URL, "POST"], [ATTACHMENT_URL, "GET"]]);
+  assert.deepEqual(form.requests, [[WRITE_URL, "POST"]]);
+  assert.deepEqual(form.downloads, [[ATTACHMENT_URL, "one.xlsx"]]);
+  assert.equal(form.write.disabled, true);
+  assert.equal(form.download.disabled, false);
+  assert.match(form.status.textContent, /已写入/);
+  assert.doesNotMatch(form.status.textContent, /已保存/);
   assert.deepEqual(form.navigations, []);
+  assert.equal(form.recovery.hidden, false);
+  const links = form.recovery.children.filter(node => node?.href);
+  assert.ok(links.some(link => link.href === RECORD_URL));
+  const retry = links.find(link => link.href === ATTACHMENT_URL && link.download === "one.xlsx");
+  assert.ok(retry);
+  assert.equal(retry.dataset.saveQuoteExcel, undefined, "the shared manual-save handler must not intercept a retry");
+  retry.click();
+  assert.deepEqual(form.downloads, [[ATTACHMENT_URL, "one.xlsx"], [ATTACHMENT_URL, "one.xlsx"]]);
+  assert.deepEqual(form.requests, [[WRITE_URL, "POST"]]);
+});
+
+test("an unconfirmed write offers the records page and blocks a duplicate quote", async () => {
+  const form = downloadForm({ respond: () => { throw new TypeError("response lost"); } });
+  await form.submit(form.write);
+  await form.submit(form.write);
+  assert.equal(form.write.disabled, true);
+  assert.deepEqual(form.requests, [[WRITE_URL, "POST"]]);
+  assert.deepEqual(form.downloads, []);
+  assert.match(form.status.textContent, /未能确认/);
+  assert.ok(form.recovery.children.some(link => link?.href === "/quotes"));
+});
+
+test("a confirmed write without an attachment still points to that quote and stays locked", async () => {
+  const form = downloadForm({ respond: () => Response.json({ ok: true, quotes_url: RECORD_URL }) });
+  await form.submit(form.write);
+  await form.submit(form.write);
+  assert.deepEqual(form.requests, [[WRITE_URL, "POST"]]);
+  assert.deepEqual(form.downloads, []);
+  assert.equal(form.write.disabled, true);
+  assert.match(form.status.textContent, /已写入/);
+  assert.ok(form.recovery.children.some(link => link?.href === RECORD_URL));
+});
+
+test("a rejected generation can be retried without starting an invalid download", async () => {
+  const responses = [
+    Response.json({ ok: false, error: "导出失败" }, { status: 400 }),
+    Response.json({ ok: true, download_url: ATTACHMENT_URL, download_filename: "one.xlsx" }),
+  ];
+  const form = downloadForm({ respond: () => responses.shift() });
+  await form.submit();
+  assert.deepEqual(form.downloads, []);
+  assert.match(form.status.textContent, /导出失败/);
+  assert.equal(form.download.disabled, false);
+  await form.submit();
+  assert.deepEqual(form.downloads, [[ATTACHMENT_URL, "one.xlsx"]]);
+  assert.deepEqual(form.requests, [[GENERATED_URL, "POST"], [GENERATED_URL, "POST"]]);
+});
+
+test("a missing customer prevents writing a quote or starting a download", async () => {
+  const form = downloadForm();
+  form.customer.value = " ";
+  await form.submit(form.write);
+  assert.deepEqual(form.requests, []);
+  assert.deepEqual(form.downloads, []);
+  assert.match(form.status.textContent, /客户/);
+});
+
+test("a stored quote attachment link can still save the original bytes through the native picker", async () => {
+  const doc = new FormControl();
+  const link = new FormControl();
+  link.href = ATTACHMENT_URL;
+  link.dataset.saveQuoteExcel = "one.xlsx";
   let saved;
-  form.win.showSaveFilePicker = async () => ({ createWritable: async () => ({
-    async write(blob) { saved = new Uint8Array(await blob.arrayBuffer()); }, async close() {},
-  }) });
-  setupExcelSaveLinks(form.win.document);
-  await form.win.document.listeners.get("click")({ target: { closest: () => retry }, preventDefault() {} });
+  doc.defaultView = {
+    async showSaveFilePicker() { return { createWritable: async () => ({
+      async write(blob) { saved = new Uint8Array(await blob.arrayBuffer()); }, async close() {},
+    }) }; },
+    async fetch(url) { assert.equal(url, ATTACHMENT_URL); return attachment(); },
+  };
+  setupExcelSaveLinks(doc);
+  await doc.listeners.get("click")({ target: { closest: () => link }, preventDefault() {} });
   assert.deepEqual(saved, BOOK);
-  assert.deepEqual(form.requests, [[WRITE_URL, "POST"], [ATTACHMENT_URL, "GET"], [ATTACHMENT_URL, "GET"]]);
 });
 
 test("the fallback exposes the received file as a manual save link, without starting another download", async () => {

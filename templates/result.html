@@ -92,7 +92,7 @@
               {% if can_regenerate_download %}
                 <button class="linear-button primary" type="button" data-open-download-modal>下载 Excel</button>
               {% else %}
-                <a class="linear-button primary" href="{{ url_for('download', name=download_name(output_path)) }}" data-save-quote-excel="{{ output_path.name }}" download="{{ output_path.name }}">下载 Excel</a>
+                <a class="linear-button primary" href="{{ url_for('download', name=download_name(output_path)) }}" download="{{ output_path.name }}">下载 Excel</a>
               {% endif %}
               {% if upload_path %}
                 <form action="{{ url_for('download_match_drawings') }}" method="post" class="inline-form" data-submit-wait data-submit-wait-text="正在打包图纸..." data-submit-wait-button-text="打包中..." data-submit-wait-reset="6000">
@@ -274,7 +274,7 @@
             <h2 id="download-excel-title">下载 Excel</h2>
             <p>选择这次导出的单价方式。</p>
           </div>
-          <form id="inquiry-download-options-form" action="{{ url_for('download_match_result') }}" method="post" class="download-options-form" data-inquiry-download-form data-excel-filename="{{ output_path.name }}"{% if can("add_customer_prices") %} data-quotes-url="{{ url_for('quote_web.quotes') }}"{% endif %}>
+          <form id="inquiry-download-options-form" action="{{ url_for('download_match_result') }}" method="post" class="download-options-form" data-inquiry-download-form{% if can("add_customer_prices") %} data-quotes-url="{{ url_for('quote_web.quotes') }}"{% endif %}>
             {{ csrf_field() }}
             <input type="hidden" name="upload_path" value="{{ upload_path }}">
             <input type="hidden" name="original_filename" value="{{ original_filename }}">
@@ -311,16 +311,16 @@
                 <span>备注（可选）</span>
                 <input name="remark" placeholder="写入本次所有报价记录">
               </label>
-              <p class="note">选择「下载并写入报价」后，系统按所选单价方式写入报价记录，并保存本次报价附件。</p>
+              <p class="note">报价按所选单价方式写入。取消浏览器下载后，已写入的报价仍会保留。</p>
             {% endif %}
             <p class="submit-wait-message" data-submit-wait-message aria-live="polite"></p>
-            <a data-generated-excel-link hidden></a>
+            <a data-generated-excel-link hidden>重新下载本次 Excel</a>
             {% if can("add_customer_prices") %}<p data-quote-recovery hidden></p>{% endif %}
             <div class="download-modal-actions{% if can("add_customer_prices") %} inquiry-download-modal-actions{% endif %}">
               <button class="download-cancel-button" type="button" data-close-download-modal>取消</button>
               {% if can("add_customer_prices") %}
                 <button class="download-cancel-button" type="submit" data-download-only-submit>仅下载 Excel</button>
-                <button class="download-confirm-button" type="submit" formaction="{{ url_for('write_match_quotes') }}" data-write-quotes-submit>下载并写入报价</button>
+                <button class="download-confirm-button" type="submit" formaction="{{ url_for('write_match_quotes') }}" data-write-quotes-submit>写入报价并下载</button>
               {% else %}
                 <button class="download-confirm-button" type="submit" data-download-only-submit>确认</button>
               {% endif %}
