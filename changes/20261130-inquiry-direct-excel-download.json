@@ -1,0 +1,9 @@
+{
+  "date": "2026-11-30",
+  "version": "unreleased",
+  "title": "查询结果的 Excel 下载与另存",
+  "entries": [
+    "浏览器无法打开系统保存窗口时，查询结果页的「仅下载 Excel」会显示本次生成文件的下载链接。点击文件名可下载，右键可选择保存位置。"
+  ],
+  "impact": {"data": "none", "api": "compatible", "operations": "quick-update"}
+}

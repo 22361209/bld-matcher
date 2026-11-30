@@ -13,6 +13,7 @@ export function setupInquiryDownloadForm(form, { validate, close }) {
   const writeButton = form.querySelector("[data-write-quotes-submit]");
   const customer = form.querySelector("input[name='customer_name']");
   const status = form.querySelector("[data-submit-wait-message]");
+  const generatedLink = form.querySelector("[data-generated-excel-link]");
   const recovery = form.querySelector("[data-quote-recovery]");
   let busy = false;
   let writeLocked = false;
@@ -72,12 +73,31 @@ export function setupInquiryDownloadForm(form, { validate, close }) {
       showStatus("", "");
       const destination = await chooseExcelDestination(win, form.dataset.excelFilename, { writeQuotes });
       if (!destination) return;
+      generatedLink.hidden = true;
 
       if (!writeQuotes) {
         showStatus("正在生成 Excel…", "active");
+        if (destination.kind === "manual") {
+          const response = await fetchAttachment(form.action, {
+            method: "POST", body, headers: { Accept: "application/json" },
+          });
+          if (response.redirected || !response.headers.get("Content-Type")?.includes("application/json")) {
+            throw new Error("未取得 Excel 下载链接，请检查登录状态后重试。");
+          }
+          const result = await response.json();
+          if (!response.ok || !result?.ok || !result.download_url || !result.download_filename) {
+            throw new Error(result?.error || "未取得 Excel 下载链接，请重试。");
+          }
+          generatedLink.href = result.download_url;
+          generatedLink.textContent = result.download_filename;
+          generatedLink.hidden = false;
+          showStatus("Excel 已生成。点击文件名下载，或右键选择“将链接另存为”指定位置。", "done");
+          generatedLink.focus();
+          return;
+        }
         const response = await fetchAttachment(form.action, { method: "POST", body });
         await saveExcelResponse(destination, response);
-        showStatus(destination.kind === "manual" ? "Excel 附件已生成。" : "Excel 已保存。", "done");
+        showStatus("Excel 已保存。", "done");
         close();
         return;
       }

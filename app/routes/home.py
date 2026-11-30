@@ -34,13 +34,14 @@ def _quick_results(query: str, *, catalog: ProductCatalog | None) -> list[dict]:
 
 def _is_inquiry_result(path: Path) -> bool:
     name = path.name.lower()
-    if path.suffix.lower() not in {".xls", ".xlsx"}:
+    if name.startswith(".") or path.suffix.lower() not in {".xls", ".xlsx"}:
         return False
     return "catalog-export" not in name and "料单" not in path.name
 
 
 def _operation_user(path: Path) -> str:
-    parent = path.parent.name
+    parts = path.relative_to(OUTPUT_DIR).parts
+    parent = parts[0] if len(parts) > 1 else ""
     if not parent.startswith("u") or "-" not in parent:
         return "历史文件"
     return parent.split("-", 1)[1] or parent

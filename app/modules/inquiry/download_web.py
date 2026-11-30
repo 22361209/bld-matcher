@@ -10,7 +10,6 @@ from flask import flash, jsonify, redirect, request, send_file, url_for
 from app.config import OUTPUT_DIR
 from app.helpers import (
     clean_original_filename,
-    download_name,
     result_output_path,
     unique_prefixed_path,
     user_file_label,
@@ -31,6 +30,8 @@ from app.modules.inquiry.web_helpers import (
     quote_output_paths,
     selected_match_columns,
     validated_user_upload_path,
+    workbook_download_link,
+    workbook_download_paths,
 )
 from app.modules.customers.factory import get_customer_service
 from app.modules.quotes.factory import get_quote_service
@@ -62,41 +63,42 @@ def _wants_json() -> bool:
     return "application/json" in request.headers.get("Accept", "")
 
 
+def _export_error(message: str, status: int = 400):
+    if _wants_json():
+        return jsonify({"ok": False, "error": message}), status
+    flash(message, "error")
+    return redirect(url_for("index"))
+
+
 def register(app) -> None:
     def _send_match_result_download(require_match_column: bool = False):
+        return_link = _wants_json()
         service = get_inquiry_service()
         if not service.catalog_available():
-            flash("请先上传产品目录。", "error")
-            return redirect(url_for("index"))
+            return _export_error("请先上传产品目录。")
 
         upload_path = validated_user_upload_path()
         if not upload_path:
-            flash("询价源文件不存在，请重新上传。", "error")
-            return redirect(url_for("index"))
+            return _export_error("询价源文件不存在，请重新上传。")
 
         match_columns = selected_match_columns() if require_match_column else optional_match_columns()
         if require_match_column and match_columns is None:
-            flash("请选择有效的匹配列。", "error")
-            return redirect(url_for("index"))
+            return _export_error("请选择有效的匹配列。")
         match_columns = match_columns or []
 
         price_options, price_error = price_options_from_request()
         if price_error:
-            flash(price_error, "error")
-            return redirect(url_for("index"))
+            return _export_error(price_error)
         if price_options.get("price_mode") != "none" and not can_any(
             "add_customer_prices", "edit_customer_prices", "delete_customer_prices"
         ):
-            flash("没有权限导出带单价的查询结果。", "error")
-            return redirect(url_for("index"))
+            return _export_error("没有权限导出带单价的查询结果。", 403)
         try:
             adjustments = adjustments_from_request()
         except ValueError as exc:
-            flash(str(exc), "error")
-            return redirect(url_for("index"))
+            return _export_error(str(exc))
         if adjustments and not can("edit_customer_prices"):
-            flash("没有权限调整本次报价产品或单价。", "error")
-            return redirect(url_for("index"))
+            return _export_error("没有权限调整本次报价产品或单价。", 403)
 
         original_filename = request.form.get("original_filename") or upload_path.name
         output_name = Path(request.form.get("output_name") or "").name
@@ -105,11 +107,13 @@ def register(app) -> None:
             if output_name
             else result_output_path(original_filename, fallback_suffix=upload_path.suffix)
         )
-        output_path = normalized_workbook_output_path(output_path, upload_path.suffix)
+        output_path, export_path = workbook_download_paths(
+            normalized_workbook_output_path(output_path, upload_path.suffix), return_link,
+        )
         try:
             summary = service.analyze_workbook(
                 upload_path,
-                output_path,
+                export_path,
                 match_column=match_column_payload(match_columns),
                 header_rows=header_rows_from_request(upload_path),
                 write_output=True,
@@ -124,14 +128,19 @@ def register(app) -> None:
                 detail_suffix=price_log_text(price_options),
                 actor=actor_name(),
             )
+            if return_link:
+                export_path.replace(output_path)
         except ValueError as exc:
-            flash(f"生成失败：{exc}", "error")
-            return redirect(url_for("index"))
+            return _export_error(f"生成失败：{exc}")
         except Exception:
             logger.exception("Inquiry export failed")
-            flash("生成失败，请稍后重试。", "error")
-            return redirect(url_for("index"))
+            return _export_error("生成失败，请稍后重试。", 500)
+        finally:
+            if return_link:
+                export_path.unlink(missing_ok=True)
 
+        if return_link:
+            return jsonify(ok=True, **workbook_download_link(output_path))
         return send_file(output_path, as_attachment=True)
 
     @app.post("/match/download")
@@ -149,34 +158,28 @@ def register(app) -> None:
     def write_match_quotes():
         service = get_inquiry_service()
 
-        def fail(message: str, status: int = 400):
-            if _wants_json():
-                return jsonify({"ok": False, "error": message}), status
-            flash(message, "error")
-            return redirect(url_for("index"))
-
         if not service.catalog_available():
-            return fail("请先上传产品目录。")
+            return _export_error("请先上传产品目录。")
 
         upload_path = validated_user_upload_path()
         if not upload_path:
-            return fail("询价源文件不存在，请重新上传。")
+            return _export_error("询价源文件不存在，请重新上传。")
 
         customer_name = request.form.get("customer_name", "").strip()
         if not customer_name:
-            return fail("写入报价前请填写客户名称。")
+            return _export_error("写入报价前请填写客户名称。")
         if not get_customer_service().find_by_name(customer_name):
-            return fail(f"客户 {customer_name} 未登记，请先在客户列表中新增。")
+            return _export_error(f"客户 {customer_name} 未登记，请先在客户列表中新增。")
 
         price_options, price_error = price_options_from_request()
         if price_error:
-            return fail(price_error)
+            return _export_error(price_error)
         try:
             adjustments = adjustments_from_request()
         except ValueError as exc:
-            return fail(str(exc))
+            return _export_error(str(exc))
         if price_options.get("price_mode") == "none":
-            return fail("未选择单价方式，无法写入报价；请先在下载弹窗中选择含税或不含税单价。")
+            return _export_error("未选择单价方式，无法写入报价；请先在下载弹窗中选择含税或不含税单价。")
 
         match_columns = optional_match_columns() or []
         customer_code_column = customer_code_column_from_request()
@@ -198,12 +201,12 @@ def register(app) -> None:
         except ValueError as exc:
             temporary_path.unlink(missing_ok=True)
             output_path.unlink(missing_ok=True)
-            return fail(f"生成失败：{exc}")
+            return _export_error(f"生成失败：{exc}")
         except Exception:
             logger.exception("Quote write-back analysis failed")
             temporary_path.unlink(missing_ok=True)
             output_path.unlink(missing_ok=True)
-            return fail("生成失败，请稍后重试。", 500)
+            return _export_error("生成失败，请稍后重试。", 500)
 
         rows_data: list[dict] = []
         seen_keys: set[tuple[str, str]] = set()
@@ -213,7 +216,7 @@ def register(app) -> None:
             attachment_path = output_path.resolve().relative_to(OUTPUT_DIR.resolve()).as_posix()
         except ValueError:
             output_path.unlink(missing_ok=True)
-            return fail("报价文件保存位置无效。", 500)
+            return _export_error("报价文件保存位置无效。", 500)
         for row in summary["rows"]:
             bld_no = str(row.get("bld_no") or "").strip()
             price_cny = row.get("price_cny")
@@ -243,12 +246,12 @@ def register(app) -> None:
         except Exception:
             logger.exception("Quote write-back failed")
             output_path.unlink(missing_ok=True)
-            return fail("写入报价失败，请稍后重试。", 500)
+            return _export_error("写入报价失败，请稍后重试。", 500)
         skipped += service_skipped
         written = len(written_records)
         if not written:
             output_path.unlink(missing_ok=True)
-            return fail("没有可写入的报价行：需要命中有 BLD 号且带单价的条目。")
+            return _export_error("没有可写入的报价行：需要命中有 BLD 号且带单价的条目。")
 
         quotes_url = url_for("quote_web.quotes", customer_name=customer_name, quote_no=quote_no) + "#quote-results"
         if _wants_json():
@@ -259,8 +262,7 @@ def register(app) -> None:
                     "skipped": skipped,
                     "quote_no": quote_no,
                     "quotes_url": quotes_url,
-                    "download_url": url_for("download", name=download_name(output_path)),
-                    "download_filename": output_path.name,
+                    **workbook_download_link(output_path),
                 }
             )
         flash(f"已写入 {written} 条报价记录（跳过 {skipped} 条未命中或无单价行）。", "success")
