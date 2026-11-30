@@ -18,6 +18,9 @@ from app.modules.materials.plate_codes import normalize_package_plate_codes
 from app.platform.audit_store import log_event
 from app.product_image_processing import PRODUCT_IMAGE_LARGE_MAX_BYTES, validate_synced_product_image
 
+from ._date_changes import (
+    DateRange, date_bounds, exported_deletions, scoped_rows, validate_date_export, validate_date_metadata,
+)
 from ._development import export_aggregates, validate_aggregate
 from ._development_files import MEMBER_PREFIX, add_archive_files, validate_archive_files
 from ._comparison import columns
@@ -31,7 +34,7 @@ from ._product_image_transfer import (
     validate_product_image_manifest,
 )
 from ._schema import (
-    DATASETS,
+    DATASETS, DATE_PACKAGE_VERSION,
     COSTING_PACKAGE_VERSION,
     BOM_PACKAGE_VERSION, BOM_REMOVAL_PACKAGE_VERSION, BOM_PARENT_PACKAGE_VERSION, BOM_PLATE_CODE_PACKAGE_VERSION, BOM_DATASETS,
     COMPLETED_WORKSHEET_VERSION,
@@ -100,6 +103,10 @@ def _manifest_datasets(manifest: object) -> tuple[str, ...]:
             or any(not isinstance(key, str) or key not in DATASETS for key in selected)
             or len(set(selected)) != len(selected)):
         raise ValueError("业务数据包缺少可导入的数据集。")
+    if version == DATE_PACKAGE_VERSION:
+        validate_date_export(tuple(selected))
+    elif "date_changes" in manifest:
+        raise ValueError("日期业务包需使用新版格式。")
     core_bom = ("bom_parts", "bom_links", "bom_source_aliases")
     has_bom = bool(set(core_bom).intersection(selected))
     bom_versions = (BOM_PACKAGE_VERSION, BOM_REMOVAL_PACKAGE_VERSION, BOM_PARENT_PACKAGE_VERSION, BOM_PLATE_CODE_PACKAGE_VERSION)
@@ -290,6 +297,10 @@ def read_package(package_path: Path) -> tuple[Manifest, Payload]:
         if duplicates:
             raise ValueError(f"{DATASETS[key][2]}包含重复编号：{'、'.join(duplicates[:10])}")
         typed_payload[key] = rows
+    if version == DATE_PACKAGE_VERSION:
+        validate_date_metadata(manifest.get("date_changes"), selected, typed_payload)
+        if enabled_media - {"product_images"}:
+            raise ValueError("日期业务包只能附带所选产品的图片。")
     tube_rows = typed_payload.get("tubes", [])
     has_tube_weights = has_tube_weight_fields(tube_rows)
     if has_tube_weights and version < TUBE_WEIGHT_PACKAGE_VERSION:
@@ -315,7 +326,8 @@ def read_package(package_path: Path) -> tuple[Manifest, Payload]:
             expected_version = BOM_REMOVAL_PACKAGE_VERSION if set(BOM_DATASETS).issubset(selected) else BOM_PACKAGE_VERSION
     if version in (BOM_PARENT_PACKAGE_VERSION, BOM_PLATE_CODE_PACKAGE_VERSION) and any("model" not in row for row in bom_parts):
         raise ValueError("BOM 母件型号与业务包版本不一致，请重新导出。")
-    if (expected_version or version >= HANDED_WORKSHEET_PACKAGE_VERSION) and version != expected_version:
+    if (version != DATE_PACKAGE_VERSION and (expected_version or version >= HANDED_WORKSHEET_PACKAGE_VERSION)
+            and version != expected_version):
         if {BOM_PARENT_PACKAGE_VERSION, BOM_PLATE_CODE_PACKAGE_VERSION}.intersection((expected_version, version)):
             raise ValueError("BOM 母件型号与业务包版本不一致，请重新导出。")
         if WORKSHEET_ROW_NOTE_PACKAGE_VERSION in (expected_version, version):
@@ -361,13 +373,19 @@ def export_package(
     development_file_dir: Path | None = None,
     add_media_directory_fn: MediaAdder,
     read_package_fn: PackageReader,
+    date_range: DateRange | None = None,
 ) -> Path:
+    bounds = date_bounds(date_range) if date_range is not None else None
+    if bounds is not None:
+        validate_date_export(selected)
+        if include_drawings or include_material_drawings:
+            raise ValueError("按日期导出可附带所选产品的图片。图纸请通过完整导出打包。")
     payload: Payload = {}
     product_rows: list[dict[str, object]] = []
     costing = None
     has_tube_weights = False
     with connect(database_path) as connection:
-        if {"development", "costing", "materials", *BOM_DATASETS}.intersection(selected):
+        if bounds is not None or {"development", "costing", "materials", *BOM_DATASETS}.intersection(selected):
             connection.execute("BEGIN")
         if set(BOM_DATASETS).intersection(selected) or ("materials" in selected and connection.execute("SELECT 1 FROM bom_parts LIMIT 1").fetchone()):
             selected = tuple(dict.fromkeys((*selected, "materials", *BOM_DATASETS)))
@@ -380,21 +398,22 @@ def export_package(
                 continue
             table, _identity, _label = DATASETS[key]
             record_columns = columns(connection, table)
-            where_clause = " WHERE active = 1" if key == "products" else ""
-            rows = [
-                dict(row)
-                for row in connection.execute(
+            if bounds is not None:
+                rows = scoped_rows(connection, key, record_columns, bounds)
+            else:
+                where_clause = " WHERE active = 1" if key == "products" else ""
+                rows = [dict(row) for row in connection.execute(
                     f"SELECT {', '.join(record_columns)} FROM {table}{where_clause}"
-                ).fetchall()
-            ]
+                )]
             if key == "products":
-                product_rows = [dict(row) for row in rows]
+                product_rows = [dict(row) for row in rows if row["active"] == 1]
             for row in rows:
                 for column in LOCAL_MEDIA_COLUMNS.get(key, set()):
                     row[column] = ""
             if key == "tubes":
                 has_tube_weights = prepare_tube_export(rows)
             payload[key] = rows
+        deletions = exported_deletions(connection, selected, bounds) if bounds is not None else []
     includes = {
         "drawings": bool("products" in selected and include_drawings),
         "product_images": bool("products" in selected and include_images),
@@ -427,6 +446,9 @@ def export_package(
             PRODUCT_IMAGE_SLOTS_FIELD: product_image_entries,
         },
     }
+    if date_range is not None:
+        manifest["version"] = DATE_PACKAGE_VERSION
+        manifest["date_changes"] = {"start": date_range[0], "end": date_range[1], "deletions": deletions}
     output_path.parent.mkdir(parents=True, exist_ok=True)
     temporary = output_path.with_name(f".{output_path.name}.{uuid.uuid4().hex}.tmp")
     published_identity: tuple[int, int, int, int] | None = None
@@ -483,6 +505,8 @@ def export_package(
             f"包含：{'、'.join(DATASETS[key][2] for key in selected)}；"
             f"媒体：{'、'.join(included_media) if included_media else '无'}"
         )
+        if date_range is not None:
+            detail += f"；日期：{date_range[0]} 至 {date_range[1]}；删除 {len(deletions)} 条"
         with connect(database_path) as connection:
             log_event(
                 connection,

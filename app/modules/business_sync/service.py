@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+from collections.abc import Collection
 from pathlib import Path
+
+from ._date_changes import DateRange, Selection
 
 from .infrastructure import BusinessSyncRepository
 
@@ -18,18 +21,20 @@ class BusinessSyncService:
         include_drawings: bool = False,
         include_images: bool = False,
         include_material_drawings: bool = False,
+        date_range: DateRange | None = None,
     ) -> Path:
         return self.repository.export(
             output_path=output_path,
             selected=selected,
+            date_range=date_range,
             include_drawings=include_drawings,
             include_images=include_images,
             include_material_drawings=include_material_drawings,
             actor=actor,
         )
 
-    def preview(self, package_path: Path) -> dict[str, object]:
-        return self.repository.preview(package_path)
+    def preview(self, package_path: Path, *, permitted_deletions: Collection[str] = ()) -> dict[str, object]:
+        return self.repository.preview(package_path, permitted_deletions=permitted_deletions)
 
     def apply(
         self,
@@ -44,6 +49,8 @@ class BusinessSyncService:
         include_images: bool = False,
         include_material_drawings: bool = False,
         deactivate_local_only: bool = False,
+        selected_deletions: Selection | None = None,
+        permitted_deletions: Collection[str] = (),
     ) -> dict[str, dict[str, int]]:
         return self.repository.apply(
             package_path,
@@ -56,4 +63,6 @@ class BusinessSyncService:
             include_images=include_images,
             include_material_drawings=include_material_drawings,
             deactivate_local_only=deactivate_local_only,
+            selected_deletions=selected_deletions or {},
+            permitted_deletions=permitted_deletions,
         )

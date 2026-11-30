@@ -616,6 +616,7 @@ class TestWebMaterialsAndOperations(WebAppTestBase):
                 "052_material_bom_removals",
                 "053_material_bom_parent_model",
                 "054_material_plate_codes",
+                "055_business_date_changes",
             ],
         )
 

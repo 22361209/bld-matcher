@@ -51,3 +51,4 @@ ADR 用于记录难以撤销或会影响多个领域的决定。新增框架、�
 - [ADR 0045: 新品开发表的完成状态](0045-completed-development-worksheets.md)
 - [ADR 0046: 页面搜索快捷键](0046-page-search-shortcut.md)
 - [ADR 0047: 顶部导航始终吸顶](0047-sticky-navigation.md)
+- [ADR 0053: 按日期导出业务变更包](0053-business-date-change-packages.md)

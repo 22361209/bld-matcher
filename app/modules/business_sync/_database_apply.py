@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from datetime import datetime
 from pathlib import Path
+from typing import cast
 
 from app.database import connect
 from app.modules.costing.business_sync import apply_costing, current_stamping_source_ids
@@ -24,6 +25,7 @@ from ._comparison import (
     syncable_incoming_rows,
     unresolved_customers,
 )
+from ._date_changes import Selection, apply_deletions
 from ._package_archive import Manifest, PackageReader, Payload
 from ._package_snapshot import prepared_package
 from ._schema import DATASETS, LOCAL_MEDIA_COLUMNS, MEDIA_DATASETS
@@ -206,6 +208,8 @@ def _apply_package(
     include_images: bool,
     include_material_drawings: bool,
     deactivate_local_only: bool,
+    selected_deletions: Selection,
+    permitted_deletions: Collection[str],
     content: tuple[Manifest, Payload],
     normalized_incoming_fn: IncomingNormalizer = normalized_incoming,
     media_copy_fn: MediaCopy,
@@ -219,6 +223,9 @@ def _apply_package(
 ) -> dict[str, dict[str, int]]:
     initial_digest = package_digest(package_path)
     manifest, payload = content
+    date_changes = cast(dict | None, manifest.get("date_changes"))
+    if date_changes is not None and deactivate_local_only:
+        raise ValueError("日期业务包不能停用包外产品。")
     if "development" in payload and not allow_development:
         raise ValueError("没有开发资料编辑及文件访问权限。")
     if "costing" in payload and not allow_costing:
@@ -276,7 +283,7 @@ def _apply_package(
                 result[key], development_verification = apply_aggregates(connection, package_path, incoming_rows, development_file_dir, selected_conflicts.get(key, set()), development_changes)
                 continue
             table, identity, _label = DATASETS[key]
-            syncable_rows, ignored_inactive = syncable_incoming_rows(key, incoming_rows)
+            syncable_rows, ignored_inactive = syncable_incoming_rows(key, incoming_rows, include_inactive=date_changes is not None)
             record_columns = columns(connection, table)
             write_columns = [
                 column for column in record_columns if column not in LOCAL_MEDIA_COLUMNS.get(key, set())
@@ -386,6 +393,9 @@ def _apply_package(
                 preexisting_quote_ids=preexisting_quote_ids,
                 imported_quote_ids=imported_quote_ids,
             )
+        for key, count in apply_deletions(connection, database_path, date_changes["deletions"] if date_changes else [],
+                                          selected_deletions, permitted_deletions, actor).items():
+            result[key]["deleted"] = count
         log_event(
             connection,
             "导入业务数据包",
@@ -394,6 +404,7 @@ def _apply_package(
             "；".join(
                 f"{DATASETS[key][2]}新增 {counts['new']}、更新 {counts['updated']}、冲突 {counts['conflict']}"
                 + (f"、忽略禁用 {counts['ignored_inactive']}" if counts["ignored_inactive"] else "")
+                + (f"、删除 {counts['deleted']}" if counts.get("deleted") else "")
                 for key, counts in result.items()
             ),
             actor=actor,

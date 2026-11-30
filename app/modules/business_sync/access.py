@@ -2,6 +2,7 @@ from pathlib import Path
 
 from app.security import can
 
+from ._schema import DELETION_PERMISSIONS
 from .infrastructure import DATASETS, BusinessSyncRepository
 
 
@@ -20,3 +21,7 @@ def permitted_datasets(*, write: bool = False) -> dict:
 
 def can_access_package(path: Path, *, write: bool = False) -> bool:
     return can("sync_product_data") and set(BusinessSyncRepository.package_datasets(path)).issubset(permitted_datasets(write=write))
+
+
+def permitted_deletions() -> set[str]:
+    return {key for key, permission in DELETION_PERMISSIONS.items() if can(permission)}

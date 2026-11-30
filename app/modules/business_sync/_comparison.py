@@ -289,10 +289,12 @@ def normalized_incoming(key: str, incoming: object) -> dict[str, object]:
 def syncable_incoming_rows(
     key: str,
     incoming_rows: list[dict[str, object]],
+    *,
+    include_inactive: bool = False,
 ) -> tuple[list[dict[str, object]], int]:
     """Exclude disabled products from cross-device business synchronization."""
 
-    if key != "products":
+    if key != "products" or include_inactive:
         return incoming_rows, 0
     syncable = [row for row in incoming_rows if row.get("active") not in (0, False, "0")]
     return syncable, len(incoming_rows) - len(syncable)
