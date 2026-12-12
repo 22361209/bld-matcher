@@ -145,10 +145,9 @@ def quotes_fragment():
 @permission_required("view_customer_prices")
 def quote_number_detail(quote_no: str):
     service = get_quote_service()
-    records = service.records_by_quote_no(quote_no)
+    records, drawing_links = service.records_with_drawings(quote_no)
     contract_documents = service.contract_documents_by_quote_no(quote_no) if can("view_contracts") else []
-    drawing_links = service.drawing_links_by_quote_no(quote_no)
-    drawing_options = service.drawing_link_options_by_quote_no(quote_no) if can("edit_customer_prices") else {}
+    drawing_options = service.drawing_link_options_for_records(records) if can("edit_customer_prices") else {}
     attachments = []
     seen_paths: set[str] = set()
     for record in records:

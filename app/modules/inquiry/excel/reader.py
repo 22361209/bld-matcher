@@ -1,12 +1,18 @@
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Generator, Iterable, Sequence
+from contextlib import ExitStack, closing
+from pathlib import Path
 import re
 from string import ascii_uppercase
 from typing import Any, cast
 
+from openpyxl import load_workbook
+from openpyxl.cell.read_only import ReadOnlyCell
 
 from app.matcher import normalize_code, split_codes
+
+from ..domain import InquiryValidationError
 
 
 INQUIRY_HEADERS = {
@@ -188,17 +194,33 @@ def _xls_cell_value(sheet, row_index: int, col_index: int) -> object:
     return sheet.cell_value(row_index, col_index) if col_index < sheet.row_len(row_index) else ""
 
 
-def _xlsx_match_values(
-    sheet,
-    row_index: int,
-    match_columns: list[int],
-    used_columns: Collection[int],
-) -> list[tuple[str, object]]:
-    values = []
-    for column_index in match_columns:
-        if column_index in used_columns:
-            values.append((_column_label(column_index - 1), sheet.cell(row_index, column_index).value))
-    return values
+def cached_xlsx_rows(path: Path, sheet, first_row: int, inputs: set[int]) -> Generator[tuple, None, None]:
+    """Use Excel's saved results. Only open the formula view for ambiguous cells."""
+    with ExitStack() as stack:
+        formula_rows = None
+        for number, row in enumerate(sheet.iter_rows(min_row=first_row), start=first_row):
+            # A styled blank and an uncached formula can both be numeric cells
+            # with value None. An empty Excel string result (t="str") is valid.
+            ambiguous = [
+                cell for col in inputs if col <= len(row) and isinstance(cell := row[col - 1], ReadOnlyCell)
+                and (cell.data_type == "e" or (cell.data_type == "n" and cell.value is None))
+            ]
+            if ambiguous:
+                if formula_rows is None:
+                    formulas = stack.enter_context(closing(load_workbook(path, read_only=True)))
+                    original = formulas[sheet.title]
+                    original.reset_dimensions()
+                    formula_rows = enumerate(original.iter_rows(min_row=number), start=number)
+                # Both streams use physical row numbers, including gaps.
+                raw = next(cells for index, cells in formula_rows if index == number)
+                for cell in ambiguous:
+                    if raw[cell.column - 1].data_type == "f":
+                        raise InquiryValidationError(
+                            "inquiry.formula_value_unavailable",
+                            f"工作表「{sheet.title}」的 {cell.coordinate} 公式没有可用的计算结果。"
+                            "请用 Excel 重新计算并保存文件后再上传。",
+                        )
+            yield tuple(cell.value for cell in row)
 
 
 def _cell_from_values(row: Sequence, column_index: int) -> object:

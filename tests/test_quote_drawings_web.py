@@ -90,10 +90,9 @@ def _link_view(*, version_no: int, current_version: int) -> QuoteDrawingLinkView
 
 def _detail_service(**overrides) -> SimpleNamespace:
     values = {
-        "records_by_quote_no": lambda quote_no: [_record()],
+        "records_with_drawings": lambda quote_no: ([_record()], {7: [_link_view(version_no=1, current_version=2)]}),
         "contract_documents_by_quote_no": lambda quote_no: [],
-        "drawing_links_by_quote_no": lambda quote_no: {7: [_link_view(version_no=1, current_version=2)]},
-        "drawing_link_options_by_quote_no": lambda quote_no: {
+        "drawing_link_options_for_records": lambda records: {
             7: [
                 {
                     "group_id": 1,
@@ -180,9 +179,20 @@ class QuoteNumberDetailRenderTest(unittest.TestCase):
         self.assertIn("/customers/1/drawings/files/11/download", html)
         self.assertIn("/customers/1/drawings/files/11/preview", html)
 
+    def test_mismatched_file_can_be_unlinked_without_exposing_the_other_customers_drawing(self) -> None:
+        link = _link_view(version_no=1, current_version=2).link
+        service = _detail_service(
+            records_with_drawings=lambda quote_no: ([_record()], {7: [QuoteDrawingLinkView(link=link, file=None)]}),
+            drawing_link_options_for_records=lambda records: {},
+        )
+        html = self._render({"view_customer_prices", "edit_customer_prices", "view_customers"}, service)
+        self.assertIn("图纸已失效或与报价客户不符", html)
+        self.assertIn('action="/quotes/7/drawings/21/unlink"', html)
+        self.assertNotIn("/drawings/files/", html)
+
     def test_detail_hides_newer_badge_when_link_is_current(self) -> None:
         service = _detail_service(
-            drawing_links_by_quote_no=lambda quote_no: {7: [_link_view(version_no=2, current_version=2)]}
+            records_with_drawings=lambda quote_no: ([_record()], {7: [_link_view(version_no=2, current_version=2)]})
         )
         html = self._render({"view_customer_prices"}, service)
         self.assertNotIn("已有 V2 新版", html)

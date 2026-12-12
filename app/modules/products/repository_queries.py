@@ -271,12 +271,7 @@ class ProductQueryRepositoryMixin(ProductRepositoryContext):
         return ProductStats(**product_stats(self.connection))
 
     def catalog_version(self) -> tuple[object, ...]:
-        product_version = self.connection.execute(
-            "SELECT COUNT(*), COALESCE(MAX(updated_at), '') FROM products"
-        ).fetchone()
-        alias_version = self.connection.execute(
-            "SELECT COUNT(*), COALESCE(MAX(updated_at), '') FROM aliases WHERE active = 1"
-        ).fetchone()
+        # Capture file changes before the first SELECT pins a WAL snapshot, never after reading old rows.
         file_signatures = []
         for path in (
             self.database_path,
@@ -288,6 +283,12 @@ class ProductQueryRepositoryMixin(ProductRepositoryContext):
                 file_signatures.append((stat.st_mtime_ns, stat.st_size))
             except OSError:
                 file_signatures.append((0, 0))
+        product_version = self.connection.execute(
+            "SELECT COUNT(*), COALESCE(MAX(updated_at), '') FROM products"
+        ).fetchone()
+        alias_version = self.connection.execute(
+            "SELECT COUNT(*), COALESCE(MAX(updated_at), '') FROM aliases WHERE active = 1"
+        ).fetchone()
         return (
             int(product_version[0] or 0),
             str(product_version[1] or ""),
@@ -297,5 +298,11 @@ class ProductQueryRepositoryMixin(ProductRepositoryContext):
         )
 
     def catalog_snapshot(self) -> tuple[tuple[object, ...], list[dict], dict[str, str]]:
-        products, aliases = rows_for_catalog(self.connection)
-        return self.catalog_version(), products, aliases
+        # Read version, products and aliases together. Release the snapshot before checking for newer commits.
+        self.connection.execute("BEGIN")
+        try:
+            version = self.catalog_version()
+            products, aliases = rows_for_catalog(self.connection)
+            return version, products, aliases
+        finally:
+            self.connection.rollback()

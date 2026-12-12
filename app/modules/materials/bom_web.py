@@ -51,7 +51,9 @@ def register(app):
         filter_query = {key: values for key, values in filter_query.items() if values}
         context = service.bom_page(args.get("q", ""), status, args.get("page", 1, type=int) or 1, view, selected, filter_query)
         tube = None
-        if context["detail"] and context["detail"]["kind"] in TUBE_KINDS:
+        if context.get("reference_warning"):
+            flash(context["reference_warning"], "error")
+        elif context["detail"] and context["detail"]["kind"] in TUBE_KINDS:
             tube = get_tube_service().bom_detail(selected)
         tubes = get_tube_service().bom_catalog() if mode in ("assembly", "attach", "create", "copy") else []
         page_links = pagination(view, context["q"], status, context["page"], context["pages"], context["total"], filter_query)

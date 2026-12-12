@@ -58,7 +58,7 @@ def register(app) -> None:
 
         upload_path = validated_user_upload_path()
         if not upload_path:
-            return _export_error("询价源文件不存在，请重新上传。")
+            return _export_error("询价预览已失效或源文件已变化，请重新上传。")
 
         match_columns = selected_match_columns() if require_match_column else optional_match_columns()
         if require_match_column and match_columns is None:
@@ -106,20 +106,26 @@ def register(app) -> None:
                 detail_suffix=price_log_text(price_options),
                 actor=actor_name(),
             )
-            if return_link:
-                export_path.replace(output_path)
+            if not return_link:
+                # Open the finished file before publishing. A second export to the
+                # same display name cannot change the bytes of this response.
+                attachment = send_file(export_path, as_attachment=True, download_name=output_path.name)
+                try:
+                    export_path.replace(output_path)
+                except OSError:
+                    attachment.close()
+                    raise
+                return attachment
+            export_path.replace(output_path)
         except ValueError as exc:
             return _export_error(f"生成失败：{exc}")
         except Exception:
             logger.exception("Inquiry export failed")
             return _export_error("生成失败，请稍后重试。", 500)
         finally:
-            if return_link:
-                export_path.unlink(missing_ok=True)
+            export_path.unlink(missing_ok=True)
 
-        if return_link:
-            return jsonify(ok=True, **workbook_download_link(output_path))
-        return send_file(output_path, as_attachment=True)
+        return jsonify(ok=True, **workbook_download_link(output_path))
 
     @app.post("/match/download")
     @permission_required("generate_match")
@@ -142,7 +148,7 @@ def register(app) -> None:
 
         upload_path = validated_user_upload_path()
         if not upload_path:
-            return _export_error("询价源文件不存在，请重新上传。")
+            return _export_error("询价预览已失效或源文件已变化，请重新上传。")
 
         customer_name = request.form.get("customer_name", "").strip()
         if not customer_name:
@@ -256,7 +262,7 @@ def register(app) -> None:
 
         upload_path = validated_user_upload_path()
         if not upload_path:
-            flash("询价源文件不存在，请重新上传。", "error")
+            flash("询价预览已失效或源文件已变化，请重新上传。", "error")
             return redirect(url_for("index"))
 
         match_columns = optional_match_columns()

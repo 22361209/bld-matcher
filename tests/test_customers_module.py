@@ -56,6 +56,14 @@ class CustomerModuleTest(unittest.TestCase):
         with self.assertRaisesRegex(CustomerValidationError, "不能为空"):
             self.service.create("   ", actor="tester")
 
+    def test_reusing_the_original_name_never_reuses_a_renamed_customer_identity(self):
+        original = self.service.create("First Customer", actor="tester")
+        self.service.rename(original.id, "Renamed", actor="tester", reason="修改名称")
+        with self.assertRaisesRegex(CustomerValidationError, "改名后的客户") as failure:
+            self.service.create("first customer", actor="tester")
+        self.assertEqual(failure.exception.code, "customer.duplicate")
+        self.assertEqual([(row.name, row.sync_id) for row in self.service.list()], [("Renamed", original.sync_id)])
+
     def test_same_name_generates_same_sync_id(self):
         first = self.service.create("博世", actor="tester")
         other_path = Path(self.tmp.name) / "other.sqlite3"

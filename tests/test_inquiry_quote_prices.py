@@ -3,13 +3,33 @@ from __future__ import annotations
 import io
 import json
 import re
+from pathlib import Path
 from unittest.mock import patch
+from xml.etree import ElementTree
+from zipfile import ZipFile
 
 import xlrd
 import xlwt
 from openpyxl import Workbook, load_workbook
 
 from tests.web_app_test_base import WebAppTestBase
+
+
+def cached_formulas(source, results):
+    """Add the saved formula results Excel supplies but openpyxl does not calculate."""
+    target = io.BytesIO()
+    with ZipFile(source) as original, ZipFile(target, "w") as output:
+        for name in original.namelist():
+            data = original.read(name)
+            if name == "xl/worksheets/sheet1.xml":
+                sheet = ElementTree.fromstring(data)
+                for address, (kind, value) in results.items():
+                    cell = sheet.find(f".//{{*}}c[@r='{address}']")
+                    cell.set("t", kind)
+                    cell.find("{*}v").text = value
+                data = ElementTree.tostring(sheet)
+            output.writestr(name, data)
+    return target
 
 
 class TestInquiryQuotePrices(WebAppTestBase):
@@ -27,7 +47,7 @@ class TestInquiryQuotePrices(WebAppTestBase):
                 "bld_no": code, "oe_no_1": "OE-" + code, "price_cny": price, "active": "1",
             }, actor="tester")
 
-    def upload(self, rows, *, suffix="xlsx"):
+    def upload(self, rows, *, suffix="xlsx", cached=None, expected_error=None):
         self.login()
         source = io.BytesIO()
         values = [["客户编码", "参考号"], *rows]
@@ -42,6 +62,8 @@ class TestInquiryQuotePrices(WebAppTestBase):
             for row in values:
                 book.active.append(row)
         book.save(source)
+        if cached:
+            source = cached_formulas(source, cached)
         source.seek(0)
         filename = "询价." + suffix
         page = self.client.post("/match", data={"inquiry": (source, filename)})
@@ -56,7 +78,11 @@ class TestInquiryQuotePrices(WebAppTestBase):
         }
         result = self.client.post("/match/column", data=selection)
         self.assertEqual(result.status_code, 200)
-        self.assertIn('id="inquiry-quote-prices"', result.get_data(as_text=True))
+        if expected_error:
+            self.assertIn(expected_error, result.get_data(as_text=True))
+            self.assertNotIn('id="inquiry-quote-prices"', result.get_data(as_text=True))
+        else:
+            self.assertIn('id="inquiry-quote-prices"', result.get_data(as_text=True))
         return {**selection, "customer_name": "报价确认客户", "price_mode": "tax"}
 
     def write(self, form, *, choices=None, status=200):
@@ -83,6 +109,47 @@ class TestInquiryQuotePrices(WebAppTestBase):
     def state(self):
         outputs = {path for path in (self.root / "outputs").rglob("*") if path.is_file()}
         return self.quotes.stats().total, outputs
+
+    def test_formula_inputs_match_preview_quotes_and_attachment_without_replacing_formulas(self):
+        form = self.upload([
+            ["=D2", "=C2", "OE-KWQ01", "CUSTOM-001", "=1+1"],
+            ["=D3", "OE-KWQ01", "", 0],
+        ], cached={"A2": ("str", "CUSTOM-001"), "B2": ("str", "OE-KWQ01"), "A3": ("n", "0")})
+        source = Path(form["upload_path"]).read_bytes()
+        preview = self.client.post("/match/column", data=form).get_data(as_text=True)
+        self.assertIn("共 2 行，命中 2 行", preview)
+        self.assertIn('data-col="customer-code">CUSTOM-001', preview)
+        form["inquiry_adjustments"] = json.dumps({
+            "sheet:1:row:2": {"expected_bld_no": "KWQ01", "tax_price": "88.33"},
+        })
+        receipt = self.write(form)
+        self.assertEqual((receipt["written"], receipt["skipped"]), (2, 0))
+        records = self.quotes.records_by_quote_no(receipt["quote_no"])
+        self.assertCountEqual([(r.customer_product_code, r.tax_price) for r in records], [
+            ("CUSTOM-001", 88.33), ("0", 80),
+        ])
+        with self.client.get(receipt["download_url"]) as response:
+            book = load_workbook(io.BytesIO(response.get_data()))
+        try:
+            rows = list(book.active.values)
+            self.assertEqual(rows[1][:7], ("=D2", "=C2", "OE-KWQ01", "CUSTOM-001", "=1+1", "KWQ01", 88.33))
+            self.assertEqual(rows[2][5:7], ("KWQ01", 80))
+        finally:
+            book.close()
+        self.assertEqual(Path(form["upload_path"]).read_bytes(), source)
+
+    def test_missing_or_failed_input_formulas_stop_before_publishing(self):
+        for row, cached, cell in [
+            (["C", "=C2", "OE-KWQ01"], None, "B2"),
+            (["=D2", "OE-KWQ01"], None, "A2"),
+            (["=D2", "OE-KWQ01"], {"A2": ("e", "#REF!")}, "A2"),
+        ]:
+            with self.subTest(cell=cell, cached=cached):
+                message = f"{cell} 公式没有可用的计算结果"
+                form = self.upload([row, ["D", "OE-KWQ02"]], cached=cached, expected_error=message)
+                before = self.state()
+                self.assertIn(message, self.write(form, status=400)["error"])
+                self.assertEqual(self.state(), before)
 
     def test_different_choices_per_group_preserve_rows_and_product_corrections(self):
         form = self.upload([

@@ -22,6 +22,7 @@ from app.modules.inquiry.web_helpers import (
     header_rows_from_request,
     match_column_payload,
     optional_match_columns,
+    seal_inquiry_source,
     selected_match_columns,
     validated_user_upload_path,
 )
@@ -120,6 +121,7 @@ def _render_pasted_inquiry_result(query: str):
     output_path = result_output_path(PASTED_INQUIRY_FILENAME, fallback_suffix=".xlsx")
     try:
         summary = service.analyze_pasted(codes, upload_path=upload_path, actor=actor_name())
+        upload_path = seal_inquiry_source(upload_path)
     except ValueError as exc:
         flash(f"生成失败：{exc}", "error")
         return redirect(url_for("index", quick_oe=query))
@@ -143,7 +145,7 @@ def _render_pasted_inquiry_result(query: str):
 
 def _preview_rows_response(upload_path: Path | None):
     if not upload_path or not upload_path.is_file():
-        return {"error": "询价源文件不存在，请重新上传。"}, 404
+        return {"error": "询价预览已失效或源文件已变化，请重新上传。"}, 404
     sheet_number = request.form.get("sheet_number", type=int)
     start = request.form.get("start_row", type=int)
     end = request.form.get("end_row", type=int)
@@ -154,7 +156,7 @@ def _preview_rows_response(upload_path: Path | None):
     except InquiryValidationError as exc:
         return {"error": exc.message}, 400
     except FileNotFoundError:
-        return {"error": "询价源文件不存在，请重新上传。"}, 404
+        return {"error": "询价预览已失效或源文件已变化，请重新上传。"}, 404
     except Exception:
         logger.exception("Inquiry preview row read failed")
         return {"error": "无法读取询价源文件，请重新上传。"}, 422
@@ -207,6 +209,7 @@ def register(app) -> None:
         upload_path = user_upload_path(file.filename, prefix="inquiry")
         file.save(upload_path)
         match_upload_path, cleanup_message = _clean_inquiry_workbook_for_matching(upload_path, file.filename)
+        match_upload_path = seal_inquiry_source(match_upload_path)
 
         output_path = result_output_path(file.filename, fallback_suffix=suffix)
         output_name = output_path.name
@@ -232,7 +235,7 @@ def register(app) -> None:
 
         upload_path = validated_user_upload_path()
         if not upload_path:
-            flash("询价源文件不存在，请重新上传。", "error")
+            flash("询价预览已失效或源文件已变化，请重新上传。", "error")
             return redirect(url_for("index"))
 
         match_columns = selected_match_columns()
@@ -289,7 +292,7 @@ def register(app) -> None:
         if request.form.get("preview_action") == "rows":
             return _preview_rows_response(upload_path)
         if not upload_path:
-            flash("询价源文件不存在，请重新上传。", "error")
+            flash("询价预览已失效或源文件已变化，请重新上传。", "error")
             return redirect(url_for("index"))
 
         selected_columns = optional_match_columns()

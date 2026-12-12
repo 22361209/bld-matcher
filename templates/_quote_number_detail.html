@@ -76,6 +76,7 @@
                   <ul class="quote-drawing-links">
                     {% for item in record_links %}
                       <li>
+                        {% if item.file %}
                         <span class="quote-drawing-direction">{{ item.file.direction_label }}</span>
                         <span class="quote-drawing-title">{{ item.file.title }}</span>
                         <span class="quote-drawing-version">V{{ item.file.version_no }}{% if item.file.revision_label %} · {{ item.file.revision_label }}{% endif %}</span>
@@ -84,6 +85,9 @@
                         {% if can("view_customers") %}
                           {% if item.file.previewable %}<a target="_blank" rel="noopener" href="{{ url_for('preview_customer_drawing_file', customer_id=item.file.customer_id, file_id=item.file.file_id) }}">预览</a>{% endif %}
                           <a href="{{ url_for('download_customer_drawing_file', customer_id=item.file.customer_id, file_id=item.file.file_id) }}">下载</a>
+                        {% endif %}
+                        {% else %}
+                          <span>图纸已失效或与报价客户不符，请核对并解除关联。</span>
                         {% endif %}
                         {% if can("edit_customer_prices") %}
                           <button class="linear-button subtle compact" type="submit" form="quote-drawing-unlink-{{ item.link.id }}">解除</button>

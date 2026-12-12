@@ -16,6 +16,7 @@ class TestWebInquiryExport(WebAppTestBase):
     def test_download_only_link_preserves_each_export_and_its_filename(self):
         from openpyxl import Workbook, load_workbook
         from werkzeug.http import parse_options_header
+        from app.modules.inquiry.web_helpers import seal_inquiry_source
         from app.modules.products.persistence import upsert_product
 
         with self.web.connect(self.web.DB_PATH) as conn:
@@ -41,6 +42,10 @@ class TestWebInquiryExport(WebAppTestBase):
             "match_column": "0",
         }
         headers = {"Accept": "application/json"}
+        stale = self.client.post("/match/download", data=form, headers=headers)
+        self.assertEqual(stale.status_code, 400)
+        self.assertIn("重新上传", stale.get_json()["error"])
+        form["upload_path"] = str(seal_inquiry_source(source))
         exports = []
         for mode in ("tax", "net"):
             response = self.client.post("/match/download", data={**form, "price_mode": mode}, headers=headers)

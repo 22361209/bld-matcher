@@ -21,6 +21,14 @@ def _login_client_mode() -> str:
     return "mobile" if any(marker in user_agent for marker in MOBILE_USER_AGENT_MARKERS) else "desktop"
 
 
+def _account_settings():
+    return render_template(
+        "account_password.html",
+        landing_pages=landing_page_options(g.user.get("permissions")),
+        session_retention_days=current_app.permanent_session_lifetime.days,
+    )
+
+
 def register(app) -> None:
     @app.get("/login")
     def login():
@@ -62,11 +70,7 @@ def register(app) -> None:
     @app.get("/account/password")
     @login_required
     def change_password():
-        return render_template(
-            "account_password.html",
-            landing_pages=landing_page_options(g.user.get("permissions")),
-            session_retention_days=current_app.permanent_session_lifetime.days,
-        )
+        return _account_settings()
 
     @app.post("/account/default-page")
     @login_required
@@ -110,10 +114,10 @@ def register(app) -> None:
             )
         except ValueError as exc:
             flash(str(exc), "error")
-            return render_template("account_password.html"), 400
+            return _account_settings(), 400
         except Exception:
             logger.exception("Password change failed")
             flash("密码修改失败，请稍后重试。", "error")
-            return render_template("account_password.html"), 500
+            return _account_settings(), 500
         flash("密码已修改，当前设备保持登录，其他设备需要重新登录。", "success")
         return redirect(url_for("change_password"))

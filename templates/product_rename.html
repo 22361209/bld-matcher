@@ -11,8 +11,9 @@
           {{ csrf_field() }}
           <input type="hidden" name="revision" value="{{ revision }}">
           <p class="form-warning">
-            此操作仅限管理员。迁移会把产品库、人工映射、客户价格记录、报价记录中的
-            <strong>{{ product.bld_no }}</strong> 全部改为新 BLD NO.，并重命名关联的图片和图纸文件。
+            迁移会将产品目录、人工映射、客户价格记录、报价记录和客户商品中的
+            <strong>{{ product.bld_no }}</strong> 改为新 BLD NO.，包括仅大小写不同的引用，并重命名关联的产品图片和图纸。
+            报价历史修订和已生成的合同保留原型号。同一客户的商品已同时使用新旧型号时，系统会取消整次迁移。
           </p>
           <label>
             当前 BLD NO.

@@ -28,6 +28,8 @@ POST  /api/v1/customers
 
 ## 客户与 BLD 号校验
 
+客户改名后保留原同步标识。新增客户时，若名称对应已占用的标识，返回 `409 customer.duplicate`。报价行已关联其他客户的图纸时，更换客户返回 `422 quote.drawing_customer_mismatch`，请先在报价详情核对并解除关联。
+
 报价的客户名称和 BLD 号必须已登记：`customer_name` 必须存在于客户列表（网页「客户列表」维护），`bld_no` 必须存在于产品目录（含已停用产品）。不满足时创建和修订返回 `422`，错误码分别是 `quote.customer_unknown` 和 `quote.bld_unknown`。
 
 调用方通常只有客户简称：先用 `GET /api/v1/customers?q=<简称>`（`quotes:read`）模糊匹配已登记客户。返回唯一候选时直接使用其 `name`；返回多个候选时先向用户确认；没有候选且确认是新客户时，用 `POST /api/v1/customers`（`quotes:write`，需 `Idempotency-Key`）登记后再报价，请求体为 `{"name": "<客户全称>"}`，成功返回 `201` 和 customer 对象，名称重复时返回 `409 customer.duplicate`。不要不经确认就自行拼写全称登记。
@@ -64,6 +66,8 @@ Content-Type: application/json
 备注使用 `remark` 字段（最长 5000 字符），创建和修订都可以写入。可写字段以运行中的 `GET /api/v1/openapi.json` 里 `QuoteCreateRequest` 的 schema 为准；请求模型是严格模式，携带 schema 未定义的字段名（例如 `note`、`comment`、`memo`）会被拒绝并返回 422，请使用准确的字段名。
 
 相同 Principal、端点、方法和 `Idempotency-Key` 的相同请求会重放原响应，并返回 `Idempotency-Replayed: true`。同一个 Key 携带不同请求会返回 `409 idempotency.conflict`。
+
+报价新增与修订将业务写入、审计及幂等响应一并提交。若连接中断或返回可重试的服务端错误，请在幂等保留期内以原请求和原键重试。已提交时会返回原单号、响应正文和 ETag。详见 [ADR 0057](../adr/0057-quote-write-consistency.md)。
 
 ## Update
 

@@ -96,7 +96,9 @@ class WorkbookInquiryEngine:
         sheet.title = "OpenClaw号码"
         sheet.append(["OE号"])
         for number in numbers:
-            sheet.append([number])
+            # Formula-like pasted entries were skipped by Excel's empty cache.
+            # Keep their source row without introducing an unevaluated formula.
+            sheet.append([None if number.startswith("=") and len(number) > 1 else number])
         sheet.column_dimensions["A"].width = 28
         path.parent.mkdir(parents=True, exist_ok=True)
         workbook.save(path)

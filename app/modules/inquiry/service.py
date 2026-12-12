@@ -231,6 +231,8 @@ class InquiryService:
                 write_output=export,
                 options=options,
             )
+        except InquiryValidationError:
+            raise
         except Exception as exc:
             try:
                 preview = self.engine.preview(processing_source, max_rows=5, max_cols=8)

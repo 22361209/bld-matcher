@@ -209,6 +209,110 @@ class ProductRenameTests(WebAppTestBase):
         self.assertTrue((self.root / "data/product_images/K-STALE-RENAME.png").exists())
         self.assertFalse(self._bld_exists("K-OUTDATED"))
 
+    def test_rename_updates_current_references_by_effective_code_and_keeps_history(self):
+        from app.modules.products.factory import get_product_service
+
+        old, new = "K6009A", "K6009C"
+        self._insert_product(old)
+        self._insert_alias("RENAME-OE", old.lower())
+        self._insert_customer_price(old.lower())
+        with self.web.connect(self.web.DB_PATH) as conn:
+            customer = conn.execute("INSERT INTO customers(name, sync_id) VALUES ('改号客户', 'rename-client')").lastrowid
+            conn.executemany(
+                """INSERT INTO quote_records(sync_id, customer_id, customer_name, bld_no, product_model, version,
+                                             quote_date, currency, created_at, updated_at)
+                   VALUES (?, ?, '改号客户', ?, ?, 3, '2026-12-01', 'CNY', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)""",
+                [
+                    ("rename-1", customer, old, old),
+                    ("rename-2", customer, old.lower(), old.lower()),
+                    ("rename-3", customer, "", old.lower()),
+                    ("rename-4", customer, None, old),
+                    ("rename-5", customer, "UNRELATED", old),
+                ],
+            )
+            quote = conn.execute("SELECT id FROM quote_records WHERE sync_id='rename-1'").fetchone()[0]
+            conn.execute("""INSERT INTO quote_record_revisions(quote_id, before_json, after_json, created_at)
+                            VALUES (?, '{}', '{"bld_no":"K6009A"}', CURRENT_TIMESTAMP)""", (quote,))
+            conn.execute("""INSERT INTO contract_documents(contract_no, customer_name, source_snapshot_json, file_path, created_at)
+                            VALUES ('RENAME', '改号客户', '{"bld_no":"K6009A"}', 'RENAME.pdf', CURRENT_TIMESTAMP)""")
+            product = conn.execute("""INSERT INTO customer_products(customer_id, sync_id, bld_no, customer_product_code,
+                                                                   created_at, updated_at)
+                                      VALUES (?, 'rename-cp', ?, 'PRIVATE', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)""",
+                                   (customer, old.lower())).lastrowid
+            conn.execute("""INSERT INTO customer_drawing_groups(customer_product_id, customer_id, sync_id, kind, created_at, updated_at)
+                            VALUES (?, ?, 'rename-drawing', 'bld', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)""", (product, customer))
+
+        counts = get_product_service().rename_bld_no(old.lower(), new, actor="tester", backup_path=self.root / "rename.sqlite3")
+        self.assertEqual(counts["quote_records"], 4)
+        self.assertEqual(counts["customer_products"], 1)
+        self.assertEqual(counts["aliases"], 1)
+        self.assertEqual(counts["customer_price_records"], 1)
+        with self.web.connect(self.web.DB_PATH) as conn:
+            rows = conn.execute("""SELECT bld_no, product_model, version FROM quote_records
+                                   WHERE customer_id=? ORDER BY sync_id""", (customer,))
+            self.assertEqual([tuple(row) for row in rows], [(new, new, 4)] * 4 + [("UNRELATED", old, 3)])
+            row = conn.execute("""SELECT p.id, p.sync_id, p.bld_no, p.customer_product_code, p.updated_by
+                                  FROM customer_products p JOIN customer_drawing_groups g ON g.customer_product_id=p.id
+                                  WHERE g.sync_id='rename-drawing'""").fetchone()
+            self.assertEqual(tuple(row), (product, "rename-cp", new, "PRIVATE", "tester"))
+            self.assertEqual(conn.execute("SELECT after_json FROM quote_record_revisions WHERE quote_id=?", (quote,)).fetchone()[0],
+                             '{"bld_no":"K6009A"}')
+            self.assertEqual(conn.execute("SELECT source_snapshot_json FROM contract_documents WHERE contract_no='RENAME'").fetchone()[0],
+                             '{"bld_no":"K6009A"}')
+
+    def test_conflicting_customer_products_block_rename_before_moving_files(self):
+        self.login()
+        old, new = "RENAME-BUSY", "RENAME-TAKEN"
+        self._insert_product(old, image=True, drawing=True)
+        self._insert_alias("CONFLICT-OE", old)
+        with self.web.connect(self.web.DB_PATH) as conn:
+            customer = conn.execute("INSERT INTO customers(name, sync_id) VALUES ('重复客户', 'rename-conflict')").lastrowid
+            conn.executemany("""INSERT INTO customer_products(customer_id, sync_id, bld_no, created_at, updated_at)
+                                VALUES (?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)""",
+                             [(customer, "old-reference", old.lower()), (customer, "new-reference", new.lower())])
+        path = f"/products/{old}/rename"
+        with patch("app.modules.products.repository_media_transactions.ProductRenameMediaTransaction.begin") as move:
+            response = self.client.post(path, data={"new_bld_no": new, "revision": self.edit_revision(path)},
+                                        headers={"Accept": "application/json"})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("客户商品", response.get_json()["error"])
+        move.assert_not_called()
+        self.assertTrue(self._bld_exists(old))
+        self.assertFalse(self._bld_exists(new))
+        self.assertEqual(self._counts_for(new, old)["aliases"], 1)
+        self.assertTrue((self.root / "data/product_images" / f"{old}.png").exists())
+        self.assertTrue((self.root / "data/drawings/pdf" / f"{old}.pdf").exists())
+
+    def test_customer_product_creation_keeps_rename_out_between_history_lookup_and_insert(self):
+        from app.modules.customer_products.factory import get_customer_product_service
+
+        old, new = "K6008A", "K6008C"
+        self._insert_product(old)
+        with self.web.connect(self.web.DB_PATH) as conn:
+            customer = conn.execute("INSERT INTO customers(name, sync_id) VALUES ('并发改号', 'rename-writer')").lastrowid
+            conn.execute("""INSERT INTO quote_records(sync_id, customer_id, customer_name, bld_no, product_model,
+                                                      quote_date, currency, created_at, updated_at)
+                            VALUES ('rename-write', ?, '并发改号', ?, ?, '2026-12-01', 'CNY', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)""",
+                         (customer, old, old))
+        service = get_customer_product_service()
+        history = service.quote_history.quoted_products
+        writer = self._competing_service()
+        backup = self.root / "rename-concurrent.sqlite3"
+
+        def rename_after_lookup(*args):
+            options = history(*args)
+            with self.assertRaisesRegex(sqlite3.OperationalError, "locked"):
+                writer.rename_bld_no(old, new, actor="tester", backup_path=backup)
+            return options
+
+        with patch.object(service.quote_history, "quoted_products", side_effect=rename_after_lookup):
+            created = service.create(customer, old, actor="tester")
+        self.assertFalse(backup.exists())
+        writer.rename_bld_no(old, new, actor="tester", backup_path=backup)
+        current = service.get(customer, created.id)
+        self.assertEqual(current.bld_no, new)
+        self.assertNotEqual(current.edit_version, created.edit_version)
+
     def test_editor_cannot_access_rename(self):
         self._create_editor("editor-rename-deny")
         self._insert_product("K-RENAME-EDITOR")

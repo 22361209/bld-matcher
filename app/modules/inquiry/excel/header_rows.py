@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Sequence
+from contextlib import closing
 from datetime import date
 import re
 
-from .reader import _is_cover_title, _is_manual_header_label, _looks_like_match_code, has_source_value
+from .reader import _is_cover_title, _is_manual_header_label, _looks_like_match_code, cached_xlsx_rows, has_source_value
 
 
 def validate_header_rows(overrides: dict[int, int] | None, sheet_count: int, match_columns: Sequence[int]) -> None:
@@ -142,63 +143,17 @@ def detect_header(rows: Iterable[Sequence], selected: Sequence[int], *, headerle
     return _select_header(header_candidates(rows, selected), headerless=headerless)
 
 
-def read_only_xlsx_header(sheet, selected, override, *, include_headers: bool) -> tuple[int | None, Sequence]:
+def read_only_xlsx_header(path, sheet, selected, override, *, include_headers: bool) -> tuple[int | None, Sequence]:
     if override:
         values = next(sheet.iter_rows(min_row=override, max_row=override, values_only=True), ())
         if not any(has_source_value(value) for value in values):
             raise _invalid_header(sheet.title, override)
         return override, values
-    number = detect_header(sheet.iter_rows(min_row=1, values_only=True), selected, headerless=override == 0)
+    with closing(cached_xlsx_rows(path, sheet, 1, {col + 1 for col in selected})) as rows:
+        number = detect_header(rows, selected, headerless=override == 0)
     if number and include_headers:
         return number, next(sheet.iter_rows(min_row=number, max_row=number, values_only=True), ())
     return number, ()
-
-
-def _writable_xlsx_candidates(sheet, used_rows, selected: Sequence[int]) -> Iterator[tuple[int, list, str]]:
-    if not used_rows:
-        return
-    first = used_rows[0]
-    first_values = [cell.value for (row, _), cell in sheet._cells.items() if row == first and has_source_value(cell.value)]
-    cover = _cover(first_values)
-    notes = {row for (row, _), cell in sheet._cells.items() if _cover_note_label(cell.value)} if cover else set()
-    other_headers = None
-    for row in used_rows:
-        values = [getattr(sheet._cells.get((row, col + 1)), "value", None) for col in selected]
-        values = [value for value in values if has_source_value(value)]
-        kind = "note" if row in notes else ""
-        if row == first and cover:
-            kind = "cover"
-        if not values:
-            if row == first:
-                if _is_source_header(first_values):
-                    kind = "source_header"
-            else:
-                if other_headers is None:
-                    other_headers = _xlsx_source_header_rows(sheet)
-                if row in other_headers:
-                    kind = "source_header"
-        yield row, values, kind
-
-
-def _xlsx_source_header_rows(sheet) -> set[int]:
-    fields: dict[int, set[str]] = {}
-    for (row, _), cell in sheet._cells.items():
-        field = _source_header_field(cell.value)
-        if field:
-            fields.setdefault(row, set()).add(field)
-    rows = {row for row, labels in fields.items() if len(labels) >= 2}
-    for (row, _), cell in sheet._cells.items():
-        if row in rows and not _source_header_field(cell.value) and _is_data_or_title(cell.value):
-            rows.remove(row)
-    return rows
-
-
-def writable_xlsx_header(sheet, used_rows, selected: Sequence[int], override: int | None) -> int | None:
-    if override is not None:
-        if override and override not in used_rows:
-            raise _invalid_header(sheet.title, override)
-        return override if used_rows else None
-    return _select_header(_writable_xlsx_candidates(sheet, used_rows, selected))
 
 
 def xls_manual_headers(book, selected: list[int], overrides: dict[int, int] | None) -> dict[str, int | None]:

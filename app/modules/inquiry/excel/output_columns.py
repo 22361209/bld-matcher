@@ -56,22 +56,16 @@ def prepare_xls_output_columns(source, target, last_data_rows, header_row, count
 
 def xlsx_source_cells(sheet):
     """Inspect instantiated cells only. iter_rows would create cells throughout the styled extent."""
-    last_data_rows, used_rows = {}, set()
+    last_data_rows, last_used_row = {}, 1
     merged_anchors = {(area.min_row, area.min_col) for area in sheet.merged_cells.ranges if area.min_col < area.max_col}
-    header_rows = [[] for _ in range(20)]
     for (row, col), cell in sheet._cells.items():
         if not has_source_value(cell.value):
             continue
         last_row = last_data_rows.setdefault(col, 0)
         if (row, col) not in merged_anchors:
             last_data_rows[col] = max(last_row, row)
-        used_rows.add(row)
-        if row <= len(header_rows):
-            values = header_rows[row - 1]
-            if col > len(values):
-                values.extend([None] * (col - len(values)))
-            values[col - 1] = cell.value
-    return last_data_rows, sorted(used_rows), header_rows
+        last_used_row = max(last_used_row, row)
+    return last_data_rows, last_used_row
 
 
 def prepare_xlsx_output_columns(sheet, last_data_rows, header_row, last_row, count):

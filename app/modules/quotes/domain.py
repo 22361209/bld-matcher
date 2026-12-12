@@ -216,7 +216,7 @@ class QuoteDrawingLink:
 @dataclass(frozen=True, slots=True)
 class QuoteDrawingLinkView:
     link: QuoteDrawingLink
-    file: DrawingFileReference
+    file: DrawingFileReference | None
 
 
 def compact_text(value: object) -> str:

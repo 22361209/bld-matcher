@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import Decimal, ROUND_HALF_UP
@@ -40,6 +41,23 @@ from .ports import (
 
 logger = logging.getLogger(__name__)
 SYSTEM_MANAGED_QUOTE_FIELDS = frozenset({"quoted_by", "source_type", "quote_no"})
+
+
+def _check_drawing_customer(repository: QuoteRepository, quote_id: int, customer_id: int | None) -> None:
+    if repository.has_incompatible_drawing(quote_id, customer_id):
+        raise QuoteValidationError(
+            "quote.drawing_customer_mismatch",
+            "报价行已关联其他客户的图纸，请先解除图纸关联再更换客户。",
+            field="customer_name",
+        )
+
+
+def ensure_drawing_customer(transaction: object, quote_id: int, customer_id: int | None) -> None:
+    """Check a customer reassignment inside the business import's write transaction."""
+    from .factory import get_quote_service
+
+    repository = get_quote_service().unit_of_work_factory().join(transaction)
+    _check_drawing_customer(repository, quote_id, customer_id)
 
 
 class QuoteNotFoundError(LookupError):
@@ -162,15 +180,23 @@ class QuoteService:
             number = repository.next_quote_no(day)
         return number
 
-    def create(self, data: Mapping[str, object], *, actor: str) -> QuoteRecord:
+    @contextmanager
+    def _write_repository(self, transaction: object | None) -> Iterator[QuoteRepository]:
+        if transaction is not None:
+            yield self.unit_of_work_factory().join(transaction)
+            return
         with self.unit_of_work_factory() as unit_of_work:
-            quote_no = self._next_quote_no(unit_of_work.repository)
+            yield unit_of_work.repository
+            unit_of_work.commit()
+
+    def create(self, data: Mapping[str, object], *, actor: str, transaction: object | None = None) -> QuoteRecord:
+        with self._write_repository(transaction) as repository:
+            quote_no = self._next_quote_no(repository)
             draft = build_quote_draft({**data, "quote_no": quote_no}, actor=actor)
             customer_id = self._validate_targets(bld_no=draft.bld_no, customer_name=draft.customer_name)
             draft = replace(draft, customer_id=customer_id)
-            record = unit_of_work.repository.add(draft)
-            unit_of_work.repository.audit("新增报价记录", record, actor=actor)
-            unit_of_work.commit()
+            record = repository.add(draft)
+            repository.audit("新增报价记录", record, actor=actor)
         return record
 
     def create_many(
@@ -391,11 +417,11 @@ class QuoteService:
         return reference
 
     def link_drawing(self, quote_id: int, drawing_file_id: object, *, actor: str) -> QuoteRecord:
-        reference = self._drawing_reference(drawing_file_id)
         with self.unit_of_work_factory() as unit_of_work:
-            record = unit_of_work.repository.get(quote_id)
+            record = unit_of_work.repository.lock_for_edit(quote_id)
             if record is None:
                 raise QuoteNotFoundError(quote_id)
+            reference = self._drawing_reference(drawing_file_id)
             customer_id = self._resolve_record_customer_id(record)
             if customer_id is None or reference.customer_id != customer_id:
                 raise QuoteValidationError(
@@ -430,29 +456,41 @@ class QuoteService:
         return record
 
     def drawing_links_by_quote_no(self, quote_no: object) -> dict[int, list[QuoteDrawingLinkView]]:
+        return self.records_with_drawings(quote_no)[1]
+
+    def records_with_drawings(
+        self, quote_no: object,
+    ) -> tuple[list[QuoteRecord], dict[int, list[QuoteDrawingLinkView]]]:
         number = compact_text(quote_no)
-        if not number or self.customer_drawing_directory is None:
-            return {}
+        if not number:
+            return [], {}
+        if self.customer_drawing_directory is None:
+            return self.records_by_quote_no(number), {}
         with self.unit_of_work_factory() as unit_of_work:
-            records = unit_of_work.repository.list_by_quote_no(number)
-            links = unit_of_work.repository.drawing_links([record.id for record in records])
+            records, links = unit_of_work.repository.detail_snapshot(number)
         file_ids = [link.drawing_file_id for record_links in links.values() for link in record_links]
         references = self.customer_drawing_directory.file_references(file_ids)
-        return {
-            record_id: [
-                QuoteDrawingLinkView(link=link, file=references[link.drawing_file_id])
-                for link in record_links
-                if link.drawing_file_id in references
-            ]
-            for record_id, record_links in links.items()
-        }
+        result: dict[int, list[QuoteDrawingLinkView]] = {}
+        for record in records:
+            views: list[QuoteDrawingLinkView] = []
+            result[record.id] = views
+            if not links.get(record.id):
+                continue
+            customer_id = self._resolve_record_customer_id(record)
+            for link in links[record.id]:
+                reference = references.get(link.drawing_file_id)
+                # Keep a way to unlink historical mismatches without showing the wrong document.
+                if reference is None or reference.customer_id != customer_id:
+                    reference = None
+                views.append(QuoteDrawingLinkView(link=link, file=reference))
+        return records, result
 
     def drawing_link_options_by_quote_no(self, quote_no: object) -> dict[int, list[dict[str, object]]]:
-        number = compact_text(quote_no)
-        if not number or self.customer_drawing_directory is None:
+        return self.drawing_link_options_for_records(self.records_by_quote_no(quote_no))
+
+    def drawing_link_options_for_records(self, records: Sequence[QuoteRecord]) -> dict[int, list[dict[str, object]]]:
+        if self.customer_drawing_directory is None:
             return {}
-        with self.unit_of_work_factory() as unit_of_work:
-            records = unit_of_work.repository.list_by_quote_no(number)
         options_by_customer: dict[int, list[dict[str, object]]] = {}
         options: dict[int, list[dict[str, object]]] = {}
         for record in records:
@@ -500,17 +538,8 @@ class QuoteService:
                 "客户改名前后的名称不能为空。",
                 field="customer_name",
             )
-        if transaction is not None:
-            repository = self.unit_of_work_factory().join(transaction)
+        with self._write_repository(transaction) as repository:
             return repository.rename_customer_references(int(customer_id), previous, replacement)
-        with self.unit_of_work_factory() as unit_of_work:
-            updated = unit_of_work.repository.rename_customer_references(
-                int(customer_id),
-                previous,
-                replacement,
-            )
-            unit_of_work.commit()
-        return updated
 
     def update(
         self,
@@ -519,9 +548,10 @@ class QuoteService:
         *,
         actor: str,
         expected_version: int,
+        transaction: object | None = None,
     ) -> QuoteRecord:
-        with self.unit_of_work_factory() as unit_of_work:
-            before = unit_of_work.repository.lock_for_edit(quote_id)
+        with self._write_repository(transaction) as repository:
+            before = repository.lock_for_edit(quote_id)
             if before is None:
                 raise QuoteNotFoundError(quote_id)
             if expected_version != before.version:
@@ -553,22 +583,22 @@ class QuoteService:
                     draft,
                     customer_id=self._validate_customer(draft.customer_name),
                 )
-            after = unit_of_work.repository.update(
+                _check_drawing_customer(repository, quote_id, draft.customer_id)
+            after = repository.update(
                 quote_id,
                 draft,
                 expected_version=before.version,
             )
             if after is None:
-                current = unit_of_work.repository.get(quote_id)
+                current = repository.get(quote_id)
                 raise QuoteVersionConflictError(
                     quote_id,
                     expected_version=before.version,
                     current_version=current.version if current else before.version + 1,
                 )
             if before.payload() != after.payload():
-                unit_of_work.repository.add_revision(before, after, actor=actor)
-                unit_of_work.repository.audit("修正报价记录", after, actor=actor)
-            unit_of_work.commit()
+                repository.add_revision(before, after, actor=actor)
+                repository.audit("修正报价记录", after, actor=actor)
         return after
 
     def delete(self, quote_id: int, *, actor: str, expected_version: int | None = None) -> QuoteRecord:

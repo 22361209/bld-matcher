@@ -194,9 +194,16 @@ class CustomerService:
         if len(text) > 200:
             raise CustomerValidationError("customer.name_too_long", "客户名称不能超过 200 个字符。")
         with self.connection_factory() as connection:
+            sync_id = customer_sync_id(text)
+            available = repository.reserve_customer_identity(connection, sync_id)
             if repository.find_by_name(connection, text):
                 raise CustomerValidationError("customer.duplicate", f"客户 {text} 已存在。")
-            customer = repository.insert_customer(connection, name=text, sync_id=customer_sync_id(text))
+            if not available:
+                raise CustomerValidationError(
+                    "customer.duplicate",
+                    "该名称对应的同步标识已由改名后的客户使用，请核对原客户档案或使用其他名称。",
+                )
+            customer = repository.insert_customer(connection, name=text, sync_id=sync_id)
             log_event(connection, "新增客户", "customer", customer.name, actor=actor)
             connection.commit()
             return customer

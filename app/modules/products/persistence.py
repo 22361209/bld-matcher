@@ -9,6 +9,7 @@ from pathlib import Path
 from app.database import connect
 from app.drawings import DRAWING_PDF_DIR, _relative_to_data, drawing_storage_name
 from app.matcher import PSA_352X_BRANDS, ProductCatalog, compact_text, normalize_code, psa_352x_key, split_codes
+from app.modules.customer_products.catalog_rename import check_catalog_rename, rename_catalog_references
 from app.platform.audit_store import log_event
 from app.platform.record_revision import revision_time
 from app.product_media import PRODUCT_IMAGE_DATA_PREFIX, image_slot_field, product_image_storage_name
@@ -158,6 +159,29 @@ def upsert_product(
         connection.commit()
 
 
+def validate_bld_rename(connection: sqlite3.Connection, old_bld_no: str, new_bld_no: str) -> tuple[sqlite3.Row, str]:
+    old = compact_text(old_bld_no)
+    new = compact_text(new_bld_no)
+    if not old or not new:
+        raise ValueError("BLD NO. 不能为空。")
+    if old == new:
+        raise ValueError("新旧 BLD NO. 相同，无需迁移。")
+
+    matches = connection.execute(
+        "SELECT * FROM products WHERE bld_no = ? COLLATE NOCASE LIMIT 2", (old,)
+    ).fetchall()
+    if not matches:
+        raise ValueError(f"产品 {old} 不存在。")
+    if len(matches) > 1:
+        raise ValueError(f"产品 {old} 存在仅大小写不同的重复型号，请先核对产品目录。")
+    if connection.execute(
+        "SELECT 1 FROM products WHERE bld_no = ? COLLATE NOCASE", (new,)
+    ).fetchone():
+        raise ValueError(f"BLD NO. {new} 已存在。")
+    check_catalog_rename(connection, old, new)
+    return matches[0], new
+
+
 def rename_bld_no(
     connection: sqlite3.Connection,
     old_bld_no: str,
@@ -171,33 +195,19 @@ def rename_bld_no(
     The caller is responsible for renaming any associated media files and for
     creating a database backup before invoking this function.
     """
-    old = compact_text(old_bld_no)
-    new = compact_text(new_bld_no)
-    if not old or not new:
-        raise ValueError("BLD NO. 不能为空。")
-    if old == new:
-        raise ValueError("新旧 BLD NO. 相同，无需迁移。")
-
-    old_row = connection.execute(
-        "SELECT * FROM products WHERE UPPER(bld_no) = UPPER(?)", (old,)
-    ).fetchone()
-    if old_row is None:
-        raise ValueError(f"产品 {old} 不存在。")
-    if connection.execute(
-        "SELECT 1 FROM products WHERE UPPER(bld_no) = UPPER(?)", (new,)
-    ).fetchone():
-        raise ValueError(f"BLD NO. {new} 已存在。")
-
+    old_row, new = validate_bld_rename(connection, old_bld_no, new_bld_no)
     timestamp = revision_time(old_row["updated_at"])
     old = old_row["bld_no"]
     # Invalidate any open edit/delete form or contract selection bound to the old product.
     counts = {"quote_records": connection.execute(
-        "UPDATE quote_records SET bld_no=?, updated_at=?, version=version+1 WHERE bld_no=?",
-        (new, timestamp, old),
+        """UPDATE quote_records SET bld_no=?, product_model=?, updated_at=?, version=version+1
+           WHERE COALESCE(NULLIF(bld_no, ''), product_model) = ? COLLATE NOCASE""",
+        (new, new, timestamp, old),
     ).rowcount}
+    counts["customer_products"] = rename_catalog_references(connection, old, new, actor=actor, timestamp=timestamp)
     for table in ("aliases", "customer_price_records"):
         cursor = connection.execute(
-            f"UPDATE {table} SET bld_no = ?, updated_at = ? WHERE bld_no = ?",
+            f"UPDATE {table} SET bld_no = ?, updated_at = ? WHERE bld_no = ? COLLATE NOCASE",
             (new, timestamp, old),
         )
         counts[table] = cursor.rowcount
@@ -238,6 +248,7 @@ def rename_bld_no(
         + f"；产品 {counts.get('products', 0)} 条"
         + f"，人工映射 {counts.get('aliases', 0)} 条"
         + f"，客户价格 {counts.get('customer_price_records', 0)} 条"
+        + f"，客户商品 {counts['customer_products']} 条"
         + f"，报价 {counts.get('quote_records', 0)} 条"
     )
     log_event(connection, "产品型号迁移", "product", new, detail, actor=actor)

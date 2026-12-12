@@ -96,6 +96,8 @@ FIELD_LABELS = {
     "quote_date": "报价日期",
     "quote_no": "报价单号",
     "quoted_by": "报价人",
+    "removed_at": "移除时间",
+    "removed_by": "移除人",
     "remark": "备注",
     "series": "系列",
     "source": "来源",

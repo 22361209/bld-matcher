@@ -8,9 +8,11 @@ from typing import cast
 
 from app.database import connect
 from app.modules.costing.business_sync import apply_costing, current_stamping_source_ids
+from app.modules.customers.service import customer_sync_id
+from app.modules.materials.tube_references import bom_tube_references, validate_tube_import
 from app.modules.products.option_values import register_product_option_values
+from app.modules.quotes.service import ensure_drawing_customer
 from app.platform.audit_store import log_event
-from app.platform.sync_identity import stable_sync_id
 
 from ._authorization import SyncAccess, SyncPermissionError
 from ._comparison import (
@@ -115,6 +117,9 @@ def _normalize_quote_customer_links(
         target_name = customers[target_id]
         if customer_id == target_id and row["customer_name"] == target_name:
             continue
+        if customer_id != target_id:
+            # Only the final local mapping identifies the owner, including for legacy name-only quotes.
+            ensure_drawing_customer(connection, quote_id, target_id)
         # Imported rows already received their revision in _write_values.
         if quote_id in imported_quotes:
             connection.execute(
@@ -155,10 +160,12 @@ def resolve_quote_customers(
     for name in unresolved:
         target = mappings.get(name)
         if target is None:
-            connection.execute(
-                "INSERT OR IGNORE INTO customers (name, sync_id) VALUES (?, ?)",
-                (name, stable_sync_id("customer", name.upper(), 1)),
-            )
+            sync_id = customer_sync_id(name)
+            existing = connection.execute("SELECT name FROM customers WHERE sync_id = ?", (sync_id,)).fetchone()
+            if existing is None:
+                connection.execute("INSERT INTO customers (name, sync_id) VALUES (?, ?)", (name, sync_id))
+            elif _customer_name_key(existing["name"]) != _customer_name_key(name):
+                raise ValueError(f"「{name}」是已有客户的历史名称，不能重复新建。请重新预览并映射到已有客户。")
             continue
         local = connection.execute(
             "SELECT name FROM customers WHERE name = ? COLLATE NOCASE",
@@ -258,6 +265,7 @@ def _apply_package(
         renamed: dict[int, str] = {}
         new_names: set[str] = set()
         imported_numbers: set[str] = set()
+        previous_tubes = bom_tube_references(connection) if payload.get("tubes") else {}
         for key, incoming_rows in payload.items():
             if key == "costing":
                 result[key] = apply_costing(connection, incoming_rows[0], selected_conflicts.get(key, set()))
@@ -374,6 +382,8 @@ def _apply_package(
             material_counts = result.get("materials", {})
             if material_counts.get("new") or material_counts.get("updated"):
                 migrate_rows(connection)
+        if previous_tubes:
+            validate_tube_import(connection, previous_tubes)
         if structured_product_images:
             product_image_apply_fn(connection, package_path, manifest, media_backup_root, media_changes)
         if deactivate_local_only and "products" in payload:
@@ -419,11 +429,14 @@ def _apply_package(
             raise ValueError("提交前数据包已变化，请重新预览。")
         connection.commit()
     except Exception:
-        connection.rollback()
+        # Product uploads also take the SQLite writer lock. Keep it until all files are restored.
         try:
-            restore_development_files(development_changes)
+            try:
+                restore_development_files(development_changes)
+            finally:
+                media_restore_fn(media_changes)
         finally:
-            media_restore_fn(media_changes)
+            connection.rollback()
         raise
     finally:
         connection.close()

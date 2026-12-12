@@ -180,6 +180,30 @@ class QuoteDrawingLinkTest(unittest.TestCase):
             self.service.link_drawing(record.id, 13, actor="linker")
         self.assertEqual(self._link_count(record.id), 0)
 
+    def test_reassign_requires_unlink_and_preserves_original_quote_on_failure(self):
+        record = self.service.create(self.quote_data(), actor="tester")
+        self.service.link_drawing(record.id, 11, actor="tester")
+        changed = self.service.update(record.id, {"tax_price": 12}, actor="tester", expected_version=1)
+        with self.assertRaisesRegex(QuoteValidationError, "解除图纸关联"):
+            self.service.update(record.id, {"customer_name": "Other Customer"}, actor="tester", expected_version=2)
+        self.assertEqual(self.service.get_record(record.id), changed)
+        view = self.service.drawing_links_by_quote_no(record.quote_no)[record.id][0]
+        self.assertEqual(view.file.customer_id, 1)
+        self.service.unlink_drawing(record.id, view.link.id, actor="tester")
+        updated = self.service.update(
+            record.id, {"customer_name": "Other Customer"}, actor="tester", expected_version=2
+        )
+        self.assertEqual(updated.customer_id, 2)
+
+    def test_legacy_mismatched_drawing_can_only_be_unlinked(self):
+        record = self.service.create(self.quote_data(), actor="tester")
+        with connect(self.db_path) as connection:
+            SQLiteQuoteRepository(connection).link_drawing(record.id, 13, actor="legacy")
+        view = self.service.drawing_links_by_quote_no(record.quote_no)[record.id][0]
+        self.assertIsNone(view.file)
+        self.service.unlink_drawing(record.id, view.link.id, actor="tester")
+        self.assertEqual(self._link_count(record.id), 0)
+
     def test_link_drawing_accepts_both_drawing_kinds(self):
         record = self.service.create(self.quote_data(), actor="linker")
         self.service.link_drawing(record.id, 11, actor="linker")
@@ -272,6 +296,27 @@ class QuoteDrawingLinkTest(unittest.TestCase):
 
         self.service.delete(record.id, actor="linker")
         self.assertEqual(self._link_count(record.id), 0)
+
+    def test_detail_keeps_one_customer_when_another_request_reassigns_the_quote_and_links_a_drawing(self):
+        record = self.service.create(self.quote_data(), actor="tester")
+        read_links = SQLiteQuoteRepository.drawing_links
+
+        def change_customer_between_reads(repository, ids):
+            self.service.update(
+                record.id, {"customer_name": "Other Customer"}, actor="editor", expected_version=record.version,
+            )
+            self.service.link_drawing(record.id, 13, actor="editor")
+            return read_links(repository, ids)
+
+        with patch.object(SQLiteQuoteRepository, "drawing_links", change_customer_between_reads):
+            records, links = self.service.records_with_drawings(record.quote_no)
+        self.assertEqual(records[0].customer_id, 1)
+        self.assertEqual(links[record.id], [])
+        options = self.service.drawing_link_options_for_records(records)[record.id]
+        self.assertEqual({option["group_id"] for option in options}, {1, 3})
+        current, links = self.service.records_with_drawings(record.quote_no)
+        self.assertEqual(current[0].customer_id, 2)
+        self.assertEqual(links[record.id][0].file.file_id, 13)
 
     def test_drawing_links_by_quote_no_enriches_and_flags_newer_versions(self):
         record = self.service.create(self.quote_data(), actor="linker")

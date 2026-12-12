@@ -24,6 +24,7 @@ from ._comparison import (
     media_summary,
     normalized_incoming,
     preview_label,
+    revision_column,
     state_token,
     syncable_incoming_rows,
 )
@@ -86,6 +87,7 @@ def _preview_package(
                 summary[key] = preview_aggregates(connection, incoming_rows, development_file_dir)
                 continue
             table, identity, label = DATASETS[key]
+            revision = revision_column(key)
             syncable_rows, ignored_inactive = syncable_incoming_rows(key, incoming_rows, include_inactive=date_changes is not None)
             record_columns = columns(connection, table)
             optional_columns = {"products": CATALOG_FIELDS, "materials": ("net_weight", "material_grade"),
@@ -157,8 +159,8 @@ def _preview_package(
                             "all_fields": (
                                 all_comparison_fields(key, local_row, incoming, record_columns) if local_row else []
                             ),
-                            "local_updated_at": local_row["updated_at"] if local_row else "",
-                            "incoming_updated_at": incoming.get("updated_at", ""),
+                            "local_updated_at": local_row[revision] if local_row else "",
+                            "incoming_updated_at": incoming.get(revision, ""),
                         }
                     )
                 if row_status != "unchanged":
@@ -167,8 +169,8 @@ def _preview_package(
                             "status": row_status,
                             "key": str(incoming[identity]),
                             "label": preview_label(key, incoming),
-                            "local_updated_at": local_row["updated_at"] if local_row else "",
-                            "incoming_updated_at": incoming.get("updated_at", ""),
+                            "local_updated_at": local_row[revision] if local_row else "",
+                            "incoming_updated_at": incoming.get(revision, ""),
                             "change_kind": incoming.get("change_kind"),
                             "change_at": incoming.get("change_at"),
                         }

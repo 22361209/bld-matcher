@@ -130,12 +130,89 @@ export function contractPreview(entries, currency = "CNY") {
   };
 }
 
+export function setupContractProductLookup(body, { isSalesContract, syncRows }) {
+  const productCache = new Map();
+  const lookups = new WeakMap();
+  const fields = [
+    ["[data-purchase-oe]", "oe_no"],
+    ["[data-purchase-name]", "product_name"],
+    ["[data-purchase-models]", "models"],
+  ];
+  const code = (input) => input.value.trim().toUpperCase();
+  const editableCode = (input) => input.matches?.("[data-purchase-bld]") && !input.readOnly;
+
+  const invalidate = (input) => {
+    const row = input.closest("tr");
+    const previous = lookups.get(row);
+    if (!previous || previous.code === code(input)) return;
+    // Invalidate on input, even if the user types the same model again before blur.
+    lookups.delete(row);
+    for (const [selector, key] of fields) {
+      const field = row.querySelector(selector);
+      if (!previous.edited.has(field) && field.value === previous.product?.[key]) field.value = "";
+    }
+    if (previous.autoPrice) {
+      row.querySelector('[name="unit_price[]"]').value = "";
+      syncRows();
+    }
+  };
+
+  body.addEventListener("input", ({ target }) => {
+    if (editableCode(target)) invalidate(target);
+    const state = lookups.get(target.closest("tr"));
+    if (!state) return;
+    state.edited.add(target);
+    if (target.name === "unit_price[]") state.autoPrice = false;
+  });
+
+  const lookup = async ({ target: input }) => {
+    if (!editableCode(input)) return;
+    invalidate(input);
+    const row = input.closest("tr");
+    const key = code(input);
+    if (!key || !row || lookups.has(row)) return;
+    const state = { code: key, autoPrice: false, edited: new Set() };
+    lookups.set(row, state);
+    try {
+      let product = productCache.get(key);
+      if (!product) {
+        const response = await fetch(`/purchase-contracts/product-lookup?bld=${encodeURIComponent(input.value.trim())}`, {
+          headers: { Accept: "application/json" },
+        });
+        if (!response.ok) return;
+        product = await response.json();
+      }
+      if (lookups.get(row) !== state || code(input) !== key || !body.contains(input) || input.readOnly) return;
+      if (!product.found) return;
+      productCache.set(key, product);
+      state.product = product;
+      input.value = product.bld_no;
+      state.code = code(input);
+      for (const [selector, field] of fields) {
+        const target = row.querySelector(selector);
+        if (!state.edited.has(target)) target.value = product[field] || "";
+      }
+      const price = row.querySelector('[name="unit_price[]"]');
+      if (isSalesContract && !price.readOnly && !price.value && !state.edited.has(price) && product.price_cny != null) {
+        price.value = String(product.price_cny);
+        state.autoPrice = true;
+        syncRows();
+      }
+    } catch (_error) {
+      // 留在手动填写状态。
+    } finally {
+      if (!state.product && lookups.get(row) === state) lookups.delete(row);
+    }
+  };
+  body.addEventListener("change", lookup);
+  body.addEventListener("blur", lookup, true);
+}
+
 const bindContractForm = (form) => {
   const body = form.querySelector("[data-purchase-rows]");
   const addButton = form.querySelector("[data-add-purchase-row]");
   if (!(body instanceof HTMLTableSectionElement) || !(addButton instanceof HTMLButtonElement)) return;
   const isSalesContract = form.dataset.contractKind === "sales";
-  const productCache = new Map();
 
   const totalQuantityCell = form.querySelector("[data-purchase-total-quantity]");
   const totalAmountCell = form.querySelector("[data-purchase-total-amount]");
@@ -225,52 +302,7 @@ const bindContractForm = (form) => {
     return row;
   };
 
-  const setValue = (row, selector, value) => {
-    const input = row.querySelector(selector);
-    if (input instanceof HTMLInputElement) {
-      input.value = value || "";
-    }
-  };
-
-  const applyProduct = (row, product) => {
-    if (!product || !product.found) {
-      setValue(row, "[data-purchase-oe]", "");
-      setValue(row, "[data-purchase-name]", "");
-      setValue(row, "[data-purchase-models]", "");
-      return;
-    }
-    setValue(row, "[data-purchase-bld]", product.bld_no);
-    setValue(row, "[data-purchase-oe]", product.oe_no);
-    setValue(row, "[data-purchase-name]", product.product_name);
-    setValue(row, "[data-purchase-models]", product.models);
-    const unitPriceInput = row.querySelector('[name="unit_price[]"]');
-    if (isSalesContract && unitPriceInput instanceof HTMLInputElement && !unitPriceInput.value && product.price_cny !== null && product.price_cny !== undefined) {
-      unitPriceInput.value = String(product.price_cny);
-      syncRows();
-    }
-  };
-
-  const lookupProduct = async (input) => {
-    const bld = input.value.trim();
-    const row = input.closest("tr");
-    if (!bld || !(row instanceof HTMLTableRowElement)) return;
-    const cacheKey = bld.toUpperCase();
-    if (productCache.has(cacheKey)) {
-      applyProduct(row, productCache.get(cacheKey));
-      return;
-    }
-    try {
-      const response = await fetch(`/purchase-contracts/product-lookup?bld=${encodeURIComponent(bld)}`, {
-        headers: { Accept: "application/json" },
-      });
-      if (!response.ok) return;
-      const product = await response.json();
-      productCache.set(cacheKey, product);
-      applyProduct(row, product);
-    } catch (_error) {
-      // 留在手动填写状态。
-    }
-  };
+  setupContractProductLookup(body, { isSalesContract, syncRows });
 
   addButton.addEventListener("click", () => {
     const row = createRow();
@@ -297,19 +329,9 @@ const bindContractForm = (form) => {
     }
   });
 
-  body.addEventListener("change", (event) => {
-    const input = event.target;
-    if (input instanceof HTMLInputElement && input.matches("[data-purchase-bld]")) {
-      lookupProduct(input);
-    }
-  });
-
   body.addEventListener("blur", (event) => {
     const input = event.target;
     if (input instanceof HTMLInputElement && input.name === "unit_price[]") syncRows();
-    if (input instanceof HTMLInputElement && input.matches("[data-purchase-bld]")) {
-      lookupProduct(input);
-    }
   }, true);
 
   form.querySelectorAll(".paper-textarea").forEach((textarea) => {

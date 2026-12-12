@@ -4,12 +4,14 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 
 from .bom_common import (
-    ASSEMBLY, KINDS, PART_FIELDS, PLATE, STAMP, TUBE_KINDS,
+    ASSEMBLY, KINDS, PLATE, STAMP, TUBE_KINDS,
     assembly_revision, link_id, part, plate_code, positive, revision_time,
 )
+from .bom_parts import PlateConflict, reserved_plate_code, save_part, stock
 from .bom_removal import delete_part, install_removals, remove_link, restore_link
 from .domain import material_grade_for_code
 from .specification import _parse_material_spec_text
+from .tube_references import check_assembly_tubes
 from .weights import validated_net_weight, validated_part_weight
 
 
@@ -40,27 +42,13 @@ def install(conn):
         migrate_rows(conn)
 
 
-def save_part(conn, values):
-    conn.execute("""INSERT INTO bom_parts(code,name,model,kind,plate,pieces,net_weight,grade,thickness,width,length,updated_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(code) DO UPDATE SET name=excluded.name,model=excluded.model,
-        plate=excluded.plate,pieces=excluded.pieces,net_weight=excluded.net_weight,updated_at=excluded.updated_at""",
-        [*(values.get(k) for k in PART_FIELDS), revision_time()])
-
-
-def stock(conn, grade, dimensions):
-    dims = [positive(v, "板料尺寸") for v in dimensions]
-    row = dict(zip(("thickness", "width", "length"), dims, strict=True))
-    code = plate_code(grade, row)
-    if not part(conn, code):
-        save_part(conn, {**row, "code": code, "name": grade, "grade": grade, "kind": PLATE})
-    return code
-
-
 def add_link(conn, parent, child, qty: float = 1, active=1, origin=None):
     if conn.execute("SELECT 1 FROM bom_links WHERE parent=? AND child=?", (parent, child)).fetchone():
         raise ExistingBomLink("该母件已有此子件，可在原关系上修改用量或启用。")
     if conn.execute("SELECT 1 FROM bom_removed_links WHERE parent=? AND child=?", (parent, child)).fetchone():
         raise ValueError("这条关系已移除，请在“已移除”中恢复。")
+    if active and not origin:
+        check_assembly_tubes(conn, child)
     if parent == child or conn.execute("""WITH RECURSIVE descendants(code) AS
         (SELECT child FROM bom_links WHERE parent=? UNION SELECT b.child FROM bom_links b
          JOIN descendants d ON d.code=b.parent) SELECT 1 FROM descendants WHERE code=?""", (child, parent)).fetchone():
@@ -94,9 +82,11 @@ def migrate_rows(conn):
             continue
         counts = Counter(m.casefold() for m in models)
         rows = [r for r in rows if counts[r["model"].casefold()] == 1]
-        if not rows:
+        if not rows or reserved_plate_code(code):
             continue
         models = [r["model"] for r in rows]
+        if any(reserved_plate_code(m) for m in models):
+            continue
         r = rows[0]
         existing = part(conn, code)
         if any((parent := part(conn, m)) and (parent["kind"] != ASSEMBLY or parent["code"] != m) for m in models):
@@ -115,7 +105,11 @@ def migrate_rows(conn):
                          or existing["plate"] != expected_plate or existing["pieces"] != r["pieces"]
                          or (net and existing["net_weight"] and net != existing["net_weight"])):
             continue
-        plate = stock(conn, grade, dims)
+        try:
+            plate = stock(conn, grade, dims, stamp_code=code)
+        except PlateConflict:
+            # Keep ambiguous historical records pending, including during database upgrades.
+            continue
         if not existing or (net and not existing["net_weight"]):
             save_part(conn, dict(code=code, kind=STAMP, name=r["part"], plate=plate, pieces=r["pieces"], net_weight=net))
         for row in rows:
@@ -171,7 +165,7 @@ def save_assembly(conn, data, actor):
                   net_weight=data.get("net_weight"), revision=data.get("revision", ""))
     update_bom(conn, values, actor)
 
-    fields = ("child_code", "child_qty", "new_name", "new_kind", "new_spec", "new_pieces", "new_net_weight", "new_tube_code")
+    fields = ("child_code", "child_qty", "new_name", "new_kind", "new_spec", "new_pieces", "new_net_weight")
     columns = {key: _form_values(data, key) for key in fields}
     count = len(columns["child_code"])
     if count > 500 or any(len(values) not in (0, count) for key, values in columns.items() if key != "child_code"):
@@ -187,16 +181,20 @@ def save_assembly(conn, data, actor):
         child = part(conn, child_code)
         new_kind = columns["new_kind"][index] if columns["new_kind"] else ""
         if child:
+            if child["kind"] == PLATE or child["code"] != child_code:
+                raise ValueError(f"请按已有子件的编码选择物料，不能直接装配板料：{child_code}。")
             if new_kind:
                 raise ValueError(f"子件 {child_code} 已存在，请直接选择，不要重复新建。")
         else:
             new_values = {key: (columns[key][index] if columns[key] else "") for key in fields}
             update_bom(conn, dict(action="create", code=child_code, name=new_values["new_name"],
                                   kind=new_kind, spec=new_values["new_spec"], pieces=new_values["new_pieces"],
-                                  net_weight=new_values["new_net_weight"], tube_code=new_values["new_tube_code"]), actor)
+                                  net_weight=new_values["new_net_weight"]), actor)
         qty = positive(columns["child_qty"][index], f"第 {index + 1} 行装配用量")
-        link = conn.execute("SELECT qty,updated_at FROM bom_links WHERE parent=? AND child=?", (code, child_code)).fetchone()
+        link = conn.execute("SELECT qty,active FROM bom_links WHERE parent=? AND child=?", (code, child_code)).fetchone()
         if link:
+            if link["active"]:
+                check_assembly_tubes(conn, child_code)
             if link["qty"] != qty:
                 conn.execute("UPDATE bom_links SET qty=?,updated_at=? WHERE parent=? AND child=?",
                              (qty, revision_time(), code, child_code))
@@ -235,11 +233,11 @@ def update_bom(conn, data, actor="local"):
     if action in ("attach", "usage", "create", "copy") and data.get("parent") and (not parent or parent["kind"] != ASSEMBLY):
         raise ValueError("请选择有效的装配母件。")
     if action == "attach" and parent and data.get("tube_kind") in TUBE_KINDS:
-        if data.get("tube_code") != code:
-            raise ValueError("请选择管件资料中已登记的启用编码。")
         if current and current["kind"] not in TUBE_KINDS:
             raise ValueError("此编码已作为其他物料建档，不能重复作为管件引用。")
         if not current:
+            if reserved_plate_code(code):
+                raise ValueError("该编码为板料编码，不能作为管件引用。")
             if conn.execute("SELECT 1 FROM material_items WHERE code=? COLLATE NOCASE", (code,)).fetchone():
                 raise ValueError("此编码已有待核对的历史资料。")
             save_part(conn, dict(code=code, name=data["tube_kind"], kind=data["tube_kind"]))
@@ -248,14 +246,14 @@ def update_bom(conn, data, actor="local"):
         if not parent or not current or current["kind"] == PLATE:
             raise ValueError("请选择已有子件。")
         if action == "attach":
-            if current["kind"] in TUBE_KINDS and data.get("tube_code") != code:
-                raise ValueError("管件必须引用管件资料中已登记的启用编码。")
             add_link(conn, parent["code"], current["code"], data.get("qty"))
         else:
             original = conn.execute("SELECT updated_at FROM bom_links WHERE parent=? AND child=?",
                                     (parent["code"], current["code"])).fetchone()
             if data.get("revision") and (not original or original[0] != data["revision"]):
                 raise ValueError("装配关系已变更，请重新核对。")
+            if data.get("active") == "1":
+                check_assembly_tubes(conn, current["code"])
             cursor = conn.execute("""UPDATE bom_links SET qty=?,active=?,updated_at=? WHERE parent=? AND child=?""",
                 (positive(data.get("qty"), "装配用量"), int(data.get("active") == "1"), revision_time(), parent["code"], current["code"]))
             if not cursor.rowcount:
@@ -268,8 +266,10 @@ def update_bom(conn, data, actor="local"):
             raise ValueError("请选择有效物料。")
         kind = current["kind"]
     else:
-        if not code or len(code) > 120 or code.startswith("板料/"):
+        if not code or len(code) > 120:
             raise ValueError("请填写有效的新物料编码。")
+        if reserved_plate_code(code):
+            raise ValueError("该编码为板料编码，请为物料使用其他编码。")
         if current or conn.execute("SELECT 1 FROM material_items WHERE code=? COLLATE NOCASE OR model=? COLLATE NOCASE",
                                    (code, code)).fetchone():
             raise ValueError("编码已存在，请添加已有子件或先核对历史资料。")
@@ -280,13 +280,11 @@ def update_bom(conn, data, actor="local"):
     name = str(data.get("name", "")).strip()
     if kind not in KINDS or not name:
         raise ValueError("请填写物料类型和名称。")
-    if action in ("create", "copy") and kind in TUBE_KINDS and data.get("tube_code") != code:
-        raise ValueError("请先建立管件资料，再在 BOM 中引用其编码。")
     values: dict = dict(code=code, name=name, model=str(data.get("model", "")).strip(), kind=kind)
     if kind == STAMP:
         grade = material_grade_for_code(code)
         dims = _parse_material_spec_text(data.get("spec"))
-        plate = stock(conn, grade, dims)
+        plate = stock(conn, grade, dims, stamp_code=code)
         pieces = positive(data.get("pieces"), "下料只数")
         net = validated_net_weight(dict(thickness=dims[0], width=dims[1], length=dims[2], pieces=pieces), data.get("net_weight"))
         values.update(plate=plate, pieces=pieces, net_weight=net)

@@ -124,6 +124,8 @@ class CustomerProductService:
         committed = False
         try:
             with self.unit_of_work_factory() as unit_of_work:
+                # Keep a catalog rename from committing between the quote lookup and the insert.
+                unit_of_work.repository.begin_write()
                 customer = unit_of_work.repository.customer_identity(customer_id)
                 if customer is None:
                     raise CustomerProductValidationError("customer.not_found", "客户不存在。")
@@ -194,7 +196,7 @@ class CustomerProductService:
         actor: str,
         expected_version: str | None = None,
     ) -> CustomerProduct:
-        # bld_no 一经建立不可修改。
+        # 客户商品编辑不能修改 BLD 号，改号仅通过产品目录统一迁移。
         cleaned_code = clean_product_code(code)
         cleaned_name = clean_product_name(name)
         with self.unit_of_work_factory() as unit_of_work:

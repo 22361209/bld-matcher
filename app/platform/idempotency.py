@@ -5,9 +5,11 @@ import hmac
 import json
 import re
 import sqlite3
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import wraps
+from typing import overload
 
 from flask import Response, current_app, make_response, request
 
@@ -58,6 +60,7 @@ def _claim(
     method: str,
     key: str,
     request_hash: str,
+    atomic: bool = False,
 ) -> IdempotencyClaim:
     now = datetime.now()
     conn.execute("BEGIN IMMEDIATE")
@@ -110,7 +113,8 @@ def _claim(
             _timestamp(now + IDEMPOTENCY_PENDING_TTL),
         ),
     )
-    conn.commit()
+    if not atomic:
+        conn.commit()
     return IdempotencyClaim("claimed")
 
 
@@ -141,8 +145,9 @@ def _complete(
     key: str,
     response: Response,
 ) -> None:
-    conn.execute("BEGIN IMMEDIATE")
-    conn.execute(
+    if not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE")
+    result = conn.execute(
         """
         UPDATE api_idempotency_keys
         SET state = 'completed', response_status = ?, response_body = ?, response_content_type = ?,
@@ -169,6 +174,8 @@ def _complete(
             key,
         ),
     )
+    if result.rowcount != 1:
+        raise RuntimeError("Idempotency claim no longer pending.")
     record_api_mutation(
         conn,
         context=current_audit_context(),
@@ -180,7 +187,21 @@ def _complete(
     conn.commit()
 
 
-def idempotency_required(fn):
+@overload
+def idempotency_required(fn: Callable, *, atomic: bool = False) -> Callable[..., Response]: ...
+
+
+@overload
+def idempotency_required(*, atomic: bool) -> Callable[[Callable], Callable[..., Response]]: ...
+
+
+def idempotency_required(
+    fn: Callable | None = None, *, atomic: bool = False,
+) -> Callable[..., Response] | Callable[[Callable], Callable[..., Response]]:
+    """Atomic handlers must join the supplied transaction and leave commit to this guard."""
+    if fn is None:
+        return lambda handler: idempotency_required(handler, atomic=atomic)
+
     @wraps(fn)
     def wrapper(*args, **kwargs):
         principal = current_api_principal()
@@ -199,15 +220,16 @@ def idempotency_required(fn):
         endpoint = request.endpoint or request.path
         method = request.method
         principal_id = principal.subject
+        identity = dict(principal_id=principal_id, endpoint=endpoint, method=method, key=key)
         with connect(DB_PATH) as conn:
-            claim = _claim(
-                conn,
-                principal_id=principal_id,
-                endpoint=endpoint,
-                method=method,
-                key=key,
-                request_hash=_request_hash(),
-            )
+            claim = _claim(conn, **identity, request_hash=_request_hash(), atomic=atomic)
+            if atomic and claim.state == "claimed":
+                response = make_response(fn(*args, transaction=conn, **kwargs))
+                if response.status_code >= 500:
+                    conn.rollback()
+                else:
+                    _complete(conn, **identity, response=response)
+                return response
         if claim.state == "conflict":
             raise ApiError(
                 "idempotency.conflict",
@@ -236,20 +258,13 @@ def idempotency_required(fn):
             response = make_response(fn(*args, **kwargs))
         except Exception:
             with connect(DB_PATH) as conn:
-                _release(conn, principal_id=principal_id, endpoint=endpoint, method=method, key=key)
+                _release(conn, **identity)
             raise
         with connect(DB_PATH) as conn:
             if response.status_code >= 500:
-                _release(conn, principal_id=principal_id, endpoint=endpoint, method=method, key=key)
+                _release(conn, **identity)
             else:
-                _complete(
-                    conn,
-                    principal_id=principal_id,
-                    endpoint=endpoint,
-                    method=method,
-                    key=key,
-                    response=response,
-                )
+                _complete(conn, **identity, response=response)
         return response
 
     setattr(wrapper, "__idempotency_required__", True)

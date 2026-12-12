@@ -5,6 +5,7 @@ import io
 import json
 import tarfile
 import unittest
+from unittest.mock import patch
 
 from openpyxl import Workbook, load_workbook
 
@@ -275,6 +276,45 @@ class SharedMaterialBOMTests(unittest.TestCase):
         with connect(self.root / "target.sqlite3") as conn:
             self.assertEqual(MaterialBOM(conn).production()["W2"][0]["assembly_qty"], 2)
             self.assertEqual(conn.execute("SELECT count(*) FROM bom_removed_links").fetchone()[0], 0)
+
+    def test_sync_independent_removals_compare_the_removal_time_for_link_and_legacy_source(self):
+        from app.modules.business_sync.infrastructure import BusinessSyncRepository
+
+        self.legacy("W", "KA")
+        migrate_rows(self.conn)
+        self.conn.commit()
+        source = BusinessSyncRepository(self.root / "test.sqlite3")
+        target = BusinessSyncRepository(self.root / "target.sqlite3")
+        initial = source.export(output_path=self.root / "initial.tar.gz", selected=("materials",), actor="test")
+        target.apply(initial, backup_path=self.root / "initial.sqlite3", actor="test",
+                     expected_token=target.preview(initial)["token"], selected_conflicts={})
+
+        earlier, later = "2026-12-12 12:00:00", "2026-12-12 13:00:00"
+        for repo, timestamp in ((source, earlier), (target, later)):
+            with connect(repo.database_path) as db, patch("app.modules.materials.bom_removal.revision_time", return_value=timestamp):
+                update_bom(db, dict(action="remove", parent="W", code="KA"), actor="test")
+
+        package = source.export(output_path=self.root / "removed.tar.gz", selected=("materials",), actor="test")
+        preview = target.preview(package)
+        selected = {}
+        for key in ("bom_removed_links", "bom_removed_sources"):
+            conflict, = preview["summary"][key]["conflicts"]
+            row, = preview["summary"][key]["rows"]
+            self.assertIn("移除时间", [field["label"] for field in conflict["fields"]])
+            for item in (row, conflict):
+                self.assertEqual((item["incoming_updated_at"], item["local_updated_at"]), (earlier, later))
+            selected[key] = {conflict["key"]}
+        target.apply(package, backup_path=self.root / "kept.sqlite3", actor="test",
+                     expected_token=preview["token"], selected_conflicts={})
+        with connect(target.database_path) as db:
+            for table in selected:
+                self.assertEqual(db.execute(f"SELECT removed_at FROM {table}").fetchone()[0], later)
+
+        target.apply(package, backup_path=self.root / "overwritten.sqlite3", actor="test",
+                     expected_token=target.preview(package)["token"], selected_conflicts=selected)
+        repeated = target.preview(package)
+        for key in selected:
+            self.assertEqual(repeated["summary"][key]["counts"]["unchanged"], 1)
 
     def test_sync_replaces_relationship_for_same_legacy_source_only_when_selected(self):
         from app.modules.business_sync.infrastructure import BusinessSyncRepository

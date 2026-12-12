@@ -83,6 +83,22 @@ class TestWebAccessAndShell(WebAppTestBase):
         self.assertEqual(default_pages["default_page"], "quotes")
         self.assertEqual(default_pages["default_mobile_page"], "products")
 
+        settings_html = self.client.get("/account/password").get_data(as_text=True)
+        selectors = re.findall(r"<select .*?</select>", settings_html, re.S)
+        self.assertEqual(len(selectors), 2)
+        self.assertIn('value="quotes" selected', selectors[0])
+        self.assertIn('value="products" selected', selectors[1])
+        for confirm_password in ("different", "new-password"):
+            with self.subTest(confirm_password=confirm_password):
+                invalid = self.client.post(
+                    "/account/password",
+                    data={"old_password": "wrong", "new_password": "new-password", "confirm_password": confirm_password},
+                )
+                self.assertEqual(invalid.status_code, 400)
+                error_html = invalid.get_data(as_text=True)
+                self.assertEqual(re.findall(r"<select .*?</select>", error_html, re.S), selectors)
+                self.assertIn("登录状态最长保留 7 天", error_html)
+
         self.client.post("/logout")
         login = self.client.post(
             "/login",

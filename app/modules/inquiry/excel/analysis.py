@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -19,6 +20,7 @@ from .header_rows import read_only_xlsx_header, validate_header_rows
 from .source_columns import SourceSheetColumns
 from .reader import (
     _cell_from_values,
+    cached_xlsx_rows,
     _combined_match_text,
     _customer_code_text,
     _find_xlsx_inquiry_columns_from_rows,
@@ -149,7 +151,7 @@ def summary_row(
 
 
 @dataclass(frozen=True, slots=True)
-class _SheetLayout:
+class SheetLayout:
     sheet_number: int
     first_data_row: int
     columns: dict[str, int]
@@ -165,7 +167,7 @@ def _append_rows(
     summary: dict,
     catalog: ProductCatalog,
     rows: Iterable[tuple],
-    layout: _SheetLayout,
+    layout: SheetLayout,
     *,
     price_mode: str,
     customer_code_column: int | None = None,
@@ -238,7 +240,7 @@ def _append_rows(
 def analyze_number_rows(numbers: list[str], catalog: ProductCatalog, *, price_mode: str) -> dict:
     """Use the same OE column and physical row numbers as write_numbers_workbook."""
     summary = _empty_summary()
-    layout = _SheetLayout(sheet_number=1, first_data_row=2, columns={"oe": 1}, match_columns=[1])
+    layout = SheetLayout(sheet_number=1, first_data_row=2, columns={"oe": 1}, match_columns=[1])
     _append_rows(summary, catalog, ((number,) for number in numbers), layout, price_mode=price_mode)
     return summary
 
@@ -253,6 +255,8 @@ def analyze_xlsx_with_bld(
     adjustments: dict[str, InquiryAdjustment] | None = None,
     include_source_columns: bool = False,
     header_rows: dict[int, int] | None = None,
+    *,
+    write_sheet: Callable[[SheetLayout, list[dict]], None] | None = None,
 ) -> dict:
     workbook = load_workbook(inquiry_path, read_only=True, data_only=True)
     try:
@@ -264,8 +268,7 @@ def analyze_xlsx_with_bld(
         validate_header_rows(header_rows, len(workbook.worksheets), manual_match_columns)
 
         for sheet_number, sheet in enumerate(workbook.worksheets, start=1):
-            if manual_match_columns:
-                sheet.reset_dimensions()
+            sheet.reset_dimensions()
             override = (header_rows or {}).get(sheet_number)
             if not manual_match_columns:
                 first_rows = list(sheet.iter_rows(min_row=1, max_row=20, values_only=True))
@@ -277,7 +280,7 @@ def analyze_xlsx_with_bld(
             else:
                 selected_match_columns = [column + 1 for column in manual_match_columns]
                 header_row, headers = read_only_xlsx_header(
-                    sheet, manual_match_columns, override, include_headers=include_source_columns,
+                    inquiry_path, sheet, manual_match_columns, override, include_headers=include_source_columns,
                 )
                 if header_row is None:
                     continue
@@ -291,14 +294,20 @@ def analyze_xlsx_with_bld(
                     unnamed_match_column=manual_match_columns[0] if unnamed_match else None,
                 )
             first_data_row = header_row + 1
-            rows = sheet.iter_rows(min_row=first_data_row, values_only=True)
-            layout = _SheetLayout(
+            inputs = set(selected_match_columns).union(columns.values())
+            if customer_code_column is not None:
+                inputs.add(customer_code_column + 1)
+            layout = SheetLayout(
                 sheet_number, first_data_row, columns, selected_match_columns, skip_headers=override != 0,
             )
-            consumed_adjustment_keys.update(_append_rows(
-                summary, catalog, rows, layout, price_mode=price_mode, customer_code_column=customer_code_column,
-                adjustments=adjustments, source=source,
-            ))
+            first_result = len(summary["rows"])
+            with closing(cached_xlsx_rows(inquiry_path, sheet, first_data_row, inputs)) as rows:
+                consumed_adjustment_keys.update(_append_rows(
+                    summary, catalog, rows, layout, price_mode=price_mode, customer_code_column=customer_code_column,
+                    adjustments=adjustments, source=source,
+                ))
+            if write_sheet:
+                write_sheet(layout, summary["rows"][first_result:])
             if source is not None:
                 source.append_to(summary["source_sheets"])
 

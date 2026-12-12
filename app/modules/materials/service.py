@@ -4,7 +4,6 @@ from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path
 
-from .bom_common import TUBE_KINDS
 from .domain import MaterialImportResult, MaterialPage, normalize_column_filters, normalize_status
 from .infrastructure import MaterialFileAdapter
 
@@ -27,23 +26,6 @@ class MaterialService:
 
     def change_bom(self, data, actor):
         self.bootstrap()
-        action = data.get("action")
-        if (action == "attach" and data.get("tube_kind")) or (action in ("create", "copy") and data.get("kind") in TUBE_KINDS):
-            from app.modules.tubes.factory import get_tube_service
-            tube = get_tube_service().bom_detail(data.get("code", ""))
-            data = dict(data, tube_code=tube["code"] if tube else "")
-        elif action == "assembly_save" and hasattr(data, "getlist"):
-            from app.modules.tubes.factory import get_tube_service
-            tubes = get_tube_service()
-            codes = data.getlist("child_code")
-            kinds = data.getlist("new_kind")
-            resolved = []
-            for index, code in enumerate(codes):
-                kind = kinds[index] if index < len(kinds) else ""
-                tube = tubes.bom_detail(code) if kind in TUBE_KINDS else None
-                resolved.append(tube["code"] if tube else "")
-            data = data.copy()
-            data.setlist("new_tube_code", resolved)
         with self.unit_of_work_factory() as work:
             work.repository.change_bom(data, actor)
             work.commit()
@@ -134,13 +116,15 @@ class MaterialService:
         self.bootstrap()
         output_path: Path | None = None
         try:
+            title, plans = self.files.read_plan(plan_path)
             with self.unit_of_work_factory() as unit_of_work:
-                rows = unit_of_work.repository.sheet_rows()
+                rows = unit_of_work.repository.sheet_rows({plan["model"] for plan in plans})
                 if not rows:
-                    raise ValueError("还没有可用的材料明细，请先上传或新增材料数据。")
+                    raise ValueError("生产计划没有匹配到可用的材料明细，请核对母件编码和材料数据。")
                 output_path, summary = self.files.generate_sheet(
                     rows,
-                    plan_path,
+                    title,
+                    plans,
                     output_dir,
                     filename_prefix=filename_prefix,
                 )

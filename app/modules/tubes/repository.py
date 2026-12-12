@@ -8,10 +8,12 @@ from types import TracebackType
 from typing import cast
 
 from app.database import connect
+from app.modules.materials.tube_references import protect_tube_reference
 from app.platform.audit_store import log_event
 from app.platform.clock import now_text
 from app.platform.record_revision import EditConflict, record_revision, revision_time
 
+from .bom_catalog import read_bom_catalog
 from .domain import TUBE_TYPES, TubeImportRow, clean_text, normalize_spec_search, number_or_none
 from .weights import WEIGHT_INPUTS, normalize_weight_values
 
@@ -21,8 +23,7 @@ class TubeRepository:
         self.connection = connection
 
     def bom_catalog(self):
-        return [dict(r) for r in self.connection.execute(
-            "SELECT code,tube_type,spec_text FROM tube_items WHERE active=1 ORDER BY code")]
+        return read_bom_catalog(self.connection)
 
     def costing_matches(self, code: str) -> list[dict]:
         """A borrowed code uses the same active source row that the tube list displays."""
@@ -215,6 +216,20 @@ class TubeRepository:
         borrowed_from = self._borrow_root(clean_text(data.get("borrowed_from")))
         if borrowed_from and borrowed_from.upper() == code.upper():
             raise ValueError("管件不能借用自身编号。")
+        active = int(str(data.get("active", "1")).strip().lower() not in {"0", "false"})
+        if existing and (existing["code"] != code or (existing["active"] and not active)):
+            protect_tube_reference(self.connection, str(existing["code"]))
+        # Also protect aliases when their source is disabled or switched to an inactive source.
+        if not active or (borrowed_from and not read_bom_catalog(self.connection, borrowed_from)):
+            affected = self._descendant_codes(str(existing["code"])) if existing else set()
+            if borrowed_from:
+                affected.add(code)
+            else:
+                for alias in self._borrowed_codes(data.get("borrowed_codes"), code):
+                    affected.add(alias)
+                    affected.update(self._descendant_codes(alias))
+            for alias in affected:
+                protect_tube_reference(self.connection, alias)
         # Borrowed forms can omit read-only inputs. Preserve them without inferring new dimensions.
         if borrowed_from and existing is not None:
             # The displayed source weight never edits the alias's own manual snapshot.
@@ -238,7 +253,7 @@ class TubeRepository:
             max(1, int(number_or_none(data.get("purchase_base")) or 1)),
             borrowed_from,
             clean_text(data.get("note")),
-            1 if clean_text(data.get("active", "1")) not in {"0", "false"} else 0,
+            active,
             revision_time(),
         )
         if item_id:

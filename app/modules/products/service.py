@@ -138,19 +138,26 @@ class ProductService:
     def _load_catalog(self) -> ProductCatalog | None:
         legacy_aliases = self.legacy_alias_port()
         with self.unit_of_work_factory() as unit_of_work:
-            version = unit_of_work.repository.catalog_version()
-        version = (*version, tuple(sorted(legacy_aliases.items())))
-        with self._catalog_lock:
-            if version == self._catalog_version:
-                return self._catalog
-        with self.unit_of_work_factory() as unit_of_work:
-            version, rows, aliases = unit_of_work.repository.catalog_snapshot()
-        version = (*version, tuple(sorted(legacy_aliases.items())))
-        with self._catalog_lock:
-            aliases.update(legacy_aliases)
-            self._catalog = ProductCatalog(rows, manual_map=aliases) if rows else None
-            self._catalog_version = version
-            return self._catalog
+            repository = unit_of_work.repository
+            version = (*repository.catalog_version(), tuple(sorted(legacy_aliases.items())))
+            with self._catalog_lock:
+                if version == self._catalog_version:
+                    return self._catalog
+            # Never publish an index if another worker changed its inputs while it was being built.
+            catalog: ProductCatalog | None = None
+            for _ in range(3):
+                snapshot, rows, aliases = repository.catalog_snapshot()
+                aliases.update(legacy_aliases)
+                catalog = ProductCatalog(rows, manual_map=aliases) if rows else None
+                current_aliases = self.legacy_alias_port()
+                with self._catalog_lock:
+                    if legacy_aliases == current_aliases and repository.catalog_version() == snapshot:
+                        self._catalog = catalog
+                        self._catalog_version = (*snapshot, tuple(sorted(legacy_aliases.items())))
+                        return catalog
+                legacy_aliases = current_aliases
+            # Under sustained writes, serve the last consistent snapshot for this request only.
+            return catalog
 
     def catalog(self) -> ProductCatalog | None:
         self.bootstrap_port()

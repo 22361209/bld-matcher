@@ -153,7 +153,8 @@ class SQLiteQuoteRepository:
 
     def lock_for_edit(self, quote_id: int) -> QuoteRecord | None:
         # A customer can be renamed while a quote is being reassigned to it.
-        self.connection.execute("BEGIN IMMEDIATE")
+        if not self.connection.in_transaction:
+            self.connection.execute("BEGIN IMMEDIATE")
         return self.get(quote_id)
 
     def list(self, filters: QuoteFilters, *, limit: int, offset: int) -> list[QuoteRecord]:
@@ -242,6 +243,18 @@ class SQLiteQuoteRepository:
         self.connection.execute("DELETE FROM quote_record_drawings WHERE quote_record_id = ?", (quote_id,))
         self.connection.execute("DELETE FROM quote_records WHERE id = ?", (quote_id,))
         return record
+
+    def has_incompatible_drawing(self, quote_id: int, customer_id: int | None) -> bool:
+        return self.connection.execute(
+            """
+            SELECT 1 FROM quote_record_drawings AS link
+            LEFT JOIN customer_drawing_files AS f ON f.id = link.drawing_file_id
+            LEFT JOIN customer_drawing_groups AS g ON g.id = f.group_id
+            WHERE link.quote_record_id = ? AND (g.customer_id IS NULL OR g.customer_id IS NOT ?)
+            LIMIT 1
+            """,
+            (quote_id, customer_id),
+        ).fetchone() is not None
 
     def link_drawing(self, quote_record_id: int, drawing_file_id: int, *, actor: str) -> bool:
         self.connection.execute(
@@ -360,6 +373,13 @@ class SQLiteQuoteRepository:
             (quote_no,),
         ).fetchall()
         return [record for record in (_record(row) for row in rows) if record is not None]
+
+    def detail_snapshot(self, quote_no: str) -> tuple[list[QuoteRecord], dict[int, list[QuoteDrawingLink]]]:
+        # Both reads must see the same customer assignment. The read-only unit of work closes the snapshot.
+        if not self.connection.in_transaction:
+            self.connection.execute("BEGIN")
+        records = self.list_by_quote_no(quote_no)
+        return records, self.drawing_links([record.id for record in records])
 
     def customer_summary(self, customer_id: int, customer_name: str) -> CustomerQuoteStats:
         row = self.connection.execute(
@@ -496,9 +516,9 @@ ConnectionFactory = Callable[[Path], sqlite3.Connection]
 
 class SQLiteQuoteUnitOfWork:
     def join(self, transaction: object) -> SQLiteQuoteRepository:
-        # The customer service owns the active transaction and its commit.
+        # The caller owns the active transaction and its commit.
         if not isinstance(transaction, sqlite3.Connection) or not transaction.in_transaction:
-            raise RuntimeError("Customer rename requires an active transaction.")
+            raise RuntimeError("Joining a quote write requires an active transaction.")
         return SQLiteQuoteRepository(transaction)
 
     def __init__(self, database_path: Path, *, connection_factory: ConnectionFactory = connect) -> None:

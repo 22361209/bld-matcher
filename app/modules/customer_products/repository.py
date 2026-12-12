@@ -75,6 +75,9 @@ class SQLiteCustomerProductRepository:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self.connection = connection
 
+    def begin_write(self) -> None:
+        self.connection.execute("BEGIN IMMEDIATE")
+
     def customer_identity(self, customer_id: int) -> CustomerIdentity | None:
         row = self.connection.execute(
             "SELECT id, name, sync_id FROM customers WHERE id = ?",
@@ -204,7 +207,7 @@ class SQLiteCustomerProductRepository:
     def lock_product_for_write(self, customer_id: int, product_id: int) -> CustomerProduct | None:
         # SQLite 没有行级锁；删除需要先拿写锁，再读取将被移动/删除的全部文件路径，
         # 避免并发上传在文件快照之后落库而留下孤儿文件。
-        self.connection.execute("BEGIN IMMEDIATE")
+        self.begin_write()
         return self.get_product(customer_id, product_id)
 
     def drawing_group_sync_ids(self, customer_id: int) -> set[str]:

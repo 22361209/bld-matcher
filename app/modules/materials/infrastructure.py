@@ -15,8 +15,9 @@ from app.helpers import clean_original_filename, safe_upload_name
 from app.locks import ImportLockError, import_lock
 from app.material_sheet import (
     create_plan_template,
-    generate_material_sheet_from_materials,
+    generate_material_sheet_from_rows,
     material_data_stats,
+    read_plan,
     sync_material_specs_from_dimensions,
 )
 
@@ -91,17 +92,22 @@ class MaterialFileAdapter:
             temporary.unlink(missing_ok=True)
         return self.template_path
 
+    def read_plan(self, plan_path: Path) -> tuple[str, list[dict]]:
+        return read_plan(plan_path)
+
     def generate_sheet(
         self,
         material_rows: dict[str, list[dict]],
-        plan_path: Path,
+        title: str,
+        plans: list[dict],
         output_dir: Path,
         *,
         filename_prefix: str,
     ) -> tuple[Path, dict]:
-        return generate_material_sheet_from_materials(
+        return generate_material_sheet_from_rows(
             material_rows,
-            plan_path,
+            title,
+            plans,
             output_dir,
             filename_prefix=filename_prefix,
         )

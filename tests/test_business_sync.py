@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import sqlite3
 import tarfile
 import tempfile
 import unittest
@@ -22,6 +23,7 @@ from app.modules.business_sync import _preview as package_preview
 from app.modules.business_sync._schema import SUPPORTED_PACKAGE_VERSIONS
 from app.modules.business_sync.infrastructure import BusinessSyncRepository
 from app.modules.business_sync.service import BusinessSyncService
+from app.modules.customers.service import customer_sync_id
 from app.modules.materials.excel_import import import_materials_from_excel
 
 
@@ -388,6 +390,18 @@ class BusinessSyncServiceTest(unittest.TestCase):
                 ("quote-older-version", 6, 22.0, "incoming", local_customer_id, "版本客户"),
             ],
         )
+        repeated = service.preview(package)
+        self.assertEqual(repeated["summary"]["quotes"]["conflicts"], [])
+        result = service.apply(
+            package,
+            backup_path=self.root / "quote-repeated.sqlite3",
+            actor="test",
+            expected_token=repeated["token"],
+            selected_conflicts={"quotes": {"quote-equal-version", "quote-older-version"}},
+        )
+        self.assertEqual(result["quotes"]["unchanged"], 2)
+        with connect(self.target) as connection:
+            self.assertEqual([row[0] for row in connection.execute("SELECT version FROM quote_records")], [6, 6])
 
     def test_selected_quote_conflict_resolves_an_incoming_customer_change_by_name(self) -> None:
         with connect(self.source) as connection:
@@ -476,6 +490,52 @@ class BusinessSyncServiceTest(unittest.TestCase):
                 """
             ).fetchone()
         self.assertEqual(tuple(row), (customer_b_id, "客户 B", 22.0, "incoming B", 6))
+
+    def test_quote_drawing_owner_is_checked_after_mapping_and_same_customer_can_be_renamed(self) -> None:
+        with connect(self.source) as db:
+            self._seed(db)
+            db.execute("UPDATE customers SET name='新名称', updated_at='2026-07-19 10:00:00'")
+            db.execute("UPDATE quote_records SET customer_name='新名称', tax_price=22")
+        source = BusinessSyncRepository(self.source)
+        quotes = source.export(output_path=self.root / "quotes.tar.gz", selected=("quotes",), actor="test")
+        combined = source.export(output_path=self.root / "combined.tar.gz", selected=("customers", "quotes"), actor="test")
+        conflicts = {"quotes": {"quote-sync-id"}}
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy):
+                path = self.root / f"linked-{legacy}.sqlite3"
+                with connect(path) as db:
+                    self._seed(db)
+                    db.execute("UPDATE customers SET updated_at='2026-07-18 10:00:00'")
+                    owner = db.execute("SELECT id FROM customers").fetchone()[0]
+                    db.execute("INSERT INTO customers (name, sync_id) VALUES ('另一客户', 'other')")
+                    original_id = None if legacy else owner
+                    db.execute("UPDATE quote_records SET customer_id=?", (original_id,))
+                target = BusinessSyncService(BusinessSyncRepository(path))
+                preview = target.preview(quotes)
+                # A drawing linked after preview must still prevent a cross-customer move.
+                with connect(path) as db:
+                    db.execute("""INSERT INTO customer_products(id, customer_id, sync_id, bld_no, created_at, updated_at)
+                                  VALUES (1, ?, 'part', 'SYNC-PRODUCT', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)""", (owner,))
+                    db.execute("""INSERT INTO customer_drawing_groups
+                                  (id, customer_product_id, customer_id, sync_id, kind, current_version, created_at, updated_at)
+                                  VALUES (1, 1, ?, 'group', 'customer', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)""", (owner,))
+                    db.execute("""INSERT INTO customer_drawing_files
+                                  (id, group_id, sync_id, version_no, original_name, storage_path, content_type, created_at)
+                                  VALUES (1, 1, 'file', 1, 'A.pdf', 'a/A.pdf', 'application/pdf', CURRENT_TIMESTAMP)""")
+                    db.execute("""INSERT INTO quote_record_drawings(quote_record_id, drawing_file_id, created_at)
+                                  SELECT id, 1, CURRENT_TIMESTAMP FROM quote_records""")
+                with self.assertRaisesRegex(ValueError, "图纸"):
+                    target.apply(quotes, backup_path=self.root / f"blocked-{legacy}.sqlite3", actor="test",
+                                 expected_token=preview["token"], selected_conflicts=conflicts,
+                                 customer_mappings={"新名称": "另一客户"})
+                query = """SELECT q.customer_id, q.customer_name, q.tax_price, q.version, link.drawing_file_id
+                           FROM quote_records q JOIN quote_record_drawings link ON q.id=link.quote_record_id"""
+                with connect(path) as db:
+                    self.assertEqual(tuple(db.execute(query).fetchone()), (original_id, "同步客户", 10, 1, 1))
+                target.apply(combined, backup_path=self.root / f"rename-{legacy}.sqlite3", actor="test",
+                             expected_token=target.preview(combined)["token"], selected_conflicts=conflicts)
+                with connect(path) as db:
+                    self.assertEqual(tuple(db.execute(query).fetchone()), (owner, "新名称", 22, 2, 1))
 
     def test_older_product_and_different_quote_are_reported_as_conflicts(self) -> None:
         package = self._package()
@@ -679,6 +739,23 @@ class BusinessSyncServiceTest(unittest.TestCase):
         self.assertEqual(result["quotes"]["new"], 1)
         with connect(self.target) as connection:
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM customers WHERE name = '同步客户'").fetchone()[0], 1)
+
+    def test_quote_package_reusing_historical_customer_name_requires_explicit_mapping(self) -> None:
+        package = self._package()
+        with connect(self.target) as db:
+            db.execute("INSERT INTO customers (name, sync_id) VALUES (?, ?)", ("新名称", customer_sync_id("同步客户")))
+        service = BusinessSyncService(BusinessSyncRepository(self.target))
+        preview = service.preview(package)
+        with self.assertRaisesRegex(ValueError, "历史名称"):
+            service.apply(package, backup_path=self.root / "before-name.sqlite3", actor="test",
+                          expected_token=preview["token"], customer_mappings={"同步客户": None})
+        with connect(self.target) as db:
+            self.assertEqual([row[0] for row in db.execute("SELECT name FROM customers")], ["新名称"])
+            self.assertEqual(db.execute("SELECT count(*) FROM quote_records").fetchone()[0], 0)
+        service.apply(package, backup_path=self.root / "before-mapping.sqlite3", actor="test",
+                      expected_token=preview["token"], customer_mappings={"同步客户": "新名称"})
+        with connect(self.target) as db:
+            self.assertEqual(db.execute("SELECT customer_name FROM quote_records").fetchone()[0], "新名称")
 
     def test_quote_package_unknown_customer_can_map_to_existing(self) -> None:
         package = self._package()
@@ -2002,7 +2079,19 @@ class BusinessSyncServiceTest(unittest.TestCase):
         def fail_audit(*_args, **_kwargs):
             raise RuntimeError("forced audit failure")
 
-        with patch.dict(database_apply.apply_package.__globals__, {"log_event": fail_audit}):
+        restore = target_repository._restore_media
+
+        def restore_with_competing_writer(changes):
+            with connect(self.target) as other:
+                other.execute("PRAGMA busy_timeout=0")
+                with self.assertRaisesRegex(sqlite3.OperationalError, "locked"):
+                    other.execute("BEGIN IMMEDIATE")
+            restore(changes)
+
+        with (
+            patch.object(database_apply, "log_event", side_effect=fail_audit),
+            patch.object(target_repository, "_restore_media", side_effect=restore_with_competing_writer),
+        ):
             with self.assertRaisesRegex(RuntimeError, "forced audit failure"):
                 target_repository.apply(
                     package,
@@ -2016,6 +2105,8 @@ class BusinessSyncServiceTest(unittest.TestCase):
         self.assertEqual(existing_target.read_bytes(), b"local-existing")
         self.assertFalse(new_target.exists())
         with connect(self.target) as connection:
+            connection.execute("PRAGMA busy_timeout=0")
+            connection.execute("BEGIN IMMEDIATE")
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM material_items").fetchone()[0], 0)
 
     def test_material_drawing_media_is_restored_when_later_media_write_fails(self) -> None:

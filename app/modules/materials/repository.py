@@ -156,8 +156,8 @@ class SQLiteMaterialRepository:
             raise ValueError("此原始记录已归档，请在 BOM 中修改当前母件的关系状态。")
         deactivate_material_item(self.connection, item_id, actor=actor, commit=False)
 
-    def sheet_rows(self) -> dict[str, list[dict]]:
-        return MaterialBOM(self.connection).production()
+    def sheet_rows(self, models: set[str] | None = None) -> dict[str, list[dict]]:
+        return MaterialBOM(self.connection).production(models)
 
     def preview_import(self, path) -> dict[str, Any]:
         rows = read_material_rows(path)

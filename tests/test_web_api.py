@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from datetime import datetime, timedelta
+from unittest.mock import patch
+
 from tests.web_app_test_base import (
     WebAppTestBase,
     Path,
@@ -727,6 +730,60 @@ class TestWebApi(WebAppTestBase):
             ).fetchone()
         self.assertIsNotNone(audit)
         self.assertEqual(audit["actor"], "Product Price Writer")
+
+    def test_quote_v1_commits_changes_audit_and_replay_together(self):
+        from app.modules.quotes.factory import get_quote_service
+        from app.platform import idempotency
+
+        customer = "API Atomic Quote"
+        self.register_customer_and_product(customer, "ATOMIC-001")
+        token = self.create_internal_api_token(scopes=["quotes:write"])
+        authorization = {"Authorization": f"Bearer {token}"}
+        service = get_quote_service()
+
+        def create():
+            return self.client.post(
+                "/api/v1/quotes",
+                json={"customer_name": customer, "bld_no": "ATOMIC-001", "tax_price": "12.34"},
+                headers={**authorization, "Idempotency-Key": "quote-atomic-create"},
+            )
+
+        def fail_audit(request):
+            with (
+                patch.object(idempotency, "record_api_mutation", side_effect=RuntimeError("audit unavailable")),
+                self.assertLogs("app.platform.api_errors", level="ERROR"),
+            ):
+                self.assertEqual(request().status_code, 500)
+
+        fail_audit(create)
+        self.assertEqual(service.list_records({"customer_name": customer}).total, 0)
+        created = create()
+        self.assertEqual(created.status_code, 201)
+        quote = created.get_json()["data"]["quote"]
+
+        def update():
+            return self.client.patch(
+                f"/api/v1/quotes/{quote['id']}",
+                json={"tax_price": "25.50"},
+                headers={**authorization, "Idempotency-Key": "quote-atomic-update", "If-Match": created.headers["ETag"]},
+            )
+
+        fail_audit(update)
+        self.assertEqual(service.get_record(quote["id"]).version, 1)
+        updated = update()
+        self.assertEqual(updated.status_code, 200)
+        self.assertEqual(updated.headers["ETag"], '"2"')
+
+        # A lost client response followed by a retry beyond the pending-key timeout.
+        with patch.object(idempotency, "datetime", wraps=datetime) as clock:
+            clock.now.return_value = datetime.now() + timedelta(minutes=6)
+            for request, original in ((create, created), (update, updated)):
+                replayed = request()
+                self.assertEqual(replayed.headers["Idempotency-Replayed"], "true")
+                self.assertEqual(replayed.headers["ETag"], original.headers["ETag"])
+                self.assertEqual(replayed.get_json(), original.get_json())
+        self.assertEqual(service.list_records({"customer_name": customer}).total, 1)
+        self.assertEqual(service.get_record(quote["id"]).version, 2)
 
     def test_quote_v1_contract_idempotency_and_optimistic_concurrency(self):
         self.register_customer_and_product("V1 Contract Customer", "V1-BLD-001")

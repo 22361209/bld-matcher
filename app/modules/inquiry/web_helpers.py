@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -12,11 +13,33 @@ from app.modules.inquiry.adjustments import InquiryAdjustment, parse_adjustments
 from app.modules.inquiry.domain import PRICE_EXPORT_MODES, PriceOptions, parse_price_options
 
 
+def _source_digest(path: Path) -> str:
+    with path.open("rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def seal_inquiry_source(path: Path) -> Path:
+    """Publish a private, immutable preview source identified by its content and upload ID."""
+    sealed = path.with_name(f"{path.stem[:160]}-sha256-{_source_digest(path)}{path.suffix}")
+    path.replace(sealed)
+    return sealed
+
+
 def validated_user_upload_path() -> Path | None:
     upload_path = Path(request.form.get("upload_path", "")).resolve()
     user_upload_root = user_upload_dir(create=False).resolve()
-    if user_upload_root not in upload_path.parents or not upload_path.exists():
+    if user_upload_root not in upload_path.parents or not upload_path.is_file():
         return None
+    # An older tab may already point at a different workbook after a name collision.
+    digest = re.search(r"-sha256-([0-9a-f]{64})$", upload_path.stem)
+    if not digest:
+        return None
+    if not (request.endpoint == "back_to_match_column" and request.form.get("preview_action") == "rows"):
+        try:
+            if digest[1] != _source_digest(upload_path):
+                return None
+        except OSError:
+            return None
     return upload_path
 
 
@@ -40,10 +63,8 @@ def quote_output_paths(original_filename: str, fallback_suffix: str) -> tuple[Pa
 
 
 def workbook_download_paths(base_path: Path, return_link: bool) -> tuple[Path, Path]:
-    if not return_link:
-        return base_path, base_path
-    output_path = base_path.parent / uuid4().hex / base_path.name
-    return output_path, output_path.with_name(f".export{base_path.suffix}")
+    output_path = base_path.parent / uuid4().hex / base_path.name if return_link else base_path
+    return output_path, output_path.with_name(f".export-{uuid4().hex}{base_path.suffix}")
 
 
 def workbook_download_link(output_path: Path) -> dict[str, str]:

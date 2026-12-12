@@ -47,7 +47,7 @@ class QuoteContractAccessTests(unittest.TestCase):
         self.quotes.records_by_quote_no.return_value = [
             SimpleNamespace(id=1, bld_no="TEST-001", attachment_path="quote.xlsx", tax_price=20, net_price=None)
         ]
-        self.quotes.drawing_links_by_quote_no.return_value = {}
+        self.quotes.records_with_drawings.return_value = (self.quotes.records_by_quote_no.return_value, {})
         self.quotes.contract_documents_by_quote_no.return_value = [
             {"id": 31, "contract_no": "XS-031", "language_label": "中文", "currency": "USD"}
         ]

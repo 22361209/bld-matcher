@@ -122,6 +122,13 @@ def find_by_code(connection: sqlite3.Connection, code: str) -> Customer | None:
     return _customer(row) if row is not None else None
 
 
+def reserve_customer_identity(connection: sqlite3.Connection, sync_id: str) -> bool:
+    """Keep the identity checks and INSERT under a single writer lock."""
+    if not connection.in_transaction:
+        connection.execute("BEGIN IMMEDIATE")
+    return connection.execute("SELECT 1 FROM customers WHERE sync_id = ?", (sync_id,)).fetchone() is None
+
+
 def insert_customer(
     connection: sqlite3.Connection,
     *,

@@ -32,6 +32,9 @@ def changed(
     if key == "products":
         # Importing images advances the local timestamp without changing catalog fields.
         ignored = ignored | {"updated_at", "created_at"}
+    elif key == "quotes":
+        # Local edit counters and timestamps can differ even after accepting the same quote.
+        ignored = ignored | COMPARISON_EXCLUDED_COLUMNS
     return local is None or any(
         local[column] != incoming.get(column)
         for column in record_columns
@@ -39,8 +42,9 @@ def changed(
     )
 
 
-def older(local: sqlite3.Row, incoming: dict[str, object]) -> bool:
-    return str(incoming.get("updated_at") or "") < str(local["updated_at"] or "")
+def revision_column(key: str) -> str:
+    # Removed links retain the last active revision. Their removal and source rows share removed_at.
+    return "removed_at" if key in {"bom_removed_links", "bom_removed_sources"} else "updated_at"
 
 
 def status(
@@ -53,7 +57,8 @@ def status(
         return "new"
     if not changed(key, local, incoming, record_columns):
         return "unchanged"
-    if key == "quotes" or older(local, incoming):
+    revision = revision_column(key)
+    if key == "quotes" or str(incoming.get(revision) or "") < str(local[revision] or ""):
         return "conflict"
     return "updated"
 

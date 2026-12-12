@@ -5,6 +5,7 @@ import shutil
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
+from uuid import uuid4
 
 from flask import g, url_for
 from werkzeug.utils import secure_filename
@@ -230,7 +231,10 @@ def user_upload_path(filename: str, prefix: str = "") -> Path:
     label = user_file_label()
     timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     prefix_text = f"{prefix}-" if prefix else ""
-    return user_upload_dir() / f"{prefix_text}{timestamp}-{label}-{safe_name}"
+    # Distinct names may collapse to the same ASCII basename after sanitization.
+    # Retain the prefix (retention policy) and suffix, including compound .tar.gz.
+    stem = f"{prefix_text}{timestamp}-{uuid4().hex}-{label}-"
+    return user_upload_dir() / f"{stem}{safe_name[-(240 - len(stem)):]}"
 
 
 def clean_original_filename(filename: str, fallback_suffix: str = "") -> str:

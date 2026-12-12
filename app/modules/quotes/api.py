@@ -111,30 +111,31 @@ def get_quote_v1(quote_id: int):
 
 @quote_v1_api.post("/api/v1/quotes")
 @api_scope_required("quotes:write")
-@idempotency_required
+@idempotency_required(atomic=True)
 @api_schema(QuoteCreateRequest)
 @_quote_api_errors
-def create_quote_v1(*, payload: QuoteCreateRequest):
+def create_quote_v1(*, payload: QuoteCreateRequest, transaction: object):
     actor = api_actor_name()
     values = payload.model_dump(exclude={"on_behalf_of"}, exclude_unset=True, mode="python")
     values.update({"quoted_by": actor, "source_type": "api"})
-    record = get_quote_service().create(values, actor=actor)
+    record = get_quote_service().create(values, actor=actor, transaction=transaction)
     return _quote_response(record, status=201)
 
 
 @quote_v1_api.patch("/api/v1/quotes/<int:quote_id>")
 @api_scope_required("quotes:write")
-@idempotency_required
+@idempotency_required(atomic=True)
 @if_match_required
 @api_schema(QuotePatchRequest)
 @_quote_api_errors
-def update_quote_v1(quote_id: int, *, payload: QuotePatchRequest):
+def update_quote_v1(quote_id: int, *, payload: QuotePatchRequest, transaction: object):
     values = payload.model_dump(exclude={"on_behalf_of"}, exclude_unset=True, mode="python")
     record = get_quote_service().update(
         quote_id,
         values,
         actor=api_actor_name(),
         expected_version=expected_version(),
+        transaction=transaction,
     )
     return _quote_response(record)
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from .bom_common import ASSEMBLY, PLATE, part, revision_time
+from .tube_references import check_assembly_tubes
 
 
 def install_removals(conn):
@@ -47,6 +48,8 @@ def restore_link(conn, data):
     child = part(conn, row["child"])
     if not parent or parent["kind"] != ASSEMBLY or not child or child["kind"] == PLATE:
         raise ValueError("物料档案已变化，不能恢复此关系。")
+    if row["active"]:
+        check_assembly_tubes(conn, row["child"])
     if conn.execute("SELECT 1 FROM bom_links WHERE parent=? AND child=?", (row["parent"], row["child"])).fetchone():
         raise ValueError("当前已有相同装配关系。")
     if conn.execute("""WITH RECURSIVE descendants(code) AS

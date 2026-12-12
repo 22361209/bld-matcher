@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { contractPreview } from "../../static/pages/contracts.js";
+import { contractPreview, setupContractProductLookup } from "../../static/pages/contracts.js";
 
 test("preview rounds half cents up per line and strips only insignificant price zeros", () => {
   const preview = contractPreview([
@@ -46,4 +46,99 @@ test("invalid or excessive prices cannot be silently included in a partial total
   ]);
   assert.match(overflow.lines[1].quantityError, /合计金额数值过大/);
   assert.equal(overflow.amount, "");
+});
+
+function productForm(t, { sales = true } = {}) {
+  const listeners = {};
+  const requests = [];
+  const totals = [];
+  const fields = {
+    "[data-purchase-oe]": { value: "" },
+    "[data-purchase-name]": { value: "" },
+    "[data-purchase-models]": { value: "" },
+  };
+  const row = { querySelector: selector => fields[selector] };
+  for (const field of Object.values(fields)) field.closest = () => row;
+  const code = { value: "", matches: selector => selector === "[data-purchase-bld]", closest: () => row };
+  const price = { name: "unit_price[]", value: "", closest: () => row };
+  fields['[name="unit_price[]"]'] = price;
+  const body = {
+    addEventListener: (name, listener) => { listeners[name] = listener; },
+    contains: input => input === code,
+  };
+  t.mock.method(globalThis, "fetch", url => new Promise(resolve => {
+    const model = new URL(url, "http://example.test").searchParams.get("bld");
+    requests.push(amount => resolve({
+      ok: true,
+      json: async () => ({
+        found: true, bld_no: model, price_cny: amount, oe_no: "OE-" + model, product_name: model,
+      }),
+    }));
+  }));
+  setupContractProductLookup(body, { isSalesContract: sales, syncRows: () => totals.push(price.value) });
+  const enter = (target, value) => {
+    target.value = value;
+    listeners.input({ target });
+  };
+  const change = value => {
+    enter(code, value);
+    return listeners.change({ target: code });
+  };
+  return { code, price, oe: fields["[data-purchase-oe]"], requests, totals, change, enter, blur: () => listeners.blur({ target: code }) };
+}
+
+test("the last model wins even when the original response arrives last", async t => {
+  const { code, price, oe, change, blur, requests, totals } = productForm(t);
+  const first = change("K8053LA");
+  await blur();
+  const second = change("K8053LB");
+  assert.equal(requests.length, 2);
+  requests[1](58);
+  await second;
+  requests[0](80);
+  await first;
+  assert.deepEqual([code.value, oe.value, price.value], ["K8053LB", "OE-K8053LB", "58"]);
+  assert.deepEqual(totals, ["58"]);
+});
+
+test("changing a model clears its automatic price immediately and never discards a manual price", async t => {
+  const { code, price, oe, change, enter, requests, totals } = productForm(t);
+  const first = change("K8053LA");
+  requests[0](80);
+  await first;
+  const second = change("K8053LB");
+  assert.deepEqual([price.value, oe.value], ["", ""]);
+  requests[1](0);
+  await second;
+  assert.deepEqual(totals, ["80", "", "0"]);
+  enter(price, "12.34");
+  await change("K8053LA"); // cached result
+  assert.deepEqual([code.value, price.value], ["K8053LA", "12.34"]);
+  const pending = change("K8053LC");
+  enter(code, "");
+  requests[2](40);
+  await pending;
+  assert.deepEqual([code.value, oe.value, price.value], ["", "", "12.34"]);
+});
+
+test("price typed during lookup, source quote rows and purchase prices stay under user control", async t => {
+  const { code, price, oe, change, enter, requests, blur } = productForm(t);
+  const pending = change("K8053LA");
+  enter(price, "45");
+  enter(oe, "manual-oe");
+  requests[0](80);
+  await pending;
+  assert.equal(price.value, "45");
+  assert.equal(oe.value, "manual-oe");
+  code.readOnly = price.readOnly = true;
+  code.value = "K8053LB";
+  await blur();
+  assert.equal(requests.length, 1);
+  assert.equal(price.value, "45");
+
+  const purchase = productForm(t, { sales: false });
+  const lookup = purchase.change("K8053LA");
+  purchase.requests[0](80);
+  await lookup;
+  assert.equal(purchase.price.value, "");
 });

@@ -4,10 +4,13 @@ from collections import Counter, defaultdict
 from hashlib import sha256
 import json
 from math import ceil
-from .specification import _parse_material_spec_query
 
-from .bom_common import assembly_revision, exact_spec
+from app.modules.tubes.bom_catalog import bom_tube_codes, unavailable_tube
+
+from .bom_common import TUBE_KINDS, assembly_revision, exact_spec
 from .bom_store import ASSEMBLY, KINDS, PLATE, STAMP, pending_rows
+from .domain import material_grade_for_code
+from .specification import _parse_material_spec_query
 from .weights import costing_material
 
 
@@ -37,7 +40,8 @@ class MaterialBOM:
         # can refer to the same code in both columns and must only be counted once.
         self.sources = {}
         self._source_versions = defaultdict(list)
-        historical_child = {row[0] for row in conn.execute("SELECT code FROM tube_items")}
+        self.tube_availability = bom_tube_codes(conn)
+        historical_child = set(self.tube_availability)
         historical_models = set()
         for source in conn.execute("SELECT id,sync_id,source_row,car,category,model,code,updated_at FROM material_items"):
             self.sources[source["sync_id"]] = dict(source)
@@ -60,13 +64,17 @@ class MaterialBOM:
         for p in self.parts.values():
             if p["kind"] == PLATE:
                 p["spec"] = exact_spec(p)
+        self.invalid_plates = {}
         for p in self.parts.values():
-            plate = self.parts.get(p["plate"])
-            if plate:
-                p["spec"] = plate["spec"]
-                p["grade"] = plate["grade"]
             if p["kind"] == STAMP:
-                weights = costing_material(self.stamp_row(p))
+                plate = self.parts.get(p["plate"])
+                if not plate or plate["kind"] != PLATE or plate["grade"] != material_grade_for_code(p["code"]):
+                    # Keep historical conflicts editable; never calculate an amount from another kind of part.
+                    self.invalid_plates[p["code"]] = f"冲压件 {p['code']} 的板料 {p['plate']} 异常，请核对共享资料和板料编码。"
+                    weights = None
+                else:
+                    p["spec"], p["grade"] = plate["spec"], plate["grade"]
+                    weights = costing_material(self.stamp_row(p))
                 p["gross_weight"] = weights["gross_weight"] if weights else None
             gross_weight = p.get("gross_weight")
             p["gross_weight_display"] = format(float(gross_weight), ".4f") if isinstance(gross_weight, str) and gross_weight else "—"
@@ -174,19 +182,24 @@ class MaterialBOM:
         if detail and detail["kind"] == ASSEMBLY:
             structure_revision = assembly_revision(detail, self.children.get(selected, ()))
         weights = None
-        if detail and detail["kind"] == STAMP:
+        if detail and detail["kind"] == STAMP and selected not in self.invalid_plates:
             weights = costing_material(self.stamp_row(detail))
+        reference_warning = self.invalid_plates.get(selected)
+        if detail and detail["kind"] in TUBE_KINDS and not self.tube_availability.get(selected):
+            reference_warning = str(unavailable_tube(selected))
         pages = max(1, ceil(len(groups) / 30))
         page = min(max(1, page), pages)
         return dict(groups=groups[(page-1)*30:page*30], total=len(groups), pages=pages, page=page,
                     parts=self.parts, children=self.children, parents=self.parents,
                     used_by_plate=[p for p in self.parts.values() if detail and p["plate"] == detail["code"]],
                     delete_revision=self.delete_revision, detail=detail, structure_revision=structure_revision,
-                    weights=weights, legacy=self.legacy,
+                    weights=weights, reference_warning=reference_warning, legacy=self.legacy,
                     q=query, status=status, view=view,
                     column_filter_options=filter_options, column_filters=column_filters)
 
     def stamp_row(self, p, link=None):
+        if p["code"] in self.invalid_plates:
+            raise ValueError(self.invalid_plates[p["code"]])
         plate = self.parts[p["plate"]]
         link = link or {}
         origin = link.get("origin")
@@ -204,21 +217,21 @@ class MaterialBOM:
         for links in self.children.values():
             for link in links:
                 p = self.parts[link["child"]]
-                if link["active"] and p["kind"] == STAMP:
+                if link["active"] and p["kind"] == STAMP and p["code"] not in self.invalid_plates:
                     yield dict(self.stamp_row(p, link), id=self.sources.get(link["origin"], {}).get("id"),
                                master=p["code"], aliases=self.source_aliases[link["sync_id"]])
 
     def costing(self, code):
         rows = []
         for p in self.parts.values():
-            if p["kind"] == STAMP and p["code"].casefold() == code.casefold():
+            if p["kind"] == STAMP and p["code"].casefold() == code.casefold() and p["code"] not in self.invalid_plates:
                 active = [r for r in self.parents[p["code"]] if r["active"]]
                 if active or not self.parents[p["code"]]:
                     rows.append(self.stamp_row(p, active[0] if active else None))
         rows.extend(r for r in self.legacy if r["active"] and str(r["code"]).casefold() == code.casefold())
         return [c for r in rows if (c := costing_material(r))]
 
-    def production(self):
+    def production(self, models=None):
         result = defaultdict(list)
         unresolved = defaultdict(list)
         for r in self.legacy:
@@ -239,9 +252,14 @@ class MaterialBOM:
                 elif p["kind"] == STAMP:
                     rows.append(dict(self.stamp_row(p, link), assembly_qty=qty, component_kind=STAMP))
                 else:
+                    if not self.tube_availability.get(p["code"]):
+                        raise unavailable_tube(p["code"])
                     rows.append(dict(kind=p["kind"], code=p["code"], part=p["name"], assembly_qty=qty))
             return rows
 
-        for model in sorted(set(unresolved) | set(self.children)):
+        roots = set(unresolved) | set(self.children)
+        if models is not None:
+            roots.intersection_update(models)
+        for model in sorted(roots):
             result[model] = expand(model, 1, set())
         return result

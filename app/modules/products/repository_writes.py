@@ -3,9 +3,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
-from app.matcher import compact_text
 from app.modules.products.persistence import rename_bld_no as rename_persisted_bld_no
-from app.modules.products.persistence import upsert_product
+from app.modules.products.persistence import upsert_product, validate_bld_rename
 from app.platform.clock import now_text
 from app.platform.record_revision import revision_time
 
@@ -25,26 +24,12 @@ class ProductWriteRepositoryMixin(ProductRepositoryContext):
         actor: str,
         backup_path: Path,
     ) -> dict[str, int]:
-        old = compact_text(old_bld_no)
-        new = compact_text(new_bld_no)
-        if not old or not new:
-            raise ValueError("BLD NO. 不能为空。")
-        if old == new:
-            raise ValueError("新旧 BLD NO. 相同，无需迁移。")
-
         # Competing uploads may still need the original files and archive paths to
         # roll back. Take the writer lock before reading their references or moving files.
         if not self.connection.in_transaction:
             self.connection.execute("BEGIN IMMEDIATE")
-        old_row = self.connection.execute(
-            "SELECT * FROM products WHERE UPPER(bld_no) = UPPER(?)", (old,)
-        ).fetchone()
-        if old_row is None:
-            raise ValueError(f"产品 {old} 不存在。")
-        if self.connection.execute(
-            "SELECT 1 FROM products WHERE UPPER(bld_no) = UPPER(?)", (new,)
-        ).fetchone():
-            raise ValueError(f"BLD NO. {new} 已存在。")
+        old_row, new = validate_bld_rename(self.connection, old_bld_no, new_bld_no)
+        old = old_row["bld_no"]
 
         self.backup_database(backup_path)
         transaction = ProductRenameMediaTransaction(old, new, old_row)
