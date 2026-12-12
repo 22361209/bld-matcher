@@ -6,6 +6,7 @@ from datetime import date
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from app.database import connect
 from app.modules.business_sync.infrastructure import BusinessSyncRepository
@@ -139,6 +140,51 @@ class BusinessSyncDateChangesTest(unittest.TestCase):
 
 
 class BusinessSyncDateChangesWebTest(WebAppTestBase):
+    def test_date_catalog_and_full_drawings_are_checked_again_on_the_import_snapshot(self):
+        from app.modules.admin.factory import get_admin_service
+
+        self.login()
+        source = self.root / "remote.sqlite3"
+        with connect(source) as db:
+            db.execute("""
+                INSERT INTO products (bld_no, price_cny, created_at, updated_at)
+                VALUES ('SNAPSHOT-PRIVATE', 9966.33, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+            """)
+        today = date.today().isoformat()
+        for drawings, permission, error in (
+            (False, "deny", "没有同步产品目录价格的权限"),
+            (True, "allow", "没有产品图纸查看权限"),
+        ):
+            path = BusinessSyncRepository(source).export(
+                output_path=self.root / "restricted.tar.gz", selected=("products",), actor="source",
+                date_range=None if drawings else (today, today), include_drawings=drawings,
+            )
+            token = BusinessSyncRepository(self.web.DB_PATH).preview(path)["token"]
+            user_id = get_admin_service().save_user({
+                "username": f"qa-snapshot-{permission}", "password": "fixture-password", "display_name": "同步测试",
+                "role": "viewer", "active": "1", "permission_overrides": {
+                    "sync_product_data": "allow", "view_catalog_prices": permission,
+                    "edit_catalog_prices": permission, "view_product_drawings": "deny",
+                },
+            }, actor="007")
+            with self.client.session_transaction() as session:
+                session["user_id"] = user_id
+            # Simulate the preliminary route check having read a different file.
+            with patch("app.modules.business_sync.web._authorize_package", return_value=None):
+                filename = f"package-{permission}.tar.gz"
+                preview = self.client.post("/business-data-sync/preview",
+                                           data={"package": (io.BytesIO(path.read_bytes()), filename)},
+                                           follow_redirects=True).get_data(as_text=True)
+                self.assertIn(error, preview)
+                self.assertNotIn("SNAPSHOT-PRIVATE", preview)
+                uploaded = next((self.root / "uploads").rglob(f"*{filename}"))
+                applied = self.client.post("/business-data-sync/apply", data={
+                    "package_path": str(uploaded), "preview_token": token,
+                }, follow_redirects=True).get_data(as_text=True)
+                self.assertIn(error, applied)
+        with connect(self.web.DB_PATH) as db:
+            self.assertIsNone(db.execute("SELECT 1 FROM products WHERE bld_no='SNAPSHOT-PRIVATE'").fetchone())
+
     def test_date_export_and_delete_preview_use_the_normal_sync_routes(self):
         self.login()
         with connect(self.root / "other.sqlite3") as connection:

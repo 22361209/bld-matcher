@@ -104,7 +104,7 @@ class TestWebProductMedia(WebAppTestBase):
             "/products/save",
             data={
                 "embedded": "1",
-                "bld_no": "K-DRAW-001",
+                "revision": self.product_revision("K-DRAW-001"), "bld_no": "K-DRAW-001",
                 "series": "TEST",
                 "item": "DRAWING PART",
                 "oe_no_1": "DRAW-001",
@@ -124,7 +124,7 @@ class TestWebProductMedia(WebAppTestBase):
         upload = self.client.post(
             "/products/save",
             data={
-                "bld_no": "K-DRAW-001",
+                "revision": self.product_revision("K-DRAW-001"), "bld_no": "K-DRAW-001",
                 "series": "TEST",
                 "item": "DRAWING PART",
                 "oe_no_1": "DRAW-001",
@@ -232,7 +232,7 @@ class TestWebProductMedia(WebAppTestBase):
         replace = self.client.post(
             "/products/save",
             data={
-                "bld_no": "K-DRAW-001",
+                "revision": self.product_revision("K-DRAW-001"), "bld_no": "K-DRAW-001",
                 "series": "TEST",
                 "item": "DRAWING PART",
                 "oe_no_1": "DRAW-001",
@@ -340,7 +340,7 @@ class TestWebProductMedia(WebAppTestBase):
         upload = self.client.post(
             "/products/save",
             data={
-                "bld_no": "K-DELMEDIA-001",
+                "revision": self.product_revision("K-DELMEDIA-001"), "bld_no": "K-DELMEDIA-001",
                 "series": "TEST",
                 "item": "DELETE MEDIA PART",
                 "oe_no_1": "DELMEDIA-001",
@@ -374,7 +374,7 @@ class TestWebProductMedia(WebAppTestBase):
 
         embedded_delete = self.client.post(
             f"/products/{product_id}/images/2/delete",
-            data={"embedded": "1"},
+            data={"embedded": "1", "revision": self.product_revision("K-DELMEDIA-001")},
             follow_redirects=False,
         )
         self.assertEqual(embedded_delete.status_code, 302)
@@ -399,7 +399,7 @@ class TestWebProductMedia(WebAppTestBase):
         self.assertIsNotNone(image_audit)
         self.assertIn("图片 2", image_audit["detail"])
 
-        drawing_delete = self.client.post(f"/products/{product_id}/drawing/delete", follow_redirects=False)
+        drawing_delete = self.client.post(f"/products/{product_id}/drawing/delete", data={"revision": self.product_revision("K-DELMEDIA-001")}, follow_redirects=False)
         self.assertEqual(drawing_delete.status_code, 302)
         self.assertEqual(drawing_delete.headers["Location"], f"/products/{product_id}/edit")
         with self.web.connect(self.web.DB_PATH) as conn:

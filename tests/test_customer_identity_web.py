@@ -51,12 +51,12 @@ class CustomerIdentityRouteTest(unittest.TestCase):
         with patch.object(identity_web, "get_customer_service", return_value=service):
             response = app.test_client().post(
                 "/customers/1/owner",
-                data={"owner_username": "008"},
+                data={"owner_username": "008", "version": "original"},
                 headers={"Accept": "application/json"},
             )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.get_json(), {"ok": True, "customer": {"id": 1, "name": "测试客户"}})
-        self.assertEqual(calls, [((1, "008"), {"actor": "tester"})])
+        self.assertEqual(calls, [((1, "008"), {"actor": "tester", "expected_version": "original"})])
 
     def test_identity_routes_require_the_dedicated_permission(self) -> None:
         denied_app = self._route_app({"edit_customers"})
@@ -85,12 +85,12 @@ class CustomerIdentityRouteTest(unittest.TestCase):
             client = app.test_client()
             name_response = client.post(
                 "/customers/1/identity/name",
-                data={"name": "新客户", "reason": "客户合同主体更新"},
+                data={"name": "新客户", "reason": "客户合同主体更新", "version": "original"},
                 headers={"Accept": "application/json"},
             )
             code_response = client.post(
                 "/customers/1/identity/code",
-                data={"code": "C-009", "reason": "统一编码"},
+                data={"code": "C-009", "reason": "统一编码", "version": "updated"},
                 headers={"Accept": "application/json"},
             )
         self.assertEqual(name_response.status_code, 200)
@@ -98,8 +98,8 @@ class CustomerIdentityRouteTest(unittest.TestCase):
         self.assertEqual(
             calls,
             [
-                ("name", (1, "新客户"), {"reason": "客户合同主体更新", "actor": "tester"}),
-                ("code", (1, "C-009"), {"reason": "统一编码", "actor": "tester"}),
+                ("name", (1, "新客户"), {"reason": "客户合同主体更新", "actor": "tester", "expected_version": "original"}),
+                ("code", (1, "C-009"), {"reason": "统一编码", "actor": "tester", "expected_version": "updated"}),
             ],
         )
 

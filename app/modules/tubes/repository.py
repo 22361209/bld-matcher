@@ -10,6 +10,7 @@ from typing import cast
 from app.database import connect
 from app.platform.audit_store import log_event
 from app.platform.clock import now_text
+from app.platform.record_revision import EditConflict, record_revision, revision_time
 
 from .domain import TUBE_TYPES, TubeImportRow, clean_text, normalize_spec_search, number_or_none
 from .weights import WEIGHT_INPUTS, normalize_weight_values
@@ -132,7 +133,9 @@ class TubeRepository:
             )
         ]
 
-    def get(self, item_id: int) -> dict[str, object] | None:
+    def get(self, item_id: int, *, for_edit: bool = False) -> dict[str, object] | None:
+        if for_edit and not self.connection.in_transaction:
+            self.connection.execute("BEGIN")
         row = self.connection.execute("SELECT * FROM tube_items WHERE id = ?", (item_id,)).fetchone()
         if row is None:
             return None
@@ -145,22 +148,70 @@ class TubeRepository:
                     (item["code"],),
                 )
             )
+        if for_edit:
+            links = record_revision(self._borrowing_links())
+            item["revision"] = f"{self._edit_revision(item, links)}.{links}"
         return item
 
-    def save(self, data: Mapping[str, object], *, actor: str) -> int:
+    def _edit_revision(self, item: Mapping[str, object], links: str) -> str:
+        # A source edit can also detach or rename its aliases. A borrowed tube
+        # depends on its source even if the alias row itself did not change.
+        related = self.connection.execute(
+            "SELECT * FROM tube_items WHERE borrowed_from = ? OR code = ? ORDER BY id",
+            (item["code"], item["borrowed_from"]),
+        )
+        return record_revision({"item": item, "related": [dict(row) for row in related], "links": links})
+
+    def _borrowing_links(self) -> dict[str, str]:
+        return dict(self.connection.execute(
+            "SELECT code, borrowed_from FROM tube_items WHERE borrowed_from != ''"
+        ))
+
+    @staticmethod
+    def _borrowed_codes(raw_codes: object, source_code: str) -> set[str]:
+        return {
+            code.upper()
+            for code in re.split(r"[\s,，、;；]+", clean_text(raw_codes))
+            if code and code.upper() != source_code.upper()
+        }
+
+    def _check_revision(self, item: dict | None, data: Mapping[str, object], expected: str) -> None:
+        if not expected:
+            raise EditConflict("此页面缺少管件版本，请重新打开编辑页后再保存。")
+        revision, _, links = expected.partition(".")
+        if not item or not links or revision != self._edit_revision(item, links):
+            raise EditConflict("管件或关联管件已变更，请重新打开编辑页核对后再保存。")
+        # Only consult the wider relationship snapshot for newly claimed codes.
+        # Two source editors may both have added the same alias to their forms.
+        additions = self._borrowed_codes(data.get("borrowed_codes"), clean_text(data.get("code")))
+        additions -= self._borrowed_codes(item.get("borrowed_codes"), item["code"])
+        source = clean_text(data.get("borrowed_from")).upper()
+        if source and source != item["borrowed_from"]:
+            additions.add(source)
+        if additions:
+            current = self._borrowing_links()
+            involved = additions.intersection(current) or additions.intersection(current.values())
+            if involved and links != record_revision(current):
+                raise EditConflict("借用关系已变更，请重新打开编辑页核对借用编号后再保存。")
+
+    def save(self, data: Mapping[str, object], *, actor: str, expected_revision: str | None = None) -> int:
         code = clean_text(data.get("code"))
         tube_type = clean_text(data.get("tube_type"))
         spec_text = clean_text(data.get("spec_text"))
+        item_id = clean_text(data.get("id"))
+        if not self.connection.in_transaction:
+            self.connection.execute("BEGIN IMMEDIATE")
+        existing = self.get(int(item_id)) if item_id else None
+        if expected_revision is not None and (item_id or expected_revision):
+            self._check_revision(existing, data, expected_revision)
         if not code or not tube_type or not spec_text:
             raise ValueError("编号、类型和规格不能为空。")
         if tube_type not in TUBE_TYPES:
             raise ValueError("管件类型无效。")
-        item_id = clean_text(data.get("id"))
-        existing = (
-            self.connection.execute("SELECT * FROM tube_items WHERE id = ?", (int(item_id),)).fetchone()
-            if item_id
-            else None
-        )
+        if self.connection.execute(
+            "SELECT 1 FROM tube_items WHERE code = ? AND id != ?", (code, int(item_id or 0)),
+        ).fetchone():
+            raise ValueError(f"管件编号 {code} 已存在，请核对编号。")
         borrowed_from = self._borrow_root(clean_text(data.get("borrowed_from")))
         if borrowed_from and borrowed_from.upper() == code.upper():
             raise ValueError("管件不能借用自身编号。")
@@ -188,7 +239,7 @@ class TubeRepository:
             borrowed_from,
             clean_text(data.get("note")),
             1 if clean_text(data.get("active", "1")) not in {"0", "false"} else 0,
-            now_text(),
+            revision_time(),
         )
         if item_id:
             cursor = self.connection.execute(
@@ -222,7 +273,7 @@ class TubeRepository:
             action = "新增管件"
         is_source_item = not borrowed_from and not clean_text(existing["borrowed_from"] if existing is not None else "")
         if existing is not None and not existing["borrowed_from"] and existing["code"] != code:
-            self.connection.execute("UPDATE tube_items SET borrowed_from = ?, updated_at = ? WHERE borrowed_from = ?", (code, now_text(), existing["code"]))
+            self.connection.execute("UPDATE tube_items SET borrowed_from = ?, updated_at = ? WHERE borrowed_from = ?", (code, revision_time(), existing["code"]))
         if borrowed_from:
             self._move_descendants_to_root(parent_code=code, root_code=borrowed_from)
         if is_source_item and "borrowed_codes" in data:
@@ -268,15 +319,11 @@ class TubeRepository:
             return
         self.connection.execute(
             f"UPDATE tube_items SET borrowed_from = ?, updated_at = ? WHERE code IN ({', '.join('?' for _ in descendants)})",
-            (root_code, now_text(), *sorted(descendants)),
+            (root_code, revision_time(), *sorted(descendants)),
         )
 
     def _sync_borrowed_codes(self, *, source_code: str, raw_codes: object) -> None:
-        desired_codes = {
-            code.upper()
-            for code in re.split(r"[\s,，、;；]+", clean_text(raw_codes))
-            if code and code.upper() != source_code.upper()
-        }
+        desired_codes = self._borrowed_codes(raw_codes, source_code)
         current_codes = {
             row["code"]
             for row in self.connection.execute("SELECT code FROM tube_items WHERE borrowed_from = ?", (source_code,))
@@ -286,12 +333,12 @@ class TubeRepository:
             detached_codes = {removed_code, *self._descendant_codes(removed_code)}
             self.connection.execute(
                 f"UPDATE tube_items SET borrowed_from = '', weight_mode = 'manual', updated_at = ? WHERE code IN ({', '.join('?' for _ in detached_codes)})",
-                (now_text(), *sorted(detached_codes)),
+                (revision_time(), *sorted(detached_codes)),
             )
         for borrowed_code in sorted(desired_codes):
             exists = self.connection.execute("SELECT 1 FROM tube_items WHERE code = ?", (borrowed_code,)).fetchone()
             if exists is not None:
-                self.connection.execute("UPDATE tube_items SET borrowed_from = ?, updated_at = ? WHERE code = ?", (source_code, now_text(), borrowed_code))
+                self.connection.execute("UPDATE tube_items SET borrowed_from = ?, updated_at = ? WHERE code = ?", (source_code, revision_time(), borrowed_code))
                 self._move_descendants_to_root(parent_code=borrowed_code, root_code=source_code)
                 continue
             self.connection.execute(
@@ -306,7 +353,7 @@ class TubeRepository:
                        purchase_base, ?, note, active, ?, ?
                 FROM tube_items WHERE code = ?
                 """,
-                (borrowed_code, source_code, now_text(), now_text(), source_code),
+                (borrowed_code, source_code, now_text(), revision_time(), source_code),
             )
 
     def import_rows(self, rows: list[TubeImportRow], *, actor: str) -> int:

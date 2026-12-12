@@ -5,6 +5,7 @@ import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
+from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from typing import cast
 
@@ -30,6 +31,7 @@ from .ports import (
     ImportLockPort,
     ProductCatalogPort,
     QuoteImportPort,
+    QuoteRepository,
     QuoteUnitOfWorkFactory,
 )
 
@@ -102,8 +104,7 @@ class QuoteService:
                 f"客户 {customer_name} 未登记，请先在客户列表中新增。",
                 field="customer_name",
             )
-        resolver = getattr(self.customer_directory, "find_id", None)
-        return resolver(customer_name) if callable(resolver) else None
+        return self.customer_directory.find_id(customer_name) if hasattr(self.customer_directory, "find_id") else None
 
     def _validate_targets(self, *, bld_no: str, customer_name: str) -> int | None:
         self._validate_product(bld_no)
@@ -151,11 +152,17 @@ class QuoteService:
         with self.unit_of_work_factory() as unit_of_work:
             return unit_of_work.repository.stats()
 
+    def _next_quote_no(self, repository: QuoteRepository) -> str:
+        day = datetime.now().strftime("%y%m%d")
+        number = repository.next_quote_no(day)
+        # A deleted quote can still have a contract under its number.
+        while self.contract_documents_by_quote_no(number):
+            number = repository.next_quote_no(day)
+        return number
+
     def create(self, data: Mapping[str, object], *, actor: str) -> QuoteRecord:
         with self.unit_of_work_factory() as unit_of_work:
-            quote_no = compact_text(data.get("quote_no")) or unit_of_work.repository.next_quote_no(
-                datetime.now().strftime("%y%m%d")
-            )
+            quote_no = self._next_quote_no(unit_of_work.repository)
             draft = build_quote_draft({**data, "quote_no": quote_no}, actor=actor)
             customer_id = self._validate_targets(bld_no=draft.bld_no, customer_name=draft.customer_name)
             draft = replace(draft, customer_id=customer_id)
@@ -169,18 +176,21 @@ class QuoteService:
         rows: Sequence[Mapping[str, object]],
         *,
         actor: str,
+        strict: bool = False,
     ) -> tuple[list[QuoteRecord], int, str]:
         written: list[QuoteRecord] = []
         skipped = 0
         quote_no = ""
         with self.unit_of_work_factory() as unit_of_work:
-            quote_no = unit_of_work.repository.next_quote_no(datetime.now().strftime("%y%m%d"))
+            quote_no = self._next_quote_no(unit_of_work.repository)
             for data in rows:
                 try:
                     draft = build_quote_draft({**data, "quote_no": quote_no}, actor=actor)
                     customer_id = self._validate_targets(bld_no=draft.bld_no, customer_name=draft.customer_name)
                     draft = replace(draft, customer_id=customer_id)
                 except QuoteValidationError:
+                    if strict:
+                        raise
                     skipped += 1
                     continue
                 record = unit_of_work.repository.add(draft)
@@ -315,6 +325,8 @@ class QuoteService:
                     field="quote_id",
                 )
             price_kinds.add(price_kind)
+            original_price = Decimal(str(price))
+            contract_price = original_price.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
             items.append(
                 {
                     "quote_id": record.id,
@@ -325,7 +337,8 @@ class QuoteService:
                     "product_name": "",
                     "models": "",
                     "quantity": "",
-                    "unit_price": f"{price:.4f}",
+                    "unit_price": str(contract_price),
+                    **({"original_unit_price": str(original_price)} if original_price != contract_price else {}),
                     "price_kind": price_kind,
                     "delivery_date": "",
                     "note": record.remark,
@@ -477,7 +490,9 @@ class QuoteService:
         with self.unit_of_work_factory() as unit_of_work:
             return unit_of_work.repository.customer_product_options(int(customer_id), str(customer_name))
 
-    def rename_customer_references(self, customer_id: int, old_name: object, new_name: object) -> int:
+    def rename_customer_references(
+        self, customer_id: int, old_name: object, new_name: object, *, transaction: object | None = None
+    ) -> int:
         previous = clean_multiline(old_name)
         replacement = clean_multiline(new_name)
         if not previous or not replacement:
@@ -486,6 +501,9 @@ class QuoteService:
                 "客户改名前后的名称不能为空。",
                 field="customer_name",
             )
+        if transaction is not None:
+            repository = self.unit_of_work_factory().join(transaction)
+            return repository.rename_customer_references(int(customer_id), previous, replacement)
         with self.unit_of_work_factory() as unit_of_work:
             updated = unit_of_work.repository.rename_customer_references(
                 int(customer_id),
@@ -501,13 +519,13 @@ class QuoteService:
         data: Mapping[str, object],
         *,
         actor: str,
-        expected_version: int | None = None,
+        expected_version: int,
     ) -> QuoteRecord:
         with self.unit_of_work_factory() as unit_of_work:
-            before = unit_of_work.repository.get(quote_id)
+            before = unit_of_work.repository.lock_for_edit(quote_id)
             if before is None:
                 raise QuoteNotFoundError(quote_id)
-            if expected_version is not None and expected_version != before.version:
+            if expected_version != before.version:
                 raise QuoteVersionConflictError(
                     quote_id,
                     expected_version=expected_version,
@@ -554,8 +572,15 @@ class QuoteService:
             unit_of_work.commit()
         return after
 
-    def delete(self, quote_id: int, *, actor: str) -> QuoteRecord:
+    def delete(self, quote_id: int, *, actor: str, expected_version: int | None = None) -> QuoteRecord:
         with self.unit_of_work_factory() as unit_of_work:
+            before = unit_of_work.repository.lock_for_edit(quote_id)
+            if before is None:
+                raise QuoteNotFoundError(quote_id)
+            if expected_version is not None and expected_version != before.version:
+                raise QuoteVersionConflictError(
+                    quote_id, expected_version=expected_version, current_version=before.version
+                )
             record = unit_of_work.repository.delete(quote_id)
             if record is None:
                 raise QuoteNotFoundError(quote_id)
@@ -622,7 +647,7 @@ class QuoteService:
                     skipped += 1
                     continue
                 if not quote_no:
-                    quote_no = unit_of_work.repository.next_quote_no(datetime.now().strftime("%y%m%d"))
+                    quote_no = self._next_quote_no(unit_of_work.repository)
                 values = dict(row)
                 values.update(
                     {

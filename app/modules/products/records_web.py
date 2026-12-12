@@ -5,11 +5,12 @@ import logging
 from datetime import datetime
 from html import escape
 
-from flask import Response, flash, jsonify, redirect, render_template, request, url_for
+from flask import Response, abort, flash, jsonify, redirect, render_template, request, url_for
 
 from app.config import DATA_DIR
 from app.drawings import validate_product_drawing_file
 from app.locks import ImportLockError, import_lock
+from app.platform.record_revision import EditConflict, record_revision
 from app.modules.products.brand_normalization import (
     BrandNormalizationConflictError,
     BrandNormalizationPreviewChangedError,
@@ -19,7 +20,7 @@ from app.modules.products.factory import get_product_service
 from app.modules.products.presentation import product_web_payload
 from app.modules.products.service import ProductNotFoundError
 from app.product_media import validate_product_image_file
-from app.security import actor_name, can_any, permission_required, wants_json_response
+from app.security import actor_name, can, permission_required, wants_json_response
 
 
 logger = logging.getLogger(__name__)
@@ -129,19 +130,28 @@ def register(app) -> None:
     @permission_required("edit_products")
     def edit_product(product_id: int):
         try:
-            product = product_web_payload(get_product_service().get(product_id))
+            record = get_product_service().get(product_id)
+            product = product_web_payload(
+                record,
+                include_price=can("view_catalog_prices"), include_drawing=can("view_product_drawings"),
+            )
         except ProductNotFoundError:
             flash("产品不存在。", "error")
             return redirect(url_for("products"))
-        return render_template("product_form.html", product=product, embedded=request.args.get("embedded") == "1")
+        return render_template("product_form.html", product=product, revision=record_revision(record.web_payload()),
+                               embedded=request.args.get("embedded") == "1")
 
     @app.post("/products/save")
     @permission_required("edit_products")
     def save_product():
         embedded = request.form.get("embedded") == "1"
+        if request.form.get("price_cny", "").strip() and not can("edit_catalog_prices"):
+            abort(403)
+        drawing_file = request.files.get("drawing")
+        if drawing_file and drawing_file.filename and not can("view_product_drawings"):
+            abort(403)
         try:
             image_files = _pending_product_images()
-            drawing_file = request.files.get("drawing")
             if drawing_file and drawing_file.filename:
                 validate_product_drawing_file(drawing_file)
             data = {
@@ -168,6 +178,7 @@ def register(app) -> None:
                 get_product_service().copy_as_new(
                     data=data,
                     source_product_id=source_product_id,
+                    copy_drawing=can("view_product_drawings"),
                     actor=actor_name(),
                     image_files=image_files,
                     drawing_file=drawing_file if drawing_file and drawing_file.filename else None,
@@ -178,8 +189,23 @@ def register(app) -> None:
                     actor=actor_name(),
                     image_files=image_files,
                     drawing_file=drawing_file if drawing_file and drawing_file.filename else None,
-                    preserve_blank_price=not can_any("add_customer_prices", "edit_customer_prices", "delete_customer_prices"),
+                    preserve_blank_price=not can("edit_catalog_prices"),
+                    expected_revision=request.form.get("revision", ""),
                 )
+        except EditConflict as exc:
+            if wants_json_response():
+                raise
+            fields = ("bld_no", "series", "item", "item_zh", "oe_no_1", "oe_no_2", "models", "models_zh", "product_status")
+            draft: dict[str, object] = {field: request.form.get(field, "") for field in fields}
+            if can("edit_catalog_prices"):
+                draft["price_cny"] = request.form.get("price_cny", "")
+            for field in ("active", "catalog_visible_en", "catalog_visible_zh"):
+                draft[field] = request.form.getlist(field)[-1:] == ["1"]
+            current = get_product_service().find_by_bld(str(draft["bld_no"]), active_only=False) if can("view_products") else None
+            return render_template(
+                "product_form.html", product=draft, embedded=embedded, revision=request.form.get("revision", ""),
+                edit_conflict=str(exc), latest_id=current.id if current else None, pending_files=any(request.files.values()),
+            ), 409
         except ProductNotFoundError:
             message = "复制来源已不存在，请刷新目录后重试。"
             if wants_json_response():
@@ -218,7 +244,7 @@ def register(app) -> None:
     @permission_required("edit_products")
     def stop_product(product_id: int):
         try:
-            get_product_service().deactivate(product_id, actor=actor_name())
+            get_product_service().deactivate(product_id, actor=actor_name(), expected_revision=request.form.get("revision", ""))
         except ProductNotFoundError:
             flash("产品不存在。", "error")
             return redirect(url_for("products"))
@@ -233,7 +259,7 @@ def register(app) -> None:
         if product is None:
             flash("产品不存在。", "error")
             return redirect(url_for("products"))
-        return render_template("product_rename.html", product=product)
+        return render_template("product_rename.html", product=product, revision=record_revision(product.web_payload()))
 
     @app.post("/products/<bld_no>/rename")
     @permission_required("view_products")
@@ -247,15 +273,14 @@ def register(app) -> None:
         )
         try:
             get_product_service().rename_bld_no(
-                bld_no,
-                new_bld_no,
+                bld_no, new_bld_no, expected_revision=request.form.get("revision", ""),
                 actor=actor_name(),
                 backup_path=backup_path,
             )
         except ValueError as exc:
             message = f"型号迁移失败：{exc}"
             if wants_json_response():
-                return jsonify({"ok": False, "error": message}), 400
+                return jsonify({"ok": False, "error": message}), 409 if isinstance(exc, EditConflict) else 400
             flash(message, "error")
             return redirect(url_for("rename_product_form", bld_no=bld_no))
         except Exception:
@@ -275,7 +300,7 @@ def register(app) -> None:
     @permission_required("edit_products")
     def remove_product(product_id: int):
         embedded = request.form.get("embedded") == "1"
-        product_record = get_product_service().delete(product_id, actor=actor_name())
+        product_record = get_product_service().delete(product_id, actor=actor_name(), expected_revision=request.form.get("revision", ""))
         product = product_record.web_payload() if product_record else None
         if not product:
             message = "产品不存在或已经删除。"

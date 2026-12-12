@@ -10,7 +10,7 @@ from app.database import connect
 from app.drawings import DRAWING_PDF_DIR, _relative_to_data, drawing_storage_name
 from app.matcher import PSA_352X_BRANDS, ProductCatalog, compact_text, normalize_code, psa_352x_key, split_codes
 from app.platform.audit_store import log_event
-from app.platform.clock import now_text
+from app.platform.record_revision import revision_time
 from app.product_media import PRODUCT_IMAGE_DATA_PREFIX, image_slot_field, product_image_storage_name
 
 from .brand_normalization import canonicalize_brands
@@ -89,10 +89,11 @@ def upsert_product(
     commit: bool = True,
     preserve_blank_price: bool = True,
 ) -> None:
-    timestamp = now_text()
     bld_no = compact_text(data.get("bld_no") or data.get("BLD NO."))
     if not bld_no:
         raise ValueError("BLD NO. 不能为空。")
+    before = connection.execute("SELECT * FROM products WHERE bld_no = ?", (bld_no,)).fetchone()
+    timestamp = revision_time(before["updated_at"] if before else "")
     values = {
         "bld_no": bld_no,
         "series": canonicalize_brands(data.get("series") or data.get("SERIES")),
@@ -108,7 +109,6 @@ def upsert_product(
         "created_at": timestamp,
         "updated_at": timestamp,
     }
-    before = connection.execute("SELECT * FROM products WHERE bld_no = ?", (bld_no,)).fetchone()
     values.update(catalog_values(data, dict(before) if before else {}))
     price_assignment = (
         "price_cny=COALESCE(excluded.price_cny, products.price_cny)"
@@ -171,7 +171,6 @@ def rename_bld_no(
     The caller is responsible for renaming any associated media files and for
     creating a database backup before invoking this function.
     """
-    timestamp = now_text()
     old = compact_text(old_bld_no)
     new = compact_text(new_bld_no)
     if not old or not new:
@@ -189,10 +188,14 @@ def rename_bld_no(
     ).fetchone():
         raise ValueError(f"BLD NO. {new} 已存在。")
 
-    counts: dict[str, int] = {}
-
-    # Cascade rename bld_no in related tables.
-    for table in ("aliases", "customer_price_records", "quote_records"):
+    timestamp = revision_time(old_row["updated_at"])
+    old = old_row["bld_no"]
+    # Invalidate any open edit/delete form or contract selection bound to the old product.
+    counts = {"quote_records": connection.execute(
+        "UPDATE quote_records SET bld_no=?, updated_at=?, version=version+1 WHERE bld_no=?",
+        (new, timestamp, old),
+    ).rowcount}
+    for table in ("aliases", "customer_price_records"):
         cursor = connection.execute(
             f"UPDATE {table} SET bld_no = ?, updated_at = ? WHERE bld_no = ?",
             (new, timestamp, old),

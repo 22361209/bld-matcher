@@ -1,3 +1,4 @@
+import "../components/versioned_form.js?v=20261212-1";
 import {
   createInlineResultsRequestGate,
   formGetUrl,

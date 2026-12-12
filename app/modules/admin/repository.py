@@ -111,8 +111,10 @@ class SQLiteAdminRepository:
     def update_role_permissions(self, role_key: str, permissions: Iterable[str], *, actor: str) -> None:
         update_role_permissions(self.connection, role_key, permissions, actor=actor, commit=False)
 
-    def logs(self, *, query: str, actor: str) -> list[dict[str, object]]:
-        return [dict(row) for row in list_audit_logs(self.connection, query=query, actor=actor)]
+    def logs(self, *, query: str, actor: str, include_catalog_prices: bool) -> list[dict[str, object]]:
+        return [dict(row) for row in list_audit_logs(
+            self.connection, query=query, actor=actor, include_catalog_prices=include_catalog_prices,
+        )]
 
     def log_actors(self) -> list[str]:
         return list_log_actors(self.connection)

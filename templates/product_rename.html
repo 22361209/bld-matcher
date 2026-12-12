@@ -9,6 +9,7 @@
       <section class="workbench-form-section">
         <form action="{{ url_for('rename_product', bld_no=product.bld_no) }}" method="post" class="record-form">
           {{ csrf_field() }}
+          <input type="hidden" name="revision" value="{{ revision }}">
           <p class="form-warning">
             此操作仅限管理员。迁移会把产品库、人工映射、客户价格记录、报价记录中的
             <strong>{{ product.bld_no }}</strong> 全部改为新 BLD NO.，并重命名关联的图片和图纸文件。

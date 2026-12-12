@@ -7,9 +7,9 @@ from uuid import uuid4
 
 from flask import request, url_for
 
-from app.excel_io import PRICE_EXPORT_MODES
 from app.helpers import column_display, download_name, result_output_path, user_upload_dir
 from app.modules.inquiry.adjustments import InquiryAdjustment, parse_adjustments
+from app.modules.inquiry.domain import PRICE_EXPORT_MODES, PriceOptions, parse_price_options
 
 
 def validated_user_upload_path() -> Path | None:
@@ -136,33 +136,34 @@ def match_columns_display(match_columns: list[int]) -> str:
     return "、".join(column_display(column) for column in match_columns)
 
 
-def price_options_from_request() -> tuple[dict[str, object], str | None]:
+def price_options_from_request() -> PriceOptions:
     mode = request.form.get("price_mode", "none").strip() or "none"
     if mode not in PRICE_EXPORT_MODES:
         mode = "none"
 
     raw_rate = request.form.get("exchange_rate", "").strip()
-    exchange_rate = None
+    return parse_price_options({"price_mode": mode, "exchange_rate": raw_rate})
+
+
+def price_log_text(price_options: PriceOptions) -> str:
+    mode = price_options.price_mode
     if mode == "usd":
-        try:
-            exchange_rate = float(raw_rate)
-        except ValueError:
-            return {"price_mode": mode, "exchange_rate": raw_rate}, "选择美金价时，请填写有效汇率。"
-        if exchange_rate <= 0:
-            return {"price_mode": mode, "exchange_rate": raw_rate}, "美金价汇率必须大于 0。"
-
-    return {"price_mode": mode, "exchange_rate": exchange_rate, "exchange_rate_text": raw_rate}, None
-
-
-def price_log_text(price_options: dict[str, object]) -> str:
-    mode = price_options.get("price_mode", "none")
-    if mode == "usd":
-        return f"；导出美金价，汇率 {price_options.get('exchange_rate')}"
+        return f"；导出美金价，汇率 {price_options.exchange_rate}"
     if mode == "tax":
         return "；导出含税单价"
     if mode == "net":
         return "；导出不含税单价"
     return ""
+
+
+def quote_choices_from_request() -> dict[str, str]:
+    try:
+        choices = json.loads(request.form.get("quote_price_choices", "{}"))
+    except json.JSONDecodeError:
+        raise ValueError("报价选择无效，请重新确认。") from None
+    if not isinstance(choices, dict) or not all(isinstance(value, str) for value in choices.values()):
+        raise ValueError("报价选择无效，请重新确认。")
+    return choices
 
 
 def adjustments_from_request() -> dict[str, InquiryAdjustment]:

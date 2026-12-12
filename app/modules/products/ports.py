@@ -37,6 +37,8 @@ class ProductRepository(Protocol):
         preserve_blank_price: bool = False,
     ) -> ProductRecord: ...
 
+    def begin_media_write(self) -> None: ...
+
     def copy_media_from(
         self,
         source_product_id: int,
@@ -45,11 +47,8 @@ class ProductRepository(Protocol):
         actor: str,
         image_files: list[tuple[int, object]] | None = None,
         drawing_file: object | None = None,
+        copy_drawing: bool = True,
     ) -> ProductRecord: ...
-
-    def finalize_copy_media(self) -> None: ...
-
-    def rollback_copy_media(self) -> None: ...
 
     def save_image(self, product_id: int, file: object, *, slot: int, actor: str) -> ProductRecord: ...
 

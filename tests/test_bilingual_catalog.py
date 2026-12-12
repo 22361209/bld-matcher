@@ -69,6 +69,7 @@ class BilingualCatalogTest(WebAppTestBase):
 
     def test_save_round_trip_unchecked_flags_and_legacy_save(self):
         data = MultiDict([
+            ("revision", self.product_revision("CATLANG-0")),
             ("bld_no", "CATLANG-0"), ("series", "CATLANG BRAND"),
             ("item", "Front Lower Control Arm"), ("item_zh", "自定中文名"),
             ("models", "Foreign 2000–2008"), ("models_zh", "国产车型 2012–2016"),
@@ -81,7 +82,7 @@ class BilingualCatalogTest(WebAppTestBase):
         self.assertEqual((saved["catalog_visible_en"], saved["catalog_visible_zh"]), (0, 1))
         self.assertEqual((saved["item_zh"], saved["models_zh"]), ("自定中文名", "国产车型 2012–2016"))
         self.client.post("/products/save", data={
-            "bld_no": "CATLANG-0", "item": "Front Lower Control Arm",
+            "revision": self.product_revision("CATLANG-0"), "bld_no": "CATLANG-0", "item": "Front Lower Control Arm",
             "models": "Foreign updated", "active": "1",
         })
         retained = self._records()["CATLANG-0"]

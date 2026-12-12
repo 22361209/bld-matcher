@@ -96,6 +96,11 @@ class SQLiteContractRepository:
         ).fetchone()
         return self._document(row)
 
+    def document_path_exists(self, file_path: str) -> bool:
+        return self.connection.execute(
+            "SELECT 1 FROM contract_documents WHERE file_path = ?", (file_path,)
+        ).fetchone() is not None
+
     def list_documents_by_quote_no(self, quote_no: str) -> list[dict[str, object]]:
         rows = self.connection.execute(
             """

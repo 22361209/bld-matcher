@@ -6,7 +6,7 @@ from flask import abort, flash, jsonify, redirect, request, url_for
 
 from app.modules.customer_products.domain import CustomerProductValidationError
 from app.modules.customer_products.factory import get_customer_product_service
-from app.security import actor_name, permission_required, wants_json_response
+from app.security import actor_name, can, permission_required, wants_json_response
 
 
 logger = logging.getLogger(__name__)
@@ -21,7 +21,7 @@ def _detail_url(customer_id: int) -> str:
 def _failed(action: str, customer_id: int, exc: Exception):
     if isinstance(exc, CustomerProductValidationError):
         message = f"{action}失败：{exc.message}"
-        status = 500 if exc.code == "customer_drawing.restore_incomplete" else 400
+        status = {"customer_drawing.restore_incomplete": 500, "customer_product.conflict": 409}.get(exc.code, 400)
     else:
         logger.exception(
             "Customer product operation failed",
@@ -70,13 +70,14 @@ def register(app) -> None:
                 product_id,
                 request.form.get("customer_product_code", ""),
                 request.form.get("customer_product_name", ""),
+                expected_version=request.form.get("version", ""),
                 actor=actor_name(),
             )
         except Exception as exc:
             return _failed("保存客户商品", customer_id, exc)
+        flash("客户商品已保存。", "success")
         if wants_json_response():
             return jsonify({"ok": True})
-        flash("客户商品已保存。", "success")
         return redirect(_detail_url(customer_id))
 
     @app.post("/customers/<int:customer_id>/products/<int:product_id>/delete")
@@ -86,6 +87,7 @@ def register(app) -> None:
             result = get_customer_product_service().delete(
                 customer_id,
                 product_id,
+                expected_version=request.form.get("version", ""),
                 actor=actor_name(),
             )
         except Exception as exc:
@@ -166,6 +168,7 @@ def register(app) -> None:
 
     @app.post("/customers/<int:customer_id>/products/<int:product_id>/drawings/bld/import-catalog")
     @permission_required("edit_customers")
+    @permission_required("view_product_drawings")
     def import_customer_product_catalog_drawing(customer_id: int, product_id: int):
         try:
             product = get_customer_product_service().import_catalog_drawing(
@@ -238,7 +241,7 @@ def register(app) -> None:
                 "kind_label": slot.kind_label if slot is not None else kind_labels[kind],
                 "bld_no": product.bld_no,
                 "current_version": slot.current_version if slot is not None else 0,
-                "catalog_has_drawing": bool(product.catalog and product.catalog.has_drawing),
+                "catalog_has_drawing": bool(can("view_product_drawings") and product.catalog and product.catalog.has_drawing),
                 "versions": versions,
             }
         )

@@ -21,6 +21,7 @@
       {{ csrf_field() }}
       {% if form_error %}<div class="message error form-span-2" role="alert">{{ form_error }}</div>{% endif %}
       <input type="hidden" name="id" value="{{ item.id if item else '' }}">
+      {% if editing %}<input type="hidden" name="revision" value="{{ item.revision|default('') }}">{% endif %}
       <label>编号<input name="code" required value="{{ item.code if item else '' }}" data-tube-code></label>
       <label>类型<select name="tube_type" required>{% for option in tube_types %}<option value="{{ option }}" {% if item and item.tube_type == option %}selected{% endif %}>{{ option }}</option>{% endfor %}</select></label>
       <label class="form-span-2">规格<input name="spec_text" required value="{{ item.spec_text if item else '' }}"></label>
@@ -50,7 +51,14 @@
       {% endif %}
       <label class="form-span-2">备注<textarea name="note" rows="3">{{ item.note if item else '' }}</textarea></label>
       <label class="checkbox-field"><input type="checkbox" name="active" value="1" {% if not item or item.active|default(1) in (true, 1, '1') %}checked{% endif %}>启用</label>
-      <div class="form-actions form-span-2"><a class="linear-button subtle" href="{{ url_for('tube_items') }}">取消</a><button class="linear-button primary" type="submit">保存管件</button></div>
+      <div class="form-actions form-span-2">
+        <a class="linear-button subtle" href="{{ url_for('tube_items') }}">取消</a>
+        {% if edit_conflict %}
+          <a class="linear-button primary" href="{{ reload_url }}" target="_blank" rel="noopener">新窗口核对最新管件</a>
+        {% else %}
+          <button class="linear-button primary" type="submit">保存管件</button>
+        {% endif %}
+      </div>
     </form>
   </section>
 {% endblock %}

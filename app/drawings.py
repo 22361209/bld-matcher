@@ -5,26 +5,15 @@ import sqlite3
 import zipfile
 from datetime import datetime
 from pathlib import Path
+from uuid import uuid4
 
 from werkzeug.datastructures import FileStorage
 
 from .config import DATA_DIR, DRAWING_ARCHIVE_DIR, DRAWING_PDF_DIR
-from .platform.clock import now_text
+from .platform.record_revision import revision_time
+from .media_names import drawing_storage_name, safe_filename_part
 from .matcher import split_codes
-
-
-INVALID_FILENAME_CHARS = r'[\\/:*?"<>|\r\n]+'
-
-
-def safe_filename_part(value: object, fallback: str = "file") -> str:
-    text = "" if value is None else str(value)
-    text = re.sub(INVALID_FILENAME_CHARS, "_", text)
-    text = re.sub(r"\s+", " ", text).strip(" ._")
-    return (text[:120].strip(" ._") or fallback)
-
-
-def drawing_storage_name(bld_no: object) -> str:
-    return f"{safe_filename_part(bld_no, 'drawing')}.pdf"
+from .product_media_transaction import ProductMediaTransaction, media_write
 
 
 def _rewind_file(file: FileStorage) -> None:
@@ -90,7 +79,17 @@ def product_drawing_path(product: sqlite3.Row | dict) -> Path | None:
     return fallback if fallback.exists() and fallback.is_file() else None
 
 
-def save_product_drawing(conn: sqlite3.Connection, product: sqlite3.Row, file: FileStorage, *, commit: bool = True) -> Path:
+def _drawing_archive_path(product: sqlite3.Row, source: Path) -> Path:
+    archive_dir = DRAWING_ARCHIVE_DIR / safe_filename_part(product["bld_no"], "drawing")
+    previous_name = product["drawing_original_name"] if "drawing_original_name" in product.keys() else source.name
+    archive_name = safe_filename_part(Path(previous_name or source.name).stem, source.stem)
+    return _unique_path(archive_dir / f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-{archive_name}.pdf")
+
+
+def save_product_drawing(
+    conn: sqlite3.Connection, product: sqlite3.Row, file: FileStorage, *,
+    commit: bool = True, transaction: ProductMediaTransaction | None = None,
+) -> Path:
     original_name = Path(file.filename or "").name.strip()
     if not original_name:
         raise ValueError("请选择 PDF 图纸文件。")
@@ -98,67 +97,52 @@ def save_product_drawing(conn: sqlite3.Connection, product: sqlite3.Row, file: F
         raise ValueError("图纸文件目前只支持 PDF。")
 
     DRAWING_PDF_DIR.mkdir(parents=True, exist_ok=True)
-    DRAWING_ARCHIVE_DIR.mkdir(parents=True, exist_ok=True)
-
     destination = DRAWING_PDF_DIR / drawing_storage_name(product["bld_no"])
-    temporary = destination.with_name(f".{destination.stem}-{datetime.now().strftime('%Y%m%d%H%M%S%f')}.uploading.pdf")
-    file.save(temporary)
-    try:
-        if temporary.stat().st_size == 0:
-            raise ValueError("PDF 图纸文件为空。")
-        with temporary.open("rb") as handle:
-            if handle.read(5) != b"%PDF-":
-                raise ValueError("文件内容不是有效的 PDF。")
+    temporary = destination.with_name(f".{destination.stem}-{uuid4().hex}.uploading.pdf")
+    with media_write(conn, commit=commit, transaction=transaction) as changes:
+        try:
+            file.save(temporary)
+            if temporary.stat().st_size == 0:
+                raise ValueError("PDF 图纸文件为空。")
+            with temporary.open("rb") as handle:
+                if handle.read(5) != b"%PDF-":
+                    raise ValueError("文件内容不是有效的 PDF。")
 
-        if destination.exists():
-            archive_dir = DRAWING_ARCHIVE_DIR / safe_filename_part(product["bld_no"], "drawing")
-            archive_dir.mkdir(parents=True, exist_ok=True)
-            previous_name = product["drawing_original_name"] if "drawing_original_name" in product.keys() else destination.name
-            archive_name = safe_filename_part(Path(previous_name or destination.name).stem, destination.stem)
-            archive_path = _unique_path(archive_dir / f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-{archive_name}.pdf")
-            destination.replace(archive_path)
-
-        temporary.replace(destination)
-    except Exception:
-        temporary.unlink(missing_ok=True)
-        raise
-
-    conn.execute(
-        """
-        UPDATE products
-        SET drawing_path = ?, drawing_original_name = ?, drawing_updated_at = ?, updated_at = ?
-        WHERE id = ?
-        """,
-        (_relative_to_data(destination), original_name, now_text(), now_text(), product["id"]),
-    )
-    if commit:
-        conn.commit()
+            if destination.exists():
+                changes.archive(destination, _drawing_archive_path(product, destination))
+            changes.publish(temporary, destination)
+            timestamp = revision_time(product["updated_at"])
+            conn.execute(
+                """
+                UPDATE products
+                SET drawing_path = ?, drawing_original_name = ?, drawing_updated_at = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (_relative_to_data(destination), original_name, timestamp, timestamp, product["id"]),
+            )
+        finally:
+            temporary.unlink(missing_ok=True)
     return destination
 
 
-def delete_product_drawing(conn: sqlite3.Connection, product: sqlite3.Row, *, commit: bool = True) -> Path | None:
+def delete_product_drawing(
+    conn: sqlite3.Connection, product: sqlite3.Row, *,
+    commit: bool = True, transaction: ProductMediaTransaction | None = None,
+) -> Path | None:
     existing_path = product_drawing_path(product)
-
     archived_path = None
-    if existing_path and existing_path.exists():
-        DRAWING_ARCHIVE_DIR.mkdir(parents=True, exist_ok=True)
-        archive_dir = DRAWING_ARCHIVE_DIR / safe_filename_part(product["bld_no"], "drawing")
-        archive_dir.mkdir(parents=True, exist_ok=True)
-        previous_name = product["drawing_original_name"] if "drawing_original_name" in product.keys() else existing_path.name
-        archive_name = safe_filename_part(Path(previous_name or existing_path.name).stem, existing_path.stem)
-        archived_path = _unique_path(archive_dir / f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-{archive_name}.pdf")
-        existing_path.replace(archived_path)
-
-    conn.execute(
-        """
-        UPDATE products
-        SET drawing_path = '', drawing_original_name = '', drawing_updated_at = '', updated_at = ?
-        WHERE id = ?
-        """,
-        (now_text(), product["id"]),
-    )
-    if commit:
-        conn.commit()
+    with media_write(conn, commit=commit, transaction=transaction) as changes:
+        if existing_path:
+            archived_path = _drawing_archive_path(product, existing_path)
+            changes.archive(existing_path, archived_path)
+        conn.execute(
+            """
+            UPDATE products
+            SET drawing_path = '', drawing_original_name = '', drawing_updated_at = '', updated_at = ?
+            WHERE id = ?
+            """,
+            (revision_time(product["updated_at"]), product["id"]),
+        )
     return archived_path
 
 

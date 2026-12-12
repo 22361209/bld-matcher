@@ -151,6 +151,19 @@ class WebAppTestBase(unittest.TestCase):
         gc.collect()
         cls._resources.close()
 
+    def edit_revision(self, path):
+        response = self.client.get(path)
+        self.assertEqual(response.status_code, 200, path)
+        match = re.search(r'name="revision" value="([^"]+)"', response.get_data(as_text=True))
+        self.assertIsNotNone(match, path)
+        return match[1]
+
+    def product_revision(self, code):
+        from app.modules.products.factory import get_product_service
+
+        record = get_product_service().find_by_bld(code, active_only=False)
+        return self.edit_revision(f"/products/{record.id}/edit")
+
     def login(self):
         return self.client.post(
             "/login",

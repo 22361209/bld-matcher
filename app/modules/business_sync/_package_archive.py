@@ -33,8 +33,9 @@ from ._product_image_transfer import (
     collect_product_image_exports,
     validate_product_image_manifest,
 )
+from ._quote_numbers import quote_batch_peers, validate_quote_batch_peers
 from ._schema import (
-    DATASETS, DATE_PACKAGE_VERSION,
+    DATASETS, DATE_DATASETS, DATE_PACKAGE_VERSION,
     COSTING_PACKAGE_VERSION,
     BOM_PACKAGE_VERSION, BOM_REMOVAL_PACKAGE_VERSION, BOM_PARENT_PACKAGE_VERSION, BOM_PLATE_CODE_PACKAGE_VERSION, BOM_DATASETS,
     COMPLETED_WORKSHEET_VERSION,
@@ -133,17 +134,24 @@ def _manifest_datasets(manifest: object) -> tuple[str, ...]:
     return tuple(selected)
 
 
-def package_datasets(path: Path) -> tuple[str, ...]:
+def package_contents(path: Path) -> tuple[tuple[str, ...], bool]:
     """Read only the manifest for the preliminary permission check."""
     try:
         with tarfile.open(path, "r:gz") as archive:
             members = _members(archive)
-            datasets = _manifest_datasets(_json_member(archive, members["manifest.json"]))
+            manifest = _json_member(archive, members["manifest.json"])
+            datasets = _manifest_datasets(manifest)
             if ("costing" in datasets) != (COSTING_MEMBER in members):
                 raise ValueError("业务数据包的成本核算内容与清单不符。")
-            return datasets
+            media = manifest.get("media")
+            drawings = isinstance(media, dict) and bool(media.get("drawings"))
+            return datasets, drawings or any(name.startswith(MEDIA_DIRECTORIES["drawings"] + "/") for name in members)
     except (EOFError, OSError, tarfile.TarError, UnicodeError, json.JSONDecodeError, RecursionError) as exc:
         raise ValueError("业务数据包无法读取。") from exc
+
+
+def package_datasets(path: Path) -> tuple[str, ...]:
+    return package_contents(path)[0]
 
 
 def add_media_directory(
@@ -290,6 +298,16 @@ def read_package(package_path: Path) -> tuple[Manifest, Payload]:
         for row in rows:
             if not isinstance(row, dict) or not str(row.get(identity) or "").strip():
                 raise ValueError(f"{DATASETS[key][2]}包含无效编号。")
+            # A date subset must never activate the full-package "disable local-only" option.
+            if version != DATE_PACKAGE_VERSION and key in DATE_DATASETS and ("change_at" in row or "change_kind" in row):
+                raise ValueError("日期变更明细不能按完整数据包导入，请重新导出。")
+            if key == "quotes" and (not isinstance(row[identity], str) or row[identity] != row[identity].strip()):
+                raise ValueError("报价记录包含无效同步标识。")
+            if version == 1 and key == "quotes":
+                # The earliest writer predates device-local customer links.
+                row.setdefault("customer_id", "")
+            if version == 1 and key == "customers":
+                row.setdefault("owner_username", "")
             value = str(row[identity])
             if value in seen:
                 duplicates.append(value)
@@ -301,6 +319,11 @@ def read_package(package_path: Path) -> tuple[Manifest, Payload]:
         validate_date_metadata(manifest.get("date_changes"), selected, typed_payload)
         if enabled_media - {"product_images"}:
             raise ValueError("日期业务包只能附带所选产品的图片。")
+    if "quote_batch_peers" in manifest:
+        if version != DATE_PACKAGE_VERSION or "quotes" not in selected:
+            raise ValueError("只有含报价的日期业务包可以携带报价批次信息。")
+        validate_quote_batch_peers(manifest["quote_batch_peers"], typed_payload["quotes"],
+                                   manifest["date_changes"]["deletions"])
     tube_rows = typed_payload.get("tubes", [])
     has_tube_weights = has_tube_weight_fields(tube_rows)
     if has_tube_weights and version < TUBE_WEIGHT_PACKAGE_VERSION:
@@ -413,6 +436,7 @@ def export_package(
             if key == "tubes":
                 has_tube_weights = prepare_tube_export(rows)
             payload[key] = rows
+        peers = quote_batch_peers(connection, payload.get("quotes", [])) if bounds is not None else {}
         deletions = exported_deletions(connection, selected, bounds) if bounds is not None else []
     includes = {
         "drawings": bool("products" in selected and include_drawings),
@@ -447,6 +471,10 @@ def export_package(
         },
     }
     if date_range is not None:
+        # An empty mapping confirms the sender checked for omitted batch members.
+        # Earlier v20 writers have no such field, so a split remains possible.
+        if "quotes" in selected:
+            manifest["quote_batch_peers"] = peers
         manifest["version"] = DATE_PACKAGE_VERSION
         manifest["date_changes"] = {"start": date_range[0], "end": date_range[1], "deletions": deletions}
     output_path.parent.mkdir(parents=True, exist_ok=True)

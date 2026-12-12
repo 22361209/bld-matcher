@@ -19,6 +19,12 @@ class AssemblyConflictTests(WebAppTestBase):
         self.assertEqual(set(versions), {"revision", "structure_revision"})
         return versions
 
+    def removal_version(self, code):
+        return self.edit_revision(f"/materials/items?mode=detail&selected={code}")
+
+    def link_version(self, parent, code):
+        return self.edit_revision(f"/materials/items?mode=usage&parent={parent}&selected={code}")
+
     def save(self, code, name, **fields):
         response = self.client.post("/materials/bom/save", data={
             "action": "assembly_save", "mode": "assembly", "code": code, "name": name, **fields,
@@ -58,7 +64,7 @@ class AssemblyConflictTests(WebAppTestBase):
         self.save(code, "待删除")
         versions = self.versions(code)
         self.client.post("/materials/bom/save", data={
-            "action": "delete", "code": code, "revision": versions["revision"],
+            "action": "delete", "code": code, "revision": self.removal_version(code),
         })
         self.assertIn("母件已删除", self.save(code, "旧窗口", **versions))
         self.assertNotIn('name="revision"', self.editor(code))
@@ -68,7 +74,9 @@ class AssemblyConflictTests(WebAppTestBase):
         self.save(code, "两个子件", child_code=["W-OLDER", "W-NEWER"], child_qty=["2", "3"],
                   new_name=["早", "晚"], new_kind=["焊接件", "焊接件"])
         versions = self.versions(code)
-        self.client.post("/materials/bom/save", data={"action": "remove", "parent": code, "code": "W-OLDER"})
+        self.client.post("/materials/bom/save", data={
+            "action": "remove", "parent": code, "code": "W-OLDER", "revision": self.link_version(code, "W-OLDER")
+        })
         self.assertIn("重新打开", self.save(code, "旧清单", **versions))
         current = self.versions(code)
         self.assertEqual(current["revision"], versions["revision"])
@@ -86,8 +94,28 @@ class AssemblyConflictTests(WebAppTestBase):
         versions = self.versions(code)
         self.client.post("/materials/bom/save", data={
             "action": "usage", "parent": code, "code": "W-QTY-CHILD", "qty": "7", "active": "1",
+            "revision": self.link_version(code, "W-QTY-CHILD"),
         })
         self.assertIn("重新打开", self.save(
             code, "旧用量", child_code=["W-QTY-CHILD"], child_qty=["2"], **versions,
         ))
         self.assertIn('value="7" aria-label="W-QTY-CHILD 装配用量"', self.editor(code))
+
+    def test_unversioned_actions_and_stale_cascade_delete_do_not_remove_new_usage(self):
+        code, child = "W-CASCADE", "KA-CASCADE"
+        self.save(code, "母件", child_code=[child], child_qty=["2"], new_name=["主板"],
+                  new_kind=["冲压件"], new_spec=["3.5×416×126"], new_pieces=["4"])
+        versions = {key: self.removal_version(key) for key in (code, child)}
+        usage = {"parent": code, "code": child, "qty": "7", "active": "1"}
+        for action in ("edit", "usage", "remove", "restore", "delete"):
+            response = self.client.post("/materials/bom/save", data={**usage, "action": action}, follow_redirects=True)
+            self.assertIn("页面缺少版本", response.text)
+        self.client.post("/materials/bom/save", data={
+            "action": "usage", **usage, "revision": self.link_version(code, child),
+        })
+        for key, old in versions.items():
+            response = self.client.post("/materials/bom/save", data={
+                "action": "delete", "code": key, "revision": old,
+            }, follow_redirects=True)
+            self.assertIn("物料或关联清单已变化", response.text)
+        self.assertIn('value="7" aria-label="KA-CASCADE 装配用量"', self.editor(code))

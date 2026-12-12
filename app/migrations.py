@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 from uuid import uuid4
 
 from .platform.api_principal import LEGACY_COMPATIBILITY_SCOPES
+from .platform.catalog_price_permissions import migrate_catalog_price_permissions
 from .platform.permissions import (
     ADMIN_ROLE_KEY,
     LEGACY_ROLE_DESCRIPTIONS,
@@ -1489,6 +1490,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     ("053_material_bom_parent_model", _add_material_bom_parent_model),
     ("054_material_plate_codes", _rename_material_plate_codes),
     ("055_business_date_changes", _track_business_date_changes),
+    ("056_catalog_price_permissions", migrate_catalog_price_permissions),
 )
 
 

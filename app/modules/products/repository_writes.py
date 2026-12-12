@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import datetime
 from pathlib import Path
 
 from app.matcher import compact_text
 from app.modules.products.persistence import rename_bld_no as rename_persisted_bld_no
 from app.modules.products.persistence import upsert_product
 from app.platform.clock import now_text
+from app.platform.record_revision import revision_time
 
 from .domain import ProductRecord
 from .repository_context import ProductRepositoryContext
@@ -32,6 +32,10 @@ class ProductWriteRepositoryMixin(ProductRepositoryContext):
         if old == new:
             raise ValueError("新旧 BLD NO. 相同，无需迁移。")
 
+        # Competing uploads may still need the original files and archive paths to
+        # roll back. Take the writer lock before reading their references or moving files.
+        if not self.connection.in_transaction:
+            self.connection.execute("BEGIN IMMEDIATE")
         old_row = self.connection.execute(
             "SELECT * FROM products WHERE UPPER(bld_no) = UPPER(?)", (old,)
         ).fetchone()
@@ -100,7 +104,7 @@ class ProductWriteRepositoryMixin(ProductRepositoryContext):
             return None
         self.connection.execute(
             "UPDATE products SET active = 0, updated_at = ? WHERE id = ?",
-            (now_text(), product_id),
+            (revision_time(product.updated_at), product_id),
         )
         self._log_event(
             self.connection,
@@ -148,7 +152,7 @@ class ProductWriteRepositoryMixin(ProductRepositoryContext):
         if product is None:
             return None
         from_inquiry = inquiry_product is not None
-        timestamp = datetime.now().isoformat(sep=" ", timespec="microseconds") if from_inquiry else now_text()
+        timestamp = revision_time(product.updated_at)
         cursor = self.connection.execute(
             """
             UPDATE products
@@ -182,7 +186,7 @@ class ProductWriteRepositoryMixin(ProductRepositoryContext):
             return None
         # Keep the existing timestamp revision contract, with sufficient precision
         # to reject stale toggles even when two writes happen within one second.
-        timestamp = datetime.now().isoformat(sep=" ", timespec="microseconds")
+        timestamp = revision_time(product.updated_at)
         cursor = self.connection.execute(
             f"UPDATE products SET {field} = ?, updated_at = ? "
             f"WHERE id = ? AND updated_at = ? AND {field} = ?",

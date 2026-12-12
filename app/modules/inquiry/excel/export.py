@@ -123,7 +123,7 @@ def generate_xls_with_bld(
             adjustment_key = workbook_row_adjustment_key(sheet_index + 1, row_index + 1)
             adjustment = (adjustments or {}).get(adjustment_key)
             inquiry_oe, match, tax_price_override, adjustment_note = match_inquiry_row(
-                catalog, inquiry_name, inquiry_oe, inquiry_desc, adjustment,
+                catalog, inquiry_name, inquiry_oe, inquiry_desc, adjustment, price_mode=price_mode,
             )
             if adjustment and adjustment.query:
                 match_values = []
@@ -268,7 +268,7 @@ def generate_xlsx_with_bld(
                 adjustment_key = workbook_row_adjustment_key(sheet_number, row_index)
                 adjustment = (adjustments or {}).get(adjustment_key)
                 inquiry_oe, match, tax_price_override, adjustment_note = match_inquiry_row(
-                    catalog, inquiry_name, inquiry_oe, inquiry_desc, adjustment,
+                    catalog, inquiry_name, inquiry_oe, inquiry_desc, adjustment, price_mode=price_mode,
                 )
                 if adjustment and adjustment.query:
                     match_values = []

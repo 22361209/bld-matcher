@@ -12,7 +12,9 @@
         <a class="linear-button subtle compact" data-drawing-download href="#" hidden>下载该版本</a>
         {% if can("edit_customers") %}
         <button class="linear-button primary compact" type="button" data-drawing-set-current hidden>设为当前版本</button>
+        {% if can("view_product_drawings") %}
         <button class="linear-button subtle compact" type="button" data-drawing-import-catalog hidden>引入产品目录图纸</button>
+        {% endif %}
         {% endif %}
       </div>
       {% if can("edit_customers") %}

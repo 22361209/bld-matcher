@@ -26,7 +26,7 @@ from app.modules.inquiry.web_helpers import (
     validated_user_upload_path,
 )
 from app.product_status import format_product_status
-from app.security import actor_name, permission_required
+from app.security import actor_name, can, permission_required
 
 
 PASTED_INQUIRY_FILENAME = "粘贴号码询价.xlsx"
@@ -38,7 +38,7 @@ def _option_view(option: dict) -> dict:
     return {
         "bld_no": option.get("bld_no", ""),
         "product_status": format_product_status(option.get("product_status", ""), "zh", multiline=False),
-        "price_cny": option.get("price_cny"),
+        **({"price_cny": option.get("price_cny")} if can("view_catalog_prices") else {}),
         "image_gallery": product_image_urls(option),
     }
 
@@ -46,6 +46,8 @@ def _option_view(option: dict) -> dict:
 def _enrich_result_rows(summary: dict) -> dict:
     """Prepare ordered inquiry numbers and selectable BLD options for display."""
     for row in summary.get("rows", []):
+        if not can("view_catalog_prices"):
+            row.pop("price_cny", None)
         row["source_key"] = row.get("adjustment_key", "").split(":fragment:")[0]
         unmatched = set(row.get("unmatched_oe_codes") or [])
         if unmatched:
@@ -175,7 +177,8 @@ def register(app) -> None:
         _enrich_result_rows({"rows": [row]})
         return {"html": render_template(
             "_inquiry_result_row.html", row=row, source_sheets=[], source_columns=[],
-            show_customer_code=False, can_view_product_price=True, show_price_column=True,
+            show_customer_code=False, can_view_product_price=can("view_catalog_prices"),
+            show_price_column=can("view_catalog_prices"),
         )}
 
     @app.post("/match")

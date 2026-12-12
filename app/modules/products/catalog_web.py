@@ -21,7 +21,7 @@ from app.modules.products.catalog_navigation import (
     _product_page_url, _product_brand_preview_url, _product_pagination,
 )
 from app.modules.products.presentation import product_web_payload
-from app.security import actor_name, can, can_any, permission_required
+from app.security import actor_name, can, permission_required
 
 
 logger = logging.getLogger(__name__)
@@ -50,7 +50,7 @@ def _product_list_context(*, include_admin_preview: bool) -> dict[str, Any]:
         )
     context: dict[str, Any] = {
         "products": [
-            _product_list_payload(record, language=filters.language, include_price=can_any("add_customer_prices", "edit_customer_prices", "delete_customer_prices"))
+            _product_list_payload(record, language=filters.language, include_price=can("view_catalog_prices"))
             for record in page.records
         ],
         "total_products": page.total,
@@ -122,7 +122,7 @@ def register(app) -> None:
         upload_path = _catalog_preview_path(preview_id)
         try:
             file.save(upload_path)
-            preview = get_product_service().preview_catalog_import(upload_path)
+            preview = get_product_service().preview_catalog_import(upload_path, include_price=can("edit_catalog_prices"))
         except ValueError as exc:
             upload_path.unlink(missing_ok=True)
             flash(str(exc), "error")
@@ -150,6 +150,7 @@ def register(app) -> None:
                     upload_path,
                     expected_digest=request.form.get("snapshot_digest", ""),
                     update_bld_nos=set(request.form.getlist("update_bld")),
+                    include_price=can("edit_catalog_prices"),
                     actor=actor_name(),
                 )
         except ImportLockError as exc:
@@ -229,7 +230,7 @@ def register(app) -> None:
             export_format=export_format,
             language=language,
             actor=actor_name(),
-            include_price=can_any("add_customer_prices", "edit_customer_prices", "delete_customer_prices"),
+            include_price=can("view_catalog_prices"),
         )
         if not exported:
             flash("当前筛选条件下没有可导出的产品。", "error")

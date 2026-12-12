@@ -916,8 +916,8 @@ class TestWebInquiryExport(WebAppTestBase):
             },
         )
         self.assertEqual(download.status_code, 200)
+        generated = load_workbook(io.BytesIO(download.data), data_only=True)
         download.close()
-        generated = load_workbook(self.root / "outputs" / "u1-007" / output_match.group(1), data_only=True)
         generated_sheet = generated.active
         self.assertEqual(generated_sheet.cell(2, 4).value, "BLD NO.")
         self.assertEqual(generated_sheet.cell(3, 4).value, "KSEG01")
@@ -950,7 +950,7 @@ class TestWebInquiryExport(WebAppTestBase):
         self.login()
         drawing_upload = self.client.post(
             f"/products/{product['id']}/drawing",
-            data={"drawing": (io.BytesIO(b"%PDF-1.4\nK6004LC drawing\n%%EOF"), "K6004LC.pdf")},
+            data={"revision": self.product_revision("K6004LC"), "drawing": (io.BytesIO(b"%PDF-1.4\nK6004LC drawing\n%%EOF"), "K6004LC.pdf")},
             content_type="multipart/form-data",
             follow_redirects=False,
         )

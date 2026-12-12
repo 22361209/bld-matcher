@@ -45,6 +45,8 @@ def api_actor_name() -> str:
 
 
 def internal_api_required(fn):
+    required = frozenset({"inquiries:run"})
+
     @wraps(fn)
     def wrapper(*args, **kwargs):
         principal = authenticate_api_request()
@@ -58,9 +60,12 @@ def internal_api_required(fn):
                 ),
                 401,
             )
+        if not principal.has_scopes(required):
+            return jsonify({"ok": False, "error": "当前 API Key 没有运行询价的权限（inquiries:run）。"}), 403
         g.api_principal = principal
         return fn(*args, **kwargs)
 
+    setattr(wrapper, "__api_scopes__", required)
     return wrapper
 
 

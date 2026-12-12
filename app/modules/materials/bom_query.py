@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from hashlib import sha256
+import json
 from math import ceil
 from .specification import _parse_material_spec_query
 
@@ -32,7 +34,7 @@ class MaterialBOM:
         for r in conn.execute("SELECT origin,relation FROM bom_source_aliases"):
             self.source_aliases[r["relation"]].append(r["origin"])
         self.sources = {r["sync_id"]: dict(r) for r in conn.execute(
-            "SELECT id,sync_id,source_row,car,category FROM material_items")}
+            "SELECT id,sync_id,source_row,car,category,model,code,updated_at FROM material_items")}
         for row in conn.execute("SELECT * FROM bom_links ORDER BY parent,child"):
             link = dict(row)
             self.children[link["parent"]].append(link)
@@ -71,6 +73,16 @@ class MaterialBOM:
                 p["deletable"] = p["code"] not in referenced and p["code"] not in historical
             else:
                 p["deletable"] = True
+
+    def delete_revision(self, code):
+        # Deletion cascades to links even when the part itself did not change.
+        item = self.parts[code]
+        links = [*self.children.get(code, ()), *self.parents.get(code, ())]
+        removed = [r for r in self.removed if code in (r["parent"], r["child"])]
+        historical = sorted((r["id"], r["sync_id"], r["updated_at"]) for r in self.sources.values()
+                            if any(str(r[key] or "").casefold() == code.casefold() for key in ("code", "model")))
+        snapshot = [code, item["updated_at"], links, removed, historical]
+        return sha256(json.dumps(snapshot, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
     def page(self, query, status, page, view, selected, column_filters=None):
         groups = []
@@ -160,7 +172,8 @@ class MaterialBOM:
         return dict(groups=groups[(page-1)*30:page*30], total=len(groups), pages=pages, page=page,
                     parts=self.parts, children=self.children, parents=self.parents,
                     used_by_plate=[p for p in self.parts.values() if detail and p["plate"] == detail["code"]],
-                    detail=detail, structure_revision=structure_revision, weights=weights, legacy=self.legacy,
+                    delete_revision=self.delete_revision, detail=detail, structure_revision=structure_revision,
+                    weights=weights, legacy=self.legacy,
                     q=query, status=status, view=view,
                     column_filter_options=filter_options, column_filters=column_filters)
 

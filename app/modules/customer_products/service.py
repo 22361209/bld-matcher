@@ -192,15 +192,17 @@ class CustomerProductService:
         name: object = "",
         *,
         actor: str,
+        expected_version: str | None = None,
     ) -> CustomerProduct:
         # bld_no 一经建立不可修改。
         cleaned_code = clean_product_code(code)
         cleaned_name = clean_product_name(name)
         with self.unit_of_work_factory() as unit_of_work:
+            product = unit_of_work.repository.lock_product_for_write(customer_id, product_id)
             customer = unit_of_work.repository.customer_identity(customer_id)
-            product = unit_of_work.repository.get_product(customer_id, product_id)
             if customer is None or product is None:
                 raise CustomerProductValidationError("customer_product.not_found", "客户商品不存在。")
+            product.require_version(expected_version)
             updated = unit_of_work.repository.update_product(
                 customer_id,
                 product_id,
@@ -221,7 +223,9 @@ class CustomerProductService:
             unit_of_work.commit()
             return result
 
-    def delete(self, customer_id: int, product_id: int, *, actor: str) -> CustomerProductDeletionResult:
+    def delete(
+        self, customer_id: int, product_id: int, *, actor: str, expected_version: str | None = None
+    ) -> CustomerProductDeletionResult:
         staged: StagedCustomerFileRemovalBatch | None = None
         committed = False
         deleted: CustomerProduct | None = None
@@ -229,10 +233,11 @@ class CustomerProductService:
         post_commit_warning = False
         try:
             with self.unit_of_work_factory() as unit_of_work:
-                product = unit_of_work.repository.lock_product_for_delete(customer_id, product_id)
+                product = unit_of_work.repository.lock_product_for_write(customer_id, product_id)
                 customer = unit_of_work.repository.customer_identity(customer_id)
                 if customer is None or product is None:
                     raise CustomerProductValidationError("customer_product.not_found", "客户商品不存在。")
+                product.require_version(expected_version)
                 if any(slot.customer_id != customer.id for slot in product.drawings):
                     raise CustomerProductValidationError(
                         "customer_drawing.ownership_mismatch",

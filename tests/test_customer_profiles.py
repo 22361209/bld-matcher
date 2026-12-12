@@ -129,7 +129,7 @@ class CustomerProfileTest(unittest.TestCase):
             self.service.delete(customer.id, actor="tester")
         self.assertEqual(self.service.get(customer.id).status, "active")
 
-    def test_customer_rename_is_compensated_when_quote_sync_fails(self) -> None:
+    def test_customer_rename_rolls_back_when_quote_sync_fails(self) -> None:
         class FailingQuoteReader:
             def quote_stats(self, customers):
                 return {}
@@ -137,7 +137,7 @@ class CustomerProfileTest(unittest.TestCase):
             def quote_history(self, customer_id, customer_name, *, limit=50):
                 return []
 
-            def rename_customer_references(self, customer_id, old_name, new_name):
+            def rename_customer_references(self, customer_id, old_name, new_name, *, transaction):
                 raise RuntimeError("quote store unavailable")
 
         service = CustomerService(self.connection_factory, FailingQuoteReader())

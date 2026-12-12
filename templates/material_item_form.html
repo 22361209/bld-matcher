@@ -9,10 +9,17 @@
       <section class="workbench-form-section">
         <form action="{{ url_for('save_material_item') }}" method="post" class="record-form" data-enter-navigation>
           {{ csrf_field() }}
+          {% if edit_conflict %}
+            <div class="message error full" role="alert">
+              {{ edit_conflict }} 当前输入已保留，核对后请在最新页面修改。
+              <a target="_blank" rel="noopener" href="{{ url_for('edit_material_item', item_id=item.id, resolve='1' if resolve_bom else none) }}">在新窗口核对</a>
+            </div>
+          {% endif %}
           {% if resolve_bom %}<input type="hidden" name="resolve_bom" value="1">{% endif %}
           {% if item %}
           <input type="hidden" name="id" value="{{ item.id }}">
-          <input type="hidden" name="original_sync_id" value="{{ item.sync_id or '' }}">
+          <input type="hidden" name="revision" value="{{ revision }}">
+          <input type="hidden" name="original_sync_id" value="{{ item.sync_id or item.original_sync_id or '' }}">
           {% endif %}
           <label>
             母件编码
@@ -48,11 +55,11 @@
             <input name="car" value="{{ item.car if item else '' }}" placeholder="例如 雅尊">
           </label>
           <label class="check">
-            <input type="checkbox" name="active" value="1" {% if not item or item.active %}checked{% endif %}>
+            <input type="checkbox" name="active" value="1" {% if not item or item.active in (true, 1, '1') %}checked{% endif %}>
             启用
           </label>
           <div class="form-actions">
-            <button class="linear-button primary" type="submit">保存材料明细</button>
+            {% if not edit_conflict %}<button class="linear-button primary" type="submit">保存材料明细</button>{% endif %}
             <a class="linear-button subtle" href="{{ url_for('material_items', q=item.model if item else '') }}">取消</a>
           </div>
         </form>

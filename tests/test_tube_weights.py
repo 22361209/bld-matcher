@@ -2,13 +2,16 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
 
 from app.database import connect
 from app.modules.tubes.domain import row_from_2026
 from app.modules.tubes.repository import TubeRepository, TubeUnitOfWork
 from app.modules.tubes.service import TubeService
 from app.modules.tubes.weights import calculate_single_weight, normalize_weight_values
+from app.platform.record_revision import EditConflict
 
 
 def inputs(**changes):
@@ -73,6 +76,27 @@ class TubeWeightPersistenceTests(unittest.TestCase):
         with connect(self.path):
             pass
         self.service = TubeService(lambda: TubeUnitOfWork(self.path))
+
+    def test_concurrent_edits_with_one_revision_only_commit_once(self):
+        item_id = self.service.save(inputs(), actor="fixture")
+        revision = self.service.get_item(item_id, for_edit=True)["revision"]
+        ready = Barrier(2, timeout=5)
+
+        def save(note):
+            ready.wait()
+            try:
+                self.service.save(inputs(id=item_id, note=note, borrowed_codes=note), actor="editor",
+                                  expected_revision=revision)
+            except EditConflict:
+                return None
+            return note
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(save, ["KE-A", "KE-B"]))
+        self.assertEqual(results.count(None), 1)
+        winner = next(note for note in results if note)
+        record = self.service.get_item(item_id)
+        self.assertEqual((record["note"], record["borrowed_codes"]), (winner, winner))
 
     def test_save_recalculates_then_switching_manual_preserves_selected_value(self):
         item_id = self.service.save(inputs(weight_kg="999"), actor="test")

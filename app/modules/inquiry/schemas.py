@@ -2,18 +2,24 @@ from __future__ import annotations
 
 from typing import Literal, Self
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from app.platform.api_schemas import StrictApiModel
+from .domain import parse_exchange_rate
 
 
 class InquiryAnalyzeRequest(StrictApiModel):
     numbers: list[str] = Field(default_factory=list, max_length=1000)
     text: str = Field(default="", max_length=5000)
     price_mode: Literal["none", "tax", "net", "usd"] = "tax"
-    exchange_rate: float | None = Field(default=None, gt=0)
+    exchange_rate: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     rows_limit: int = Field(default=200, ge=0, le=1000)
     unmatched_limit: int = Field(default=100, ge=0, le=1000)
+
+    @field_validator("exchange_rate", mode="before")
+    @classmethod
+    def validate_exchange_rate(cls, value: object) -> float | None:
+        return None if value is None else parse_exchange_rate(value)
 
     @model_validator(mode="after")
     def validate_query(self) -> Self:

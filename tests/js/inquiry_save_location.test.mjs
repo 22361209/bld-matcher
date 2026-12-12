@@ -105,7 +105,7 @@ test("opening inquiry history renders both download links for each distinct stor
   });
 });
 
-function downloadForm({ writeAccess = true, secure = false, respond } = {}) {
+function downloadForm({ writeAccess = true, secure = false, respond, choosePrices } = {}) {
   const form = new FormControl();
   const download = new FormControl();
   const write = writeAccess ? new FormControl() : null;
@@ -123,17 +123,28 @@ function downloadForm({ writeAccess = true, secure = false, respond } = {}) {
   const generatedLink = createLink();
   const doc = new FormControl();
   doc.createElement = tag => tag === "a" ? createLink() : new FormControl();
+  if (choosePrices) {
+    const dialog = new FormControl();
+    const message = new FormControl();
+    const groups = new FormControl();
+    dialog.querySelector = selector => selector === "[data-quote-price-groups]" ? groups : message;
+    dialog.showModal = () => {
+      dialog.returnValue = choosePrices(groups.children, message.textContent);
+      dialog.listeners.get("close")();
+    };
+    doc.getElementById = id => id === "inquiry-quote-prices" ? dialog : null;
+  }
   const win = {
     isSecureContext: secure,
     showSaveFilePicker: secure ? () => assert.fail("unexpected save picker") : undefined,
     confirm() { assert.fail("unexpected manual save prompt"); },
-    FormData: class { constructor(source) { assert.equal(source, form); } },
+    FormData: class extends Map { constructor(source) { super(); assert.equal(source, form); } },
     location: { assign: url => navigations.push(url) },
     async fetch(url, options) {
       requests.push([url, options?.method || "GET"]);
       assert.equal(options?.headers?.Accept, "application/json");
       assert.ok(options.body instanceof win.FormData);
-      if (respond) return respond();
+      if (respond) return respond(options.body);
       return Response.json({
         ok: true, download_url: ATTACHMENT_URL, download_filename: "one.xlsx", quotes_url: RECORD_URL,
       });
@@ -217,6 +228,60 @@ test("an unconfirmed write offers the records page and blocks a duplicate quote"
   assert.deepEqual(form.downloads, []);
   assert.match(form.status.textContent, /未能确认/);
   assert.ok(form.recovery.children.some(link => link?.href === "/quotes"));
+});
+
+function quoteConflict() {
+  return Response.json({
+    ok: false, error: "请逐组确认。",
+    price_conflicts: ["A", "B"].map((code, index) => ({
+      key: "key-" + code, bld_no: "KWQ01", customer_product_code: code,
+      options: ["80.00", "90.00"].map((price, i) => {
+        const source = `sheet:1:row:${2 + index * 2 + i}`;
+        return { value: source, label: "含税单价 " + price, sources: [source] };
+      }),
+    })),
+  }, { status: 409 });
+}
+
+test("quote conflicts require a choice per group before writing and downloading once", async () => {
+  const submissions = [];
+  const form = downloadForm({
+    respond: body => {
+      submissions.push(body.get("quote_price_choices"));
+      if (submissions.length === 1) return quoteConflict();
+      return Response.json({ ok: true, download_url: ATTACHMENT_URL, download_filename: "one.xlsx", quotes_url: RECORD_URL });
+    },
+    choosePrices(groups, message) {
+      assert.equal(message, "请逐组确认。");
+      assert.equal(form.write.disabled, true);
+      assert.equal(form.downloads.length, 0);
+      assert.equal(groups.length, 2);
+      assert.match(groups[0].children[0].textContent, /KWQ01.*A/);
+      assert.match(groups[0].children[1].children[1].textContent, /80.00.*表 1 第 2 行/);
+      assert.equal(groups[1].children[3].children[1].textContent, "全部保留");
+      for (const group of groups) {
+        const inputs = group.children.slice(1).map(label => label.children[0]);
+        assert.ok(inputs.every(input => input.type === "radio" && input.required && !input.checked));
+      }
+      groups[0].children[2].children[0].checked = true;
+      groups[1].children[3].children[0].checked = true;
+      return "confirm";
+    },
+  });
+  await form.submit(form.write);
+  await form.submit(form.write);
+  assert.deepEqual(submissions, [undefined, JSON.stringify({ "key-A": "sheet:1:row:3", "key-B": "all" })]);
+  assert.deepEqual(form.downloads, [[ATTACHMENT_URL, "one.xlsx"]]);
+  assert.equal(form.write.disabled, true);
+});
+
+test("cancelling price choices leaves the quote unlocked and downloads nothing", async () => {
+  const form = downloadForm({ respond: quoteConflict, choosePrices: () => "cancel" });
+  await form.submit(form.write);
+  assert.deepEqual(form.requests, [[WRITE_URL, "POST"]]);
+  assert.equal(form.write.disabled, false);
+  assert.deepEqual(form.downloads, []);
+  assert.match(form.status.textContent, /未写入/);
 });
 
 test("a confirmed write without an attachment still points to that quote and stays locked", async () => {

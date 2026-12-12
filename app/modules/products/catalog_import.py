@@ -72,7 +72,7 @@ class CatalogImportRow:
     oe_no_2: str
     models: str
     product_status: str
-    price_cny: float
+    price_cny: float | None
     image: CatalogImage | None
     catalog_data: dict[str, object] = dataclass_field(default_factory=dict)
 
@@ -209,7 +209,7 @@ def _validate_controlled_values(
     return errors
 
 
-def read_catalog_import(path: Path, *, choices: CatalogImportChoices) -> tuple[CatalogImportRow, ...]:
+def read_catalog_import(path: Path, *, choices: CatalogImportChoices, include_price: bool = True) -> tuple[CatalogImportRow, ...]:
     workbook = load_workbook(path, data_only=True)
     try:
         if "目录说明" in workbook.sheetnames and workbook["目录说明"]["B2"].value == "zh":
@@ -219,7 +219,8 @@ def read_catalog_import(path: Path, *, choices: CatalogImportChoices) -> tuple[C
             raise ValueError("产品目录没有可读取的工作表。")
         raw_rows = list(sheet.iter_rows(values_only=True))
         header_index, headers = find_catalog_header_row(raw_rows)
-        missing_headers = [field for field in REQUIRED_FIELDS if field not in headers]
+        required = [field for field in REQUIRED_FIELDS if include_price or field != "导入单价"]
+        missing_headers = [field for field in required if field not in headers]
         if missing_headers:
             raise ValueError(f"目录缺少必填列：{'、'.join(missing_headers)}。请下载并使用标准模板。")
         images = _image_map(sheet, headers, header_index)
@@ -230,7 +231,7 @@ def read_catalog_import(path: Path, *, choices: CatalogImportChoices) -> tuple[C
             if not _nonempty_row(raw) and row_number not in images:
                 continue
             source = {header: value for header, value in zip(headers, raw) if header}
-            missing = [field for field in REQUIRED_FIELDS if not compact_text(source.get(field))]
+            missing = [field for field in required if not compact_text(source.get(field))]
             if missing:
                 errors.append(f"第 {row_number} 行缺少：{'、'.join(missing)}")
                 continue
@@ -256,7 +257,7 @@ def read_catalog_import(path: Path, *, choices: CatalogImportChoices) -> tuple[C
                 continue
             seen[key] = row_number
             try:
-                price_cny = _price(source["导入单价"], row_number=row_number)
+                price_cny = _price(source["导入单价"], row_number=row_number) if include_price else None
                 optional = {field: source[header] for field, header in CATALOG_IMPORT_HEADERS.items()
                             if header in source and source[header] is not None}
                 normalized_optional = catalog_values(optional, {})
@@ -293,6 +294,8 @@ def _field_differences(row: CatalogImportRow, product: ProductRecord) -> tuple[t
     fields: list[dict[str, object]] = []
     all_fields: list[dict[str, object]] = []
     for field, label in FIELD_LABELS.items():
+        if field == "price_cny" and row.price_cny is None:
+            continue
         if field in CATALOG_IMPORT_HEADERS and field not in row.catalog_data:
             continue
         before = getattr(product, field)

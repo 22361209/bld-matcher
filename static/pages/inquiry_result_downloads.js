@@ -4,6 +4,47 @@ export const clearQuoteCustomerValidity = (input) => {
   if (input && typeof input.setCustomValidity === "function") input.setCustomValidity("");
 };
 
+function chooseQuotePrices(doc, payload) {
+  const dialog = doc.getElementById("inquiry-quote-prices");
+  const groups = dialog.querySelector("[data-quote-price-groups]");
+  dialog.querySelector("[data-quote-price-message]").textContent = payload.error;
+  groups.replaceChildren();
+  const inputs = [];
+  for (const group of payload.price_conflicts) {
+    const fieldset = doc.createElement("fieldset");
+    const legend = doc.createElement("legend");
+    legend.textContent = `BLD ${group.bld_no} · 客户编码 ${group.customer_product_code || "（空）"}`;
+    fieldset.append(legend);
+    for (const option of [...group.options, { value: "all", label: "全部保留" }]) {
+      const label = doc.createElement("label");
+      label.className = "inquiry-source-option";
+      const input = doc.createElement("input");
+      input.type = "radio";
+      input.name = group.key;
+      input.value = option.value;
+      input.required = true;
+      inputs.push(input);
+      const text = doc.createElement("span");
+      text.textContent = option.label;
+      if (option.sources) {
+        const rows = option.sources.map(key => key.replace(/^sheet:(\d+):row:(\d+)$/, "表 $1 第 $2 行"));
+        text.textContent += `（${rows.join("、")}）`;
+      }
+      label.append(input, text);
+      fieldset.append(label);
+    }
+    groups.append(fieldset);
+  }
+  dialog.returnValue = "";
+  return new Promise(resolve => {
+    dialog.addEventListener("close", () => {
+      const selected = inputs.filter(input => input.checked).map(input => [input.name, input.value]);
+      resolve(dialog.returnValue === "confirm" ? Object.fromEntries(selected) : null);
+    }, { once: true });
+    dialog.showModal();
+  });
+}
+
 export function setupInquiryDownloadForm(form, { validate }) {
   const doc = form.ownerDocument;
   const win = doc.defaultView;
@@ -60,21 +101,32 @@ export function setupInquiryDownloadForm(form, { validate }) {
     try {
       const body = new win.FormData(form);
       generatedLink.hidden = true;
-      showStatus(writeQuotes ? "正在生成 Excel 并写入报价记录…" : "正在生成 Excel…", "active");
-      awaitingWriteResponse = writeQuotes;
-      const response = await win.fetch(writeQuotes ? writeButton.formAction : form.action, {
-        method: "POST", body, credentials: "same-origin",
-        headers: { Accept: "application/json", "X-Requested-With": "fetch" },
-      });
-      if (response.redirected || !response.headers.get("Content-Type")?.includes("application/json")) {
-        throw new Error("未收到导出结果，请检查登录状态后重试。");
-      }
-      const payload = await response.json();
-      if (payload?.ok === false) {
+      let payload;
+      while (true) {
+        showStatus(writeQuotes ? "正在生成 Excel 并写入报价记录…" : "正在生成 Excel…", "active");
+        awaitingWriteResponse = writeQuotes;
+        const response = await win.fetch(writeQuotes ? writeButton.formAction : form.action, {
+          method: "POST", body, credentials: "same-origin",
+          headers: { Accept: "application/json", "X-Requested-With": "fetch" },
+        });
+        if (response.redirected || !response.headers.get("Content-Type")?.includes("application/json")) {
+          throw new Error("未收到导出结果，请检查登录状态后重试。");
+        }
+        payload = await response.json();
+        if (response.ok && payload?.ok === true) break;
+        if (payload?.ok !== false) throw new Error("未收到导出结果。");
         awaitingWriteResponse = false;
-        throw new Error(payload.error || "生成 Excel 失败，请核对后重试。");
+        if (!writeQuotes || response.status !== 409 || !payload.price_conflicts?.length) {
+          throw new Error(payload.error || "生成 Excel 失败，请核对后重试。");
+        }
+        showStatus("请先确认不同单价，尚未写入报价。", "active");
+        const choices = await chooseQuotePrices(doc, payload);
+        if (!choices) {
+          showStatus("已取消，未写入报价。", "done");
+          return;
+        }
+        body.set("quote_price_choices", JSON.stringify(choices));
       }
-      if (!response.ok || payload?.ok !== true) throw new Error("未收到导出结果。");
       if (writeQuotes) {
         receipt = payload;
         writeLocked = true;

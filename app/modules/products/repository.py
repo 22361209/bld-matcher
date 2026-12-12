@@ -10,11 +10,12 @@ from werkzeug.datastructures import FileStorage
 from app.database import connect
 from app.drawings import save_product_drawing
 from app.platform.audit_store import log_event
+from app.product_media_transaction import ProductMediaTransaction
 from app.product_status import canonical_product_status
 
 from .repository_catalog import ProductCatalogRepositoryMixin
 from .repository_media import ProductMediaRepositoryMixin
-from .repository_media_transactions import NewProductMediaTransaction, ProductRenameMediaTransaction
+from .repository_media_transactions import ProductRenameMediaTransaction
 from .repository_options import ProductOptionRepositoryMixin
 from .ports import ProductRepository
 from .repository_queries import ProductQueryRepositoryMixin
@@ -33,7 +34,7 @@ class SQLiteProductRepository(
     def __init__(self, connection: sqlite3.Connection, database_path: Path) -> None:
         self.connection = connection
         self.database_path = database_path
-        self._copy_media_transaction: NewProductMediaTransaction | None = None
+        self.media_transaction = ProductMediaTransaction()
         self._rename_media_transaction: ProductRenameMediaTransaction | None = None
         self.connection.create_function(
             "PRODUCT_STATUS_KEY",
@@ -52,7 +53,7 @@ class SQLiteProductRepository(
     ) -> Path:
         # Resolve the module global at call time to preserve the established
         # app.modules.products.repository.save_product_drawing patch point.
-        return save_product_drawing(connection, product, file, commit=commit)
+        return save_product_drawing(connection, product, file, commit=commit, transaction=self.media_transaction)
 
     def _log_event(
         self,
@@ -80,7 +81,9 @@ class SQLiteProductUnitOfWork:
 
     def __enter__(self) -> SQLiteProductUnitOfWork:
         self.connection = self.connection_factory(self.database_path)
-        self.repository = SQLiteProductRepository(self.connection, self.database_path)
+        repository = SQLiteProductRepository(self.connection, self.database_path)
+        self.repository = repository
+        self._media_transaction = repository.media_transaction
         self._committed = False
         return self
 
@@ -89,6 +92,7 @@ class SQLiteProductUnitOfWork:
             raise RuntimeError("Product unit of work is not active.")
         self.connection.commit()
         self._committed = True
+        self._media_transaction.finalize()
 
     def __exit__(
         self,
@@ -98,7 +102,13 @@ class SQLiteProductUnitOfWork:
     ) -> None:
         if self.connection is None:
             return
-        if exc_type is not None or not self._committed:
-            self.connection.rollback()
-        self.connection.close()
-        self.connection = None
+        try:
+            if not self._committed:
+                # Restore files while the SQLite writer still excludes another edit.
+                try:
+                    self._media_transaction.rollback()
+                finally:
+                    self.connection.rollback()
+        finally:
+            self.connection.close()
+            self.connection = None

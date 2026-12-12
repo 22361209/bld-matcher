@@ -6,6 +6,7 @@ from math import ceil
 
 from flask import flash, redirect, render_template, request, url_for
 
+from app.platform.record_revision import EditConflict
 from app.security import actor_name, permission_required
 
 from .domain import TUBE_TYPES, spec_display_lines, tolerance_only
@@ -153,7 +154,7 @@ def register(app) -> None:
     @app.get("/tubes/<int:item_id>/edit")
     @permission_required("manage_tube_items")
     def edit_tube_item(item_id: int):
-        item = get_tube_service().get_item(item_id)
+        item = get_tube_service().get_item(item_id, for_edit=True)
         if item is None:
             flash("管件不存在。", "error")
             return redirect(url_for("tube_items"))
@@ -185,15 +186,21 @@ def register(app) -> None:
                 data[field] = request.form[field]
         if "borrowed_codes" in request.form:
             data["borrowed_codes"] = request.form.get("borrowed_codes", "")
+        revision = request.form.get("revision", "")
         try:
-            get_tube_service().save(data, actor=actor_name())
+            get_tube_service().save(data, actor=actor_name(), expected_revision=revision)
         except ValueError as exc:
             item_id = str(data["id"])
             existing = get_tube_service().get_item(int(item_id)) if item_id.isdecimal() else None
-            if (existing and data.get("borrowed_from")
+            conflict = isinstance(exc, EditConflict)
+            data["revision"] = revision
+            if (not conflict and existing and data.get("borrowed_from")
                     and existing.get("weight_mode") == "manual"):
                 data["weight_kg"] = existing["weight_kg"]
-            return render_template("tube_form.html", item=data, editing=bool(existing), tube_types=TUBE_TYPES,
-                                   manual_weight_codes=MANUAL_WEIGHT_CODES, form_error=str(exc)), 400
+            return render_template(
+                "tube_form.html", item=data, editing=bool(item_id), tube_types=TUBE_TYPES,
+                manual_weight_codes=MANUAL_WEIGHT_CODES, form_error=str(exc), edit_conflict=conflict,
+                reload_url=url_for("edit_tube_item", item_id=existing["id"]) if existing else url_for("tube_items"),
+            ), 409 if conflict else 400
         flash("管件已保存。", "success")
         return redirect(url_for("tube_items", q=data["code"]))

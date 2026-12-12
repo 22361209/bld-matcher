@@ -15,9 +15,19 @@
 
 {% block page_content %}
       <section class="workbench-form-section">
-        <form action="{{ url_for('save_product') }}" method="post" enctype="multipart/form-data" class="record-form">
+        <form action="{{ url_for('save_product') }}" method="post" enctype="multipart/form-data" class="record-form"{% if product and not edit_conflict %} data-versioned-product{% endif %}>
           {{ csrf_field() }}
+          {% if product %}<input type="hidden" name="revision" value="{{ revision }}">{% endif %}
           {% if embedded %}<input type="hidden" name="embedded" value="1">{% endif %}
+          {% if edit_conflict %}
+            <div class="message error full" role="alert">
+              {{ edit_conflict }} 当前输入已保留，核对后请在最新页面修改。
+              {% if pending_files %}图片或图纸未上传，请在最新页面重新选择。{% endif %}
+              {% if can("view_products") %}
+                <a target="_blank" rel="noopener" href="{{ url_for('edit_product', product_id=latest_id) if latest_id else url_for('products', bld=product.bld_no) }}">在新窗口核对</a>
+              {% endif %}
+            </div>
+          {% endif %}
           <label>
             BLD NO.
             <input name="bld_no" value="{{ product.bld_no if product else '' }}" {% if product %}readonly{% endif %} required>
@@ -37,18 +47,23 @@
             <textarea name="models" rows="5" placeholder="可写多个车型">{{ product.models if product else '' }}</textarea>
           </label>
           {{ product_option_fields.catalog_fields(product, 5) }}
-          {% if can_any("add_customer_prices", "edit_customer_prices", "delete_customer_prices") %}
+          {% if can("edit_catalog_prices") %}
           <label>
             含税单价（人民币）
-            <input name="price_cny" type="number" step="0.01" min="0" value="{{ '%.2f'|format(product.price_cny) if product and product.price_cny is not none else '' }}" placeholder="例如 68.50">
+            <input name="price_cny" type="number" step="0.01" min="0" value="{% if edit_conflict %}{{ product.price_cny|default('') }}{% elif product and product.price_cny is not none %}{{ '%.2f'|format(product.price_cny) }}{% endif %}" placeholder="例如 68.50">
+          </label>
+          {% elif product and not edit_conflict and can("view_catalog_prices") %}
+          <label>含税单价（人民币，只读）
+            <output>{{ '%.2f'|format(product.price_cny) if product.price_cny is not none else '—' }}</output>
           </label>
           {% endif %}
           {{ product_option_fields.status_picker(product) }}
-          {% if product %}{% include "_product_media_fields.html" %}{% endif %}
+          {% if product and not edit_conflict %}{% include "_product_media_fields.html" %}{% endif %}
           <label class="check">
             <input type="checkbox" name="active" value="1" {% if not product or product.active %}checked{% endif %}>
             启用
           </label>
+          {% if not edit_conflict %}
           <div class="form-actions">
             <button class="linear-button primary" type="submit">保存产品</button>
             {% if product %}
@@ -65,11 +80,13 @@
               >删除产品</button>
             {% endif %}
           </div>
+          {% endif %}
         </form>
       </section>
 {% endblock %}
 
 {% block page_scripts %}
+  <script type="module" src="{{ url_for('static', filename='components/versioned_form.js', v=static_version('components/versioned_form.js')) }}"></script>
   <script type="module" src="{{ url_for('static', filename='pages/product_option_picker.js', v=static_version('pages/product_option_picker.js')) }}"></script>
   <script type="module" src="{{ url_for('static', filename='pages/product_media_uploader.js', v=static_version('pages/product_media_uploader.js')) }}"></script>
 {% endblock %}

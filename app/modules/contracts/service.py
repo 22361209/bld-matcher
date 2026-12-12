@@ -6,7 +6,6 @@ from pathlib import Path
 from typing import cast
 
 from app.drawings import safe_filename_part
-from app.helpers import unique_prefixed_path
 
 from .document_defaults import (
     DEFAULT_BUYER_NAME,
@@ -18,7 +17,9 @@ from .document_defaults import (
     DEFAULT_SALES_PRICE_NOTE,
     DEFAULT_SALES_QUALITY_TERMS,
 )
+from .document_files import publish_contract_pdf
 from .document_registry import ContractDocumentRegistry
+from .document_values import _parse_unit_price, _unit_price
 from .form_parser import (
     default_contract_no,
     default_sales_contract_no,
@@ -82,6 +83,8 @@ class ContractService:
         if not isinstance(draft_items, list):
             raise ValueError("合同草稿明细无效。")
         contract_rows = [dict(item) for item in draft_items]
+        for row in contract_rows:
+            row["unit_price"] = _unit_price(_parse_unit_price(row.get("unit_price"), "来源报价单价"))
         minimum_rows = 0 if contract_draft.get("source_quote_no") else 3
         while len(contract_rows) < minimum_rows:
             contract_rows.append(self._empty_contract_row())
@@ -208,11 +211,20 @@ class ContractService:
             fallback = "purchase-contract"
         party_folder = safe_filename_part(party, "customer" if kind == "sales" else "supplier")
         filename_stem = safe_filename_part(f"{contract['contract_no']}{party}", fallback)
-        output_path = unique_prefixed_path(output_root / folder_kind / party_folder, f"{filename_stem}.pdf")
-        try:
-            with self.unit_of_work_factory() as unit_of_work:
-                self._apply_catalog_values(contract, source_controlled=source_controlled)
-                self.pdf_adapter.generate(kind, contract, output_path)
+        with self.unit_of_work_factory() as unit_of_work:
+            self._apply_catalog_values(contract, source_controlled=source_controlled)
+
+            def is_registered(path: Path) -> bool:
+                relative = self.document_registry.relative_path(path, output_root=output_root)
+                return kind == "sales" and unit_of_work.repository.document_path_exists(relative)
+
+            # End file compensation at commit, before the unit of work closes.
+            with publish_contract_pdf(
+                output_root / folder_kind / party_folder,
+                filename_stem,
+                render=lambda path: self.pdf_adapter.generate(kind, contract, path),
+                is_registered=is_registered,
+            ) as output_path:
                 if kind == "sales":
                     unit_of_work.repository.add_document(
                         contract_type="sales",
@@ -245,9 +257,6 @@ class ContractService:
                     actor=actor,
                 )
                 unit_of_work.commit()
-        except Exception:
-            output_path.unlink(missing_ok=True)
-            raise
         return output_path
 
     def documents_for_quote(self, quote_no: object) -> list[dict[str, object]]:

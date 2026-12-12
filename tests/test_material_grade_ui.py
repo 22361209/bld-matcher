@@ -29,8 +29,10 @@ class MaterialGradeWebTests(WebAppTestBase):
             html = self.client.get(path).get_data(as_text=True)
             self.assertIn("零件编码含 440", html)
             self.assertNotIn('name="material_grade"', html)
-        self.client.post("/materials/items/save", data={**base, "id": first["id"], "original_sync_id": first["sync_id"],
-                                                       "code": "A-440-NEW", "material_grade": "SPHC"})
+        revision = self.edit_revision(f"/materials/items/{first['id']}/edit")
+        saved = self.client.post("/materials/items/save", data={**base, "id": first["id"], "revision": revision,
+                                 "original_sync_id": first["sync_id"], "code": "A-440-NEW", "material_grade": "SPHC"})
+        self.assertEqual(saved.status_code, 302)
         self.assertEqual(service.get_item(first["id"])["material_grade"], "SAPH440")
         copied = self.client.post("/materials/items/save", data={**base, "copy_from": second["sync_id"],
                                   "code": "C-44", "material_grade": "SAPH440"}, headers={"Accept": "application/json"})

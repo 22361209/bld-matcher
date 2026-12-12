@@ -4,6 +4,8 @@ import os
 from datetime import timedelta
 from pathlib import Path
 
+from .media_names import PRODUCT_IMAGE_DATA_PREFIX as PRODUCT_IMAGE_DATA_PREFIX
+
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -40,7 +42,6 @@ DRAWING_ARCHIVE_DIR = DRAWING_DIR / "archive"
 PRODUCT_IMAGE_DIR = DATA_DIR / "product_images"
 PRODUCT_IMAGE_THUMB_DIR = PRODUCT_IMAGE_DIR / "thumbs"
 PRODUCT_IMAGE_ARCHIVE_DIR = PRODUCT_IMAGE_DIR / "archive"
-PRODUCT_IMAGE_DATA_PREFIX = "data_product_images/"
 PRODUCT_IMAGE_MIGRATION_MARKER = DATA_DIR / ".product-image-migration-running"
 MATERIAL_DRAWING_DIR = DATA_DIR / "material_drawings"
 

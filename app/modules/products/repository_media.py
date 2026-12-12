@@ -1,19 +1,32 @@
 from __future__ import annotations
 
+import sqlite3
 from typing import cast
 
 from werkzeug.datastructures import FileStorage
 
 from app.drawings import delete_product_drawing, product_drawing_path
 from app.product_media import delete_product_image, image_slot_field, resolve_product_image_path, save_product_image
+from app.product_media_transaction import ProductMediaTransaction
 
 from .domain import ProductRecord
 from .repository_context import ProductRepositoryContext
-from .repository_media_transactions import NewProductMediaTransaction
 
 
 class ProductMediaRepositoryMixin(ProductRepositoryContext):
-    _copy_media_transaction: NewProductMediaTransaction | None
+    media_transaction: ProductMediaTransaction
+
+    def begin_media_write(self) -> None:
+        if not self.connection.in_transaction:
+            self.connection.execute("BEGIN IMMEDIATE")
+
+    def _media_row(self, product_id: int) -> sqlite3.Row:
+        # Standalone drawing uploads and deletions may not have written any SQL yet.
+        self.begin_media_write()
+        row = self.connection.execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()
+        if row is None:
+            raise LookupError("产品不存在。")
+        return row
 
     def copy_media_from(
         self,
@@ -23,40 +36,32 @@ class ProductMediaRepositoryMixin(ProductRepositoryContext):
         actor: str,
         image_files: list[tuple[int, object]] | None = None,
         drawing_file: object | None = None,
+        copy_drawing: bool = True,
     ) -> ProductRecord:
         source = self.connection.execute("SELECT * FROM products WHERE id = ?", (source_product_id,)).fetchone()
         target = self.connection.execute("SELECT * FROM products WHERE id = ?", (target_product_id,)).fetchone()
         if source is None or target is None:
             raise LookupError("复制来源或新建产品不存在。")
 
-        if self._copy_media_transaction is not None:
-            raise RuntimeError("复制产品媒体事务尚未完成。")
-        transaction = NewProductMediaTransaction(
-            source=source,
-            target=target,
-            image_files=image_files,
-            drawing_file=drawing_file,
-        )
-        transaction.begin()
-        self._copy_media_transaction = transaction
-        try:
-            for slot in range(1, 6):
-                field = image_slot_field(slot)
-                reference = str(source[field] or "") if field in source.keys() else ""
-                source_path = resolve_product_image_path(reference.rsplit("/", 1)[-1])
-                if source_path is None:
-                    if reference:
-                        raise ValueError(f"来源产品图片 {slot} 文件未找到，无法复制。")
-                    continue
-                with source_path.open("rb") as handle:
-                    save_product_image(
-                        self.connection,
-                        target,
-                        FileStorage(stream=handle, filename=source_path.name),
-                        slot=slot,
-                        commit=False,
-                    )
+        for slot in range(1, 6):
+            field = image_slot_field(slot)
+            reference = str(source[field] or "") if field in source.keys() else ""
+            source_path = resolve_product_image_path(reference.rsplit("/", 1)[-1])
+            if source_path is None:
+                if reference:
+                    raise ValueError(f"来源产品图片 {slot} 文件未找到，无法复制。")
+                continue
+            with source_path.open("rb") as handle:
+                save_product_image(
+                    self.connection,
+                    target,
+                    FileStorage(stream=handle, filename=source_path.name),
+                    slot=slot,
+                    commit=False,
+                    transaction=self.media_transaction,
+                )
 
+        if copy_drawing:
             source_drawing = product_drawing_path(source)
             drawing_reference = str(source["drawing_path"] or "") if "drawing_path" in source.keys() else ""
             if drawing_reference and source_drawing is None:
@@ -70,16 +75,10 @@ class ProductMediaRepositoryMixin(ProductRepositoryContext):
                         FileStorage(stream=handle, filename=original_name),
                         commit=False,
                     )
-            for slot, file in image_files or []:
-                self.save_image(target_product_id, file, slot=slot, actor=actor)
-            if drawing_file is not None:
-                self.save_drawing(target_product_id, drawing_file, actor=actor)
-        except Exception:
-            try:
-                transaction.rollback()
-            finally:
-                self._copy_media_transaction = None
-            raise
+        for slot, file in image_files or []:
+            self.save_image(target_product_id, file, slot=slot, actor=actor)
+        if drawing_file is not None:
+            self.save_drawing(target_product_id, drawing_file, actor=actor)
 
         self._log_event(
             self.connection,
@@ -94,26 +93,12 @@ class ProductMediaRepositoryMixin(ProductRepositoryContext):
             raise RuntimeError("Copied product could not be reloaded.")
         return product
 
-    def finalize_copy_media(self) -> None:
-        if self._copy_media_transaction is None:
-            return
-        self._copy_media_transaction.finalize()
-        self._copy_media_transaction = None
-
-    def rollback_copy_media(self) -> None:
-        if self._copy_media_transaction is None:
-            return
-        try:
-            self._copy_media_transaction.rollback()
-        finally:
-            self._copy_media_transaction = None
-
     def save_image(self, product_id: int, file: object, *, slot: int, actor: str) -> ProductRecord:
-        row = self.connection.execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()
-        if row is None:
-            raise LookupError("产品不存在。")
+        row = self._media_row(product_id)
         upload = cast(FileStorage, file)
-        save_product_image(self.connection, row, upload, slot=slot, commit=False)
+        save_product_image(
+            self.connection, row, upload, slot=slot, commit=False, transaction=self.media_transaction,
+        )
         self._log_event(
             self.connection,
             "上传产品图片",
@@ -128,9 +113,7 @@ class ProductMediaRepositoryMixin(ProductRepositoryContext):
         return product
 
     def save_drawing(self, product_id: int, file: object, *, actor: str) -> ProductRecord:
-        row = self.connection.execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()
-        if row is None:
-            raise LookupError("产品不存在。")
+        row = self._media_row(product_id)
         upload = cast(FileStorage, file)
         self._save_product_drawing(self.connection, row, upload, commit=False)
         self._log_event(
@@ -147,10 +130,10 @@ class ProductMediaRepositoryMixin(ProductRepositoryContext):
         return product
 
     def delete_image(self, product_id: int, slot: int, *, actor: str) -> ProductRecord:
-        row = self.connection.execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()
-        if row is None:
-            raise LookupError("产品不存在。")
-        archived_path = delete_product_image(self.connection, row, slot, commit=False)
+        row = self._media_row(product_id)
+        archived_path = delete_product_image(
+            self.connection, row, slot, commit=False, transaction=self.media_transaction,
+        )
         self._log_event(
             self.connection,
             "删除产品图片",
@@ -165,10 +148,10 @@ class ProductMediaRepositoryMixin(ProductRepositoryContext):
         return product
 
     def delete_drawing(self, product_id: int, *, actor: str) -> ProductRecord:
-        row = self.connection.execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()
-        if row is None:
-            raise LookupError("产品不存在。")
-        archived_path = delete_product_drawing(self.connection, row, commit=False)
+        row = self._media_row(product_id)
+        archived_path = delete_product_drawing(
+            self.connection, row, commit=False, transaction=self.media_transaction,
+        )
         self._log_event(
             self.connection,
             "删除图纸",

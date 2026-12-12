@@ -7,7 +7,7 @@ from flask import flash, g, make_response, redirect, render_template, request, u
 from app.matcher import matcher_rules, matcher_strategies
 from app.platform.api_principal import API_SCOPE_LABELS, DEFAULT_API_SCOPES
 from app.platform.permissions import PERMISSION_DEFINITIONS, permission_groups
-from app.security import actor_name, permission_required
+from app.security import actor_name, can, permission_required
 
 from .factory import get_admin_service
 
@@ -281,7 +281,7 @@ def register(app) -> None:
     def logs():
         query = request.args.get("q", "")
         actor = request.args.get("actor", "")
-        rows, actors = get_admin_service().logs(query=query, actor=actor)
+        rows, actors = get_admin_service().logs(query=query, actor=actor, include_catalog_prices=can("view_catalog_prices"))
         return render_template("logs.html", logs=rows, query=query, actor=actor, actors=actors)
 
     @app.get("/system-updates")

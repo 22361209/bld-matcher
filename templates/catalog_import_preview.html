@@ -20,7 +20,8 @@
     <section class="workspace-command">
       <div>
         <h2>导入预览</h2>
-        <p>新增产品会直接导入。冲突默认保留现有资料；勾选后才使用 Excel 完整覆盖。</p>
+        <p>新增产品会直接导入。冲突默认保留现有资料，勾选后才使用 Excel 更新。</p>
+        {% if not can("edit_catalog_prices") %}<p>当前账号不能修改目录单价。导入时会忽略单价列，已有单价保持不变，新产品单价留空。</p>{% endif %}
       </div>
       <div class="command-actions">
         <button class="linear-button primary" type="submit">确认按所选规则导入</button>

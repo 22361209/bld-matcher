@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+import hashlib
+import json
+from dataclasses import asdict, dataclass
 
 
 CUSTOMER_STATUSES = frozenset({"active", "inactive"})
@@ -17,6 +19,11 @@ class Customer:
     created_at: str
     updated_at: str
 
+    @property
+    def edit_version(self) -> str:
+        # The timestamp alone cannot distinguish two edits within one second.
+        return hashlib.sha256(json.dumps(asdict(self), sort_keys=True).encode()).hexdigest()
+
 
 @dataclass(frozen=True, slots=True)
 class CustomerContact:
@@ -31,6 +38,12 @@ class CustomerContact:
     is_primary: bool
     created_at: str
     updated_at: str
+
+
+def contacts_version(customer: Customer, contacts: list[CustomerContact]) -> str:
+    # Choosing a primary contact can change other rows in the same form.
+    state = [customer.edit_version, [asdict(item) for item in contacts]]
+    return hashlib.sha256(json.dumps(state, sort_keys=True).encode()).hexdigest()
 
 
 @dataclass(frozen=True, slots=True)

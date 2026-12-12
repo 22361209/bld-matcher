@@ -12,7 +12,7 @@ from app.helpers import (
     user_output_dir,
     user_recent_outputs,
 )
-from app.security import actor_name, can, can_any, permission_required
+from app.security import actor_name, can, permission_required
 
 from .factory import get_contract_service
 
@@ -82,7 +82,7 @@ def register(app) -> None:
             "image_url": image_url,
             "thumb_url": thumb_url or image_url,
         }
-        if can_any("add_customer_prices", "edit_customer_prices", "delete_customer_prices"):
+        if can("view_catalog_prices"):
             payload["price_cny"] = product.get("price_cny")
         return jsonify(payload)
 

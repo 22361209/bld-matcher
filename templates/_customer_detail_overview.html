@@ -24,6 +24,7 @@
             {% if can("edit_customers") %}
             <form class="customer-owner-form" action="{{ url_for('update_customer_owner', customer_id=customer.id) }}" method="post">
               {{ csrf_field() }}
+              <input type="hidden" name="version" value="{{ customer.edit_version }}" data-versioned-edit>
               <select name="owner_username" aria-label="负责人">
                 <option value="">未指定</option>
                 {% for owner in owners %}

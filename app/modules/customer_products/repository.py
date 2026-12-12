@@ -201,7 +201,7 @@ class SQLiteCustomerProductRepository:
         )
         return cursor.rowcount == 1
 
-    def lock_product_for_delete(self, customer_id: int, product_id: int) -> CustomerProduct | None:
+    def lock_product_for_write(self, customer_id: int, product_id: int) -> CustomerProduct | None:
         # SQLite 没有行级锁；删除需要先拿写锁，再读取将被移动/删除的全部文件路径，
         # 避免并发上传在文件快照之后落库而留下孤儿文件。
         self.connection.execute("BEGIN IMMEDIATE")

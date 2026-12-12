@@ -29,6 +29,7 @@ from ._comparison import (
 from ._date_changes import preview_deletions
 from ._package_archive import Manifest, PackageReader, Payload
 from ._package_snapshot import prepared_package
+from ._quote_numbers import plan_quote_numbers
 from ._schema import DATASETS
 from ._tube_weights import TUBE_WEIGHT_FIELDS
 from ._development import preview_aggregates
@@ -58,8 +59,12 @@ def _preview_package(
         raise ValueError("没有成本核算查看权限。")
     summary: dict[str, dict[str, object]] = {}
     with connect(database_path) as connection:
-        if date_changes is not None or {"development", "costing", "materials"}.intersection(payload):
-            connection.execute("BEGIN")
+        # Keep comparison rows, customer choices and the token in one read snapshot.
+        connection.execute("BEGIN")
+        number_changes = plan_quote_numbers(
+            connection, payload.get("quotes", []), cast(dict, manifest.get("quote_batch_peers", {})),
+            legacy_v1=manifest["version"] == 1,
+        )
         check_archived_material_changes(connection, payload)
         material_sources = current_stamping_source_ids(connection) if "materials" in payload else set()
         if "materials" in payload:
@@ -76,6 +81,7 @@ def _preview_package(
             syncable_rows, ignored_inactive = syncable_incoming_rows(key, incoming_rows, include_inactive=date_changes is not None)
             record_columns = columns(connection, table)
             optional_columns = {"products": CATALOG_FIELDS, "materials": ("net_weight", "material_grade"),
+                                "customers": ("code", "status") if manifest["version"] == 1 else (),
                                 "tubes": TUBE_WEIGHT_FIELDS}.get(key, ())
             if any(
                 identity not in row or any(column not in row for column in record_columns if column not in optional_columns)
@@ -145,6 +151,11 @@ def _preview_package(
                     if bool(row["active"]) and str(row[identity]) not in incoming_ids
                 )
             summary[key] = {"label": label, "counts": counts, "rows": rows, "conflicts": conflicts}
+            if key == "quotes":
+                summary[key]["number_changes"] = number_changes
+                summary[key]["legacy_date_warning"] = bool(
+                    date_changes and "quote_batch_peers" not in manifest and counts["new"]
+                )
         token = state_token(connection, package_path, tuple(payload), material_sources=material_sources,
                             development_file_dir=development_file_dir, development_rows=payload.get("development", []))
         missing_customers = unresolved_customers(connection, payload)

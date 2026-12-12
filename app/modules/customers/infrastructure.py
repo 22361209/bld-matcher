@@ -38,8 +38,8 @@ class QuoteCustomerReader:
             for row in rows
         ]
 
-    def rename_customer_references(self, customer_id: int, old_name: str, new_name: str) -> int:
-        return self._service().rename_customer_references(customer_id, old_name, new_name)
+    def rename_customer_references(self, customer_id: int, old_name: str, new_name: str, *, transaction: object) -> int:
+        return self._service().rename_customer_references(customer_id, old_name, new_name, transaction=transaction)
 
 
 class ContractCustomerReader:

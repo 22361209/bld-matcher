@@ -8,7 +8,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm
 from reportlab.platypus import Flowable, SimpleDocTemplate, Spacer, Table, TableStyle
 
-from .document_values import _money, _quantity
+from .document_values import _money, _quantity, _unit_price
 from .pdf_support import PDF_FONT, _p, _styles
 
 
@@ -101,7 +101,7 @@ def generate_purchase_contract_pdf(contract: dict[str, Any], output_path: Path) 
                 _p(item["product_name"], styles["table"]),
                 _p(item.get("models", ""), styles["table"]),
                 _p(_quantity(item["quantity"]), styles["table_right"]),
-                _p(_money(item["unit_price"]), styles["table_right"]),
+                _p(_unit_price(item["unit_price"]), styles["table_right"]),
                 _p(_money(item["amount"]), styles["table_right"]),
                 _p(item["note"], styles["table"]),
                 _p(item["delivery_date"], styles["table"]),

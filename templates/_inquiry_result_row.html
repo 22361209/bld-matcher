@@ -70,7 +70,7 @@
         </label>
         <span class="inquiry-price-error" id="inquiry-price-error-{{ row.source_key }}" data-inquiry-price-error aria-live="polite" hidden></span>
         <span class="inquiry-adjust-actions">
-          {% if can("edit_products") %}
+          {% if can("edit_catalog_prices") %}
             <button type="button" class="inquiry-adjust-reset" data-set-catalog-price hidden>更新目录价</button>
             <small role="status" data-price-saved></small>
           {% endif %}

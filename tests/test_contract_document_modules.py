@@ -1,15 +1,23 @@
 from __future__ import annotations
 
 import re
+import shutil
 import tempfile
 import unittest
 from decimal import Decimal
 from pathlib import Path
+from unittest.mock import patch
 
 from werkzeug.datastructures import MultiDict
 
 from app import purchase_contract as facade
 from app.modules.contracts import form_parser, purchase_pdf, sales_pdf
+from app.modules.contracts.document_values import _rmb_upper, _unit_price
+
+try:
+    from tests.node_test_helper import run_node_test
+except ModuleNotFoundError:
+    from node_test_helper import run_node_test
 
 
 def purchase_form() -> MultiDict[str, str]:
@@ -92,6 +100,58 @@ def sales_form() -> MultiDict[str, str]:
 
 
 class ContractDocumentModuleTest(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "Node.js is unavailable.")
+    def test_contract_preview(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        run_node_test(self, root / "tests" / "js" / "contracts.test.mjs", project_root=root)
+
+    def test_quantities_times_four_decimal_prices_round_per_line_before_summing(self) -> None:
+        for form, parse in (
+            (purchase_form(), form_parser.purchase_contract_from_form),
+            (sales_form(), form_parser.sales_contract_from_form),
+        ):
+            with self.subTest(kind=parse.__name__):
+                form.setlist("product_code[]", ["A", "B", "C"])
+                form.setlist("quantity[]", ["2", "0.5", "1"])
+                form.setlist("unit_price[]", ["0.002500", "2.0100", "0"])
+                contract = parse(form)
+                rows = contract["items"]
+                self.assertEqual([_unit_price(row["unit_price"]) for row in rows], ["0.0025", "2.01", "0"])
+                self.assertEqual([row["amount"] for row in rows], [Decimal("0.01"), Decimal("1.01"), Decimal("0")])
+                self.assertEqual(contract["total_amount"], Decimal("1.02"))
+                self.assertEqual(contract["total_amount_upper"], "壹元零贰分")
+
+                form.setlist("unit_price[]", ["0", "0.00251", "0"])
+                with self.assertRaisesRegex(ValueError, "第 2 行单价最多保留 4 位小数"):
+                    parse(form)
+
+    def test_uppercase_zero_between_sections_and_before_fen(self) -> None:
+        for amount, expected in (
+            ("0.01", "零元壹分"),
+            ("1.01", "壹元零壹分"),
+            ("10001", "壹万零壹元整"),
+            ("11000", "壹万壹仟元整"),
+            ("100010001.06", "壹亿零壹万零壹元零陆分"),
+            ("100001000", "壹亿零壹仟元整"),
+            ("1000000000001", "壹兆零壹元整"),
+        ):
+            with self.subTest(amount=amount):
+                self.assertEqual(_rmb_upper(Decimal(amount)), expected)
+
+    def test_pdf_price_is_not_formatted_as_a_two_decimal_amount(self) -> None:
+        for form, parse, module, generate in (
+            (purchase_form(), form_parser.purchase_contract_from_form, purchase_pdf, purchase_pdf.generate_purchase_contract_pdf),
+            (sales_form(), form_parser.sales_contract_from_form, sales_pdf, sales_pdf.generate_sales_contract_pdf),
+        ):
+            with self.subTest(kind=generate.__name__), tempfile.TemporaryDirectory() as directory:
+                form.setlist("quantity[]", ["1000"])
+                form.setlist("unit_price[]", ["1.2345"])
+                with patch.object(module, "_p", wraps=module._p) as paragraph:
+                    generate(parse(form), Path(directory) / "contract.pdf")
+                text = [call.args[0] for call in paragraph.call_args_list]
+                self.assertIn("1.2345", text)
+                self.assertEqual(text.count("1,234.50"), 2)
+
     def test_compatibility_facade_keeps_public_entrypoints(self) -> None:
         self.assertIs(facade.purchase_contract_from_form, form_parser.purchase_contract_from_form)
         self.assertIs(facade.sales_contract_from_form, form_parser.sales_contract_from_form)

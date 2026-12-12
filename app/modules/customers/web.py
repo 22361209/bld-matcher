@@ -197,55 +197,75 @@ def register(app) -> None:
             customer = get_customer_service().set_status(
                 customer_id,
                 request.form.get("status", ""),
+                expected_version=request.form.get("version", ""),
                 actor=actor_name(),
             )
         except CustomerValidationError as exc:
+            if wants_json_response():
+                status = 409 if exc.code == "customer.version_conflict" else 400
+                return jsonify({"ok": False, "error": exc.message}), status
             flash(f"客户状态更新失败：{exc.message}", "error")
             return redirect(_detail_url(customer_id))
         except Exception:
             logger.exception("Customer status update failed", extra={"customer_id": customer_id})
+            if wants_json_response():
+                return jsonify({"ok": False, "error": "客户状态更新失败，请稍后重试。"}), 500
             flash("客户状态更新失败，请稍后重试。", "error")
             return redirect(_detail_url(customer_id))
         flash("客户已启用。" if customer.status == "active" else "客户已停用，历史记录继续保留。", "success")
+        if wants_json_response():
+            return jsonify({"ok": True})
         return redirect(_detail_url(customer_id))
+
+    def contact_response(customer_id: int, message: str, status: int = 200):
+        if status == 200 or not wants_json_response():
+            flash(message, "success" if status == 200 else "error")
+        if wants_json_response():
+            return (jsonify({"ok": True}) if status == 200 else jsonify({"ok": False, "error": message})), status
+        return redirect(_detail_url(customer_id, "contacts"))
 
     @app.post("/customers/<int:customer_id>/contacts/save")
     @permission_required("edit_customers")
     def save_customer_contact(customer_id: int):
         contact_text = request.form.get("contact_id", "").strip()
-        contact_id = int(contact_text) if contact_text.isdigit() else None
+        if contact_text and not (
+            contact_text.isascii() and contact_text.isdigit() and len(contact_text) <= 19 and 0 < int(contact_text) < 2**63
+        ):
+            return contact_response(customer_id, "联系人编号无效，请刷新后重试。", 400)
+        contact_id = int(contact_text) if contact_text else None
         try:
             get_customer_service().save_contact(
                 customer_id,
                 request.form,
                 actor=actor_name(),
                 contact_id=contact_id,
+                expected_version=request.form.get("version", ""),
             )
         except CustomerValidationError as exc:
-            flash(f"联系人保存失败：{exc.message}", "error")
+            status = 409 if exc.code == "customer.version_conflict" else 400
+            return contact_response(customer_id, f"联系人保存失败：{exc.message}", status)
         except Exception:
             logger.exception("Customer contact save failed", extra={"customer_id": customer_id})
-            flash("联系人保存失败，请稍后重试。", "error")
-        else:
-            flash("联系人已保存。", "success")
-        return redirect(_detail_url(customer_id, "contacts"))
+            return contact_response(customer_id, "联系人保存失败，请稍后重试。", 500)
+        return contact_response(customer_id, "联系人已保存。")
 
     @app.post("/customers/<int:customer_id>/contacts/<int:contact_id>/delete")
     @permission_required("delete_customers")
     def delete_customer_contact(customer_id: int, contact_id: int):
         try:
-            contact = get_customer_service().delete_contact(customer_id, contact_id, actor=actor_name())
+            contact = get_customer_service().delete_contact(
+                customer_id, contact_id, actor=actor_name(), expected_version=request.form.get("version", "")
+            )
         except CustomerValidationError as exc:
-            flash(f"联系人删除失败：{exc.message}", "error")
+            status = 409 if exc.code == "customer.version_conflict" else 400
+            return contact_response(customer_id, f"联系人删除失败：{exc.message}", status)
         except Exception:
             logger.exception(
                 "Customer contact delete failed",
                 extra={"customer_id": customer_id, "contact_id": contact_id},
             )
-            flash("联系人删除失败，请稍后重试。", "error")
-        else:
-            flash(f"联系人 {contact.name} 已删除。", "success")
-        return redirect(_detail_url(customer_id, "contacts"))
+            return contact_response(customer_id, "联系人删除失败，请稍后重试。", 500)
+        return contact_response(customer_id, f"联系人 {contact.name} 已删除。")
 
     @app.post("/customers/delete")
     @permission_required("delete_customers")

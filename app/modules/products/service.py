@@ -5,7 +5,8 @@ from pathlib import Path
 from threading import Lock
 from uuid import uuid4
 
-from app.matcher import ProductCatalog
+from app.matcher import ProductCatalog, compact_text
+from app.platform.record_revision import EditConflict, record_revision
 
 from .catalog_import import (
     CatalogImportFileTransaction,
@@ -36,7 +37,7 @@ from .domain import (
 )
 from .inquiry_prices import preview_prices, save_prices
 from .option_values import normalized_option_values
-from .ports import CatalogBootstrapPort, LegacyAliasPort, ProductUnitOfWorkFactory
+from .ports import CatalogBootstrapPort, LegacyAliasPort, ProductRepository, ProductUnitOfWorkFactory
 
 
 PRODUCT_OPTION_KIND_LABELS = {
@@ -62,6 +63,15 @@ class ProductVersionConflictError(RuntimeError):
 class ProductCatalogVisibilityConflictError(RuntimeError):
     def __init__(self) -> None:
         super().__init__("产品已被其他操作更新，请刷新目录后重试。")
+
+
+def _check_product_revision(repo: ProductRepository, product_id: int, revision: str | None) -> None:
+    if revision is None:
+        return
+    repo.begin_media_write()
+    current = repo.get(product_id)
+    if not current or revision != record_revision(current.web_payload()):
+        raise EditConflict("产品已变更或页面已过期，请重新打开产品核对。")
 
 
 class ProductService:
@@ -163,8 +173,19 @@ class ProductService:
         image_files: list[tuple[int, object]] | None = None,
         drawing_file: object | None = None,
         preserve_blank_price: bool = False,
+        expected_revision: str | None = None,
     ) -> ProductRecord:
         with self.unit_of_work_factory() as unit_of_work:
+            if expected_revision is not None:
+                repo = unit_of_work.repository
+                repo.begin_media_write()
+                code = compact_text(data.get("bld_no"))
+                current = repo.get_by_bld(code)
+                if expected_revision:
+                    if not current or current.bld_no != code or expected_revision != record_revision(current.web_payload()):
+                        raise EditConflict("产品已变更、改名或删除，请重新打开核对，其他人的修改已保留。")
+                elif current:
+                    raise EditConflict("该 BLD NO. 已存在。如需修改，请重新打开该产品的编辑页面。")
             product = unit_of_work.repository.upsert(
                 data,
                 actor=actor,
@@ -186,31 +207,29 @@ class ProductService:
         actor: str,
         image_files: list[tuple[int, object]] | None = None,
         drawing_file: object | None = None,
+        copy_drawing: bool = True,
     ) -> ProductRecord:
         target_bld_no = str(data.get("bld_no") or "").strip()
         if not target_bld_no:
             raise ValueError("BLD NO. 不能为空。")
         with self.unit_of_work_factory() as unit_of_work:
+            # Reserve the writer before checking that the copy target is still unused.
+            unit_of_work.repository.begin_media_write()
             source = unit_of_work.repository.get(source_product_id)
             if source is None:
                 raise ProductNotFoundError(source_product_id)
             if unit_of_work.repository.get_by_bld(target_bld_no) is not None:
                 raise ValueError("BLD NO. 已存在，请填写新的产品型号。")
             product = unit_of_work.repository.upsert(data, actor=actor)
-            try:
-                product = unit_of_work.repository.copy_media_from(
-                    source.id,
-                    product.id,
-                    actor=actor,
-                    image_files=image_files,
-                    drawing_file=drawing_file,
-                )
-                unit_of_work.commit()
-            except Exception:
-                unit_of_work.repository.rollback_copy_media()
-                raise
-            else:
-                unit_of_work.repository.finalize_copy_media()
+            product = unit_of_work.repository.copy_media_from(
+                source.id,
+                product.id,
+                actor=actor,
+                image_files=image_files,
+                drawing_file=drawing_file,
+                copy_drawing=copy_drawing,
+            )
+            unit_of_work.commit()
         self.invalidate_catalog()
         return product
 
@@ -221,12 +240,20 @@ class ProductService:
         *,
         actor: str,
         backup_path: Path,
+        expected_revision: str | None = None,
     ) -> dict[str, int]:
         old = str(old_bld_no or "").strip()
         new = str(new_bld_no or "").strip()
         if not old or not new:
             raise ValueError("BLD NO. 不能为空。")
         with self.unit_of_work_factory() as unit_of_work:
+            if expected_revision is not None:
+                repository = unit_of_work.repository
+                repository.begin_media_write()
+                current = repository.get_by_bld(old)
+                if not current or expected_revision != record_revision(current.web_payload()):
+                    raise EditConflict("产品已变更或删除，请重新打开核对后再迁移型号。")
+                old = current.bld_no
             try:
                 counts = unit_of_work.repository.rename_bld_no(
                     old,
@@ -243,29 +270,33 @@ class ProductService:
         self.invalidate_catalog()
         return counts
 
-    def save_drawing(self, product_id: int, file: object, *, actor: str) -> ProductRecord:
+    def save_drawing(self, product_id: int, file: object, *, actor: str, expected_revision: str | None = None) -> ProductRecord:
         with self.unit_of_work_factory() as unit_of_work:
+            _check_product_revision(unit_of_work.repository, product_id, expected_revision)
             product = unit_of_work.repository.save_drawing(product_id, file, actor=actor)
             unit_of_work.commit()
         self.invalidate_catalog()
         return product
 
-    def delete_image(self, product_id: int, slot: int, *, actor: str) -> ProductRecord:
+    def delete_image(self, product_id: int, slot: int, *, actor: str, expected_revision: str | None = None) -> ProductRecord:
         with self.unit_of_work_factory() as unit_of_work:
+            _check_product_revision(unit_of_work.repository, product_id, expected_revision)
             product = unit_of_work.repository.delete_image(product_id, slot, actor=actor)
             unit_of_work.commit()
         self.invalidate_catalog()
         return product
 
-    def delete_drawing(self, product_id: int, *, actor: str) -> ProductRecord:
+    def delete_drawing(self, product_id: int, *, actor: str, expected_revision: str | None = None) -> ProductRecord:
         with self.unit_of_work_factory() as unit_of_work:
+            _check_product_revision(unit_of_work.repository, product_id, expected_revision)
             product = unit_of_work.repository.delete_drawing(product_id, actor=actor)
             unit_of_work.commit()
         self.invalidate_catalog()
         return product
 
-    def deactivate(self, product_id: int, *, actor: str) -> ProductRecord:
+    def deactivate(self, product_id: int, *, actor: str, expected_revision: str | None = None) -> ProductRecord:
         with self.unit_of_work_factory() as unit_of_work:
+            _check_product_revision(unit_of_work.repository, product_id, expected_revision)
             product = unit_of_work.repository.deactivate(product_id, actor=actor)
             if product is None:
                 raise ProductNotFoundError(product_id)
@@ -273,8 +304,9 @@ class ProductService:
         self.invalidate_catalog()
         return product
 
-    def delete(self, product_id: int, *, actor: str) -> ProductRecord | None:
+    def delete(self, product_id: int, *, actor: str, expected_revision: str | None = None) -> ProductRecord | None:
         with self.unit_of_work_factory() as unit_of_work:
+            _check_product_revision(unit_of_work.repository, product_id, expected_revision)
             product = unit_of_work.repository.delete(product_id, actor=actor)
             unit_of_work.commit()
         self.invalidate_catalog()
@@ -346,8 +378,8 @@ class ProductService:
             unit_of_work.commit()
             return moved.kind
 
-    def preview_catalog_import(self, path: Path) -> CatalogImportPreview:
-        rows = read_catalog_import(path, choices=self.catalog_import_choices())
+    def preview_catalog_import(self, path: Path, *, include_price: bool = True) -> CatalogImportPreview:
+        rows = read_catalog_import(path, choices=self.catalog_import_choices(), include_price=include_price)
         with self.unit_of_work_factory() as unit_of_work:
             products = {
                 row.bld_no: product
@@ -363,10 +395,11 @@ class ProductService:
         expected_digest: str,
         update_bld_nos: set[str],
         actor: str,
+        include_price: bool = True,
     ) -> CatalogImportResult:
         if self.catalog_import_storage is None:
             raise RuntimeError("产品目录导入存储尚未配置。")
-        preview = self.preview_catalog_import(path)
+        preview = self.preview_catalog_import(path, include_price=include_price)
         if preview.digest != expected_digest:
             raise CatalogImportPreviewChangedError()
         update_candidates = {conflict.row.bld_no for conflict in preview.conflicts}
@@ -390,6 +423,11 @@ class ProductService:
         source_path = storage.catalog_path.parent / f".catalog-import-{uuid4().hex}.xlsx"
         try:
             with self.unit_of_work_factory() as unit_of_work:
+                repo = unit_of_work.repository
+                repo.begin_media_write()
+                current = {row.bld_no: product for row in preview.rows if (product := repo.get_by_bld(row.bld_no))}
+                if build_catalog_import_preview(preview.rows, current).digest != expected_digest:
+                    raise CatalogImportPreviewChangedError()
                 image_paths = transaction.apply_images(
                     selected_rows,
                     existing_references=existing_image_references,
@@ -399,7 +437,7 @@ class ProductService:
                     data["bld_no"] = existing_bld_nos.get(row.bld_no, row.bld_no)
                     if row.bld_no in image_paths:
                         data["image_path"] = image_paths[row.bld_no]
-                    unit_of_work.repository.upsert(data, actor=actor)
+                    unit_of_work.repository.upsert(data, actor=actor, preserve_blank_price=not include_price)
                 unit_of_work.repository.export_catalog_source(source_path)
                 transaction.apply_catalog(source_path)
                 unit_of_work.commit()

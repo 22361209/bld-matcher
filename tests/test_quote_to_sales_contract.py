@@ -333,6 +333,39 @@ class QuoteToSalesContractTest(unittest.TestCase):
             with self.assertRaisesRegex(QuoteValidationError, message):
                 self.quote_service.sales_contract_draft(record.quote_no, [record.id], "zh-CN")
 
+    def test_legacy_price_is_rounded_for_review_and_signed_without_changing_the_quote(self) -> None:
+        record = self.quote_service.create(
+            self._quote(bld_no="BLD-LEGACY", currency="CNY", tax_price="1"),
+            actor="sales-user",
+        )
+        with connect(self.database_path) as connection:
+            connection.execute("UPDATE quote_records SET tax_price = ? WHERE id = ?", (1.23445, record.id))
+            connection.commit()
+        service, pdf, document_root = self._contract_service()
+        context = service.page_context(
+            mode="sales",
+            user_label="sales-user",
+            output_reader=lambda _pattern, limit=200: [],
+            history_type="sales",
+            history_query="",
+            source_quote_no=record.quote_no,
+            quote_ids=[record.id],
+            language="zh-CN",
+        )
+        row = context["contract_rows"][0]
+        self.assertEqual(row["original_unit_price"], "1.23445")
+        self.assertEqual(row["unit_price"], "1.2345")
+        form = self._source_form([record], record.quote_no, str(context["contract_draft"]["source_token"]))
+        form.setlist("quantity[]", ["10"])
+        service.generate("sales", form, output_root=document_root / "u1-sales-user", actor="sales-user")
+        self.assertEqual(pdf.contract["items"][0]["unit_price"], Decimal("1.2345"))
+        self.assertEqual(pdf.contract["total_amount"], Decimal("12.35"))
+        document = service.documents_for_quote(record.quote_no)[0]
+        snapshot_row = json.loads(str(document["source_snapshot_json"]))["rows"][0]
+        self.assertEqual(snapshot_row["original_unit_price"], "1.23445")
+        self.assertEqual(snapshot_row["unit_price"], "1.2345")
+        self.assertEqual(self.quote_service.records_by_quote_no(record.quote_no)[0].tax_price, 1.23445)
+
     def test_successful_generation_records_quote_link_and_failed_pdf_does_not(self) -> None:
         records, quote_no = self._quote_batch()
         contract_service, pdf, document_root = self._contract_service()
@@ -349,6 +382,7 @@ class QuoteToSalesContractTest(unittest.TestCase):
         )
         self.assertEqual(context["contract_draft"]["customer_name"], "Customer A")
         self.assertEqual(context["contract_draft"]["currency"], "USD")
+        self.assertEqual([item["unit_price"] for item in context["contract_rows"]], ["10.5", "12.75"])
         self.assertEqual(context["contract_rows"][0]["quantity"], "")
         self.assertEqual(context["contract_rows"][0]["delivery_date"], "")
         self.assertEqual(context["contract_rows"][0]["oe_no"], "OE-BLD-001")

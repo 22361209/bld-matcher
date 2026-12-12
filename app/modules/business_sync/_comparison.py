@@ -100,6 +100,17 @@ def package_digest(package_path: Path) -> str:
 def state_token(connection: sqlite3.Connection, package_path: Path, datasets: tuple[str, ...], *, material_sources: set[str],
                 development_file_dir: Path | None = None, development_rows: list[dict] | None = None) -> str:
     state: dict[str, object] = {}
+    if "quotes" in datasets:
+        # Quotes-only imports still depend on the local customer chosen in preview.
+        state["quote_customers"] = [list(row) for row in connection.execute(
+            "SELECT id, sync_id, name FROM customers ORDER BY id"
+        )]
+        state["quote_number_counters"] = [list(row) for row in connection.execute(
+            "SELECT day, last_seq FROM quote_no_counters ORDER BY day"
+        )]
+        state["reserved_contract_numbers"] = [row[0] for row in connection.execute(
+            "SELECT DISTINCT source_quote_no FROM contract_documents WHERE source_quote_no <> '' ORDER BY source_quote_no"
+        )]
     if "materials" in datasets:
         state["stamping_source_ids"] = sorted(material_sources)
         state["cost_weight_references"] = sorted(current_stamping_source_ids(connection))
@@ -190,6 +201,11 @@ def incoming_status(
 ) -> tuple[str, sqlite3.Row | None, bool]:
     identity = DATASETS[key][1]
     local_row = local.get(str(incoming[identity]))
+    if key == "customers":
+        # Early v1 customer lists did not carry code/status. In particular,
+        # importing one must never silently reactivate a local disabled customer.
+        incoming.setdefault("code", local_row["code"] if local_row is not None else "")
+        incoming.setdefault("status", local_row["status"] if local_row is not None else "active")
     if key == "products":
         incoming.update(catalog_values(incoming, dict(local_row) if local_row else {}))
     if key == "tubes":
@@ -198,9 +214,13 @@ def incoming_status(
     if bom_match is not None:
         return "conflict", bom_match, False
     candidate = None
-    if local_row is None and key == "quotes":
+    # Different numbered batches may have exactly the same customer, model and date.
+    # The old business-key adoption applies only to unnumbered historical quotes.
+    if key == "quotes" and local_row is not None:
+        incoming["quote_no"] = local_row["quote_no"]
+    if local_row is None and key == "quotes" and not incoming.get("quote_no"):
         match = quote_match_key(incoming)
-        candidates = [row for row in local_rows if quote_match_key(dict(row)) == match]
+        candidates = [row for row in local_rows if not row["quote_no"] and quote_match_key(dict(row)) == match]
         candidate = candidates[0] if len(candidates) == 1 else None
     if material_matches is not None:
         incoming_id = str(incoming[identity])
@@ -233,7 +253,8 @@ def preview_label(key: str, incoming: dict[str, object]) -> str:
         return " · ".join(str(incoming.get(field) or "—") for field in fields)
     if key == "quotes":
         fields = ("customer_name", "bld_no", "customer_product_code", "quote_date")
-        return " · ".join(str(incoming.get(field) or "—") for field in fields)
+        label = " · ".join(str(incoming.get(field) or "—") for field in fields)
+        return f"{incoming['quote_no']} · {label}" if incoming.get("quote_no") else label
     return str(incoming.get(DATASETS[key][1]) or "—")
 
 

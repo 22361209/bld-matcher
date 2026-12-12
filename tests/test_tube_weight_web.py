@@ -51,6 +51,8 @@ class TubeWeightWebTest(WebAppTestBase):
         self.web.app.config["TESTING"] = True
 
     def payload(self, **extra):
+        if extra.get("id") and "revision" not in extra:
+            extra["revision"] = self.edit_revision(extra["id"])
         return {
             "code": self.code, "tube_type": "普通管", "spec_text": "Φ41×Φ34.5×41.5",
             "weight_mode": "auto", "weight_kg": "999", "outer_diameter_mm": "41",
@@ -58,6 +60,11 @@ class TubeWeightWebTest(WebAppTestBase):
             "tolerance_mm": "0.25", "consumption_mm": "3", "purchase_base": "8",
             "blank_length_text": "规格中的旧长度不参与计重", "active": "1", **extra,
         }
+
+    def edit_revision(self, item_id):
+        page = self.client.get(f"/tubes/{item_id}/edit")
+        self.assertEqual(page.status_code, 200)
+        return FormFields(page.get_data(as_text=True)).field("revision")["value"]
 
     def records(self, code=None):
         return self.tubes.list_items(filters={"query": code or self.code}, limit=100, offset=0)["records"]
@@ -207,7 +214,68 @@ class TubeWeightWebTest(WebAppTestBase):
         for name in ("id", "inner_diameter_mm", "weight_length_mm"):
             self.assertEqual(fields.field(name)["value"], data[name])
         self.assertIn("修改未丢失", body)
+        self.assertEqual(fields.field("revision")["value"], data["revision"])
         self.assertEqual(self.tubes.get_item(item_id), before)
+
+    def test_stale_or_unversioned_edit_keeps_the_first_save_and_preserves_submitted_fields(self):
+        item_id = self.tubes.save(self.payload(), actor="fixture")
+        first = self.payload(id=str(item_id), note="第一份修改")
+        second = self.payload(id=str(item_id), note="第二份修改")
+        self.assertEqual(first["revision"], second["revision"])
+        self.assertEqual(self.client.post("/tubes/save", data=first).status_code, 302)
+        current = self.tubes.get_item(item_id)
+        self.assertEqual(current["note"], first["note"])
+        for token in (second["revision"], None, "fake"):
+            data = {**second, "revision": token}
+            if token is None:
+                del data["revision"]
+            with self.subTest(revision=token):
+                rejected = self.client.post("/tubes/save", data=data)
+                self.assertEqual(rejected.status_code, 409)
+                body = rejected.get_data(as_text=True)
+                self.assertIn("重新打开", body)
+                self.assertIn("第二份修改", body)
+                self.assertIn(f'/tubes/{item_id}/edit', body)
+                self.assertNotIn("保存管件", body)
+                self.assertEqual(self.tubes.get_item(item_id), current)
+        refreshed = self.payload(id=str(item_id), note="核对后修改")
+        self.assertEqual(self.client.post("/tubes/save", data=refreshed).status_code, 302)
+
+    def test_both_sides_of_borrowing_relationship_invalidate_open_forms(self):
+        source_id = self.tubes.save(self.payload(), actor="fixture")
+        stale_source = self.payload(id=str(source_id), borrowed_codes="")
+        alias_code = self.code + "-ALIAS"
+        alias_id = self.tubes.save(self.payload(code=alias_code, borrowed_from=self.code), actor="fixture")
+        self.assertEqual(self.client.post("/tubes/save", data=stale_source).status_code, 409)
+        self.assertEqual(self.tubes.get_item(alias_id)["borrowed_from"], self.code)
+
+        detach = self.payload(id=str(source_id), borrowed_codes="")
+        self.tubes.save({**self.tubes.get_item(alias_id), "note": "借用件已改"}, actor="tester")
+        self.assertEqual(self.client.post("/tubes/save", data=detach).status_code, 409)
+        self.assertEqual(self.tubes.get_item(alias_id)["borrowed_from"], self.code)
+
+        alias_edit = self.payload(id=str(alias_id), code=alias_code, borrowed_from=self.code)
+        self.tubes.save(self.payload(id=str(source_id), weight_length_mm="65"), actor="tester")
+        self.assertEqual(self.client.post("/tubes/save", data=alias_edit).status_code, 409)
+        self.assertEqual(self.tubes.get_item(alias_id)["note"], "借用件已改")
+
+    def test_two_sources_cannot_claim_the_same_alias_from_stale_forms(self):
+        alias = self.code + "-SHARED"
+        second_code = self.code + "-SECOND"
+        a = self.tubes.save(self.payload(), actor="fixture")
+        b = self.tubes.save(self.payload(code=second_code), actor="fixture")
+        first = self.payload(id=str(a), borrowed_codes=alias)
+        second = self.payload(id=str(b), code=second_code, borrowed_codes=alias)
+        self.assertEqual(self.client.post("/tubes/save", data=first).status_code, 302)
+        self.assertEqual(self.client.post("/tubes/save", data=second).status_code, 409)
+        self.assertEqual(self.tubes.get_item(a)["borrowed_codes"], alias)
+        self.assertEqual(self.tubes.get_item(b)["borrowed_codes"], "")
+        independent = {**second, "borrowed_codes": self.code + "-OTHER", "note": "其他借用"}
+        self.assertEqual(self.client.post("/tubes/save", data=independent).status_code, 302)
+        reviewed = self.payload(id=str(b), code=second_code, borrowed_codes=alias)
+        self.assertEqual(self.client.post("/tubes/save", data=reviewed).status_code, 302)
+        self.assertEqual(self.tubes.get_item(a)["borrowed_codes"], "")
+        self.assertEqual(self.tubes.get_item(b)["borrowed_codes"], alias)
 
     def test_auto_calculation_routes_still_require_login_and_tube_permission(self):
         from app.modules.admin.factory import get_admin_service

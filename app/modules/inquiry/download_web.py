@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
-from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 
 from flask import flash, jsonify, redirect, request, send_file, url_for
@@ -16,8 +15,8 @@ from app.helpers import (
     user_file_label,
     user_output_dir,
 )
-from app.modules.inquiry.domain import parse_price_options
 from app.modules.inquiry.factory import get_inquiry_service
+from app.modules.inquiry.quote_prices import QuotePriceConflict, prepare_quote_rows
 from app.modules.inquiry.web_helpers import (
     customer_code_column_from_request,
     adjustments_from_request,
@@ -28,6 +27,7 @@ from app.modules.inquiry.web_helpers import (
     optional_match_columns,
     price_log_text,
     price_options_from_request,
+    quote_choices_from_request,
     quote_output_paths,
     selected_match_columns,
     validated_user_upload_path,
@@ -35,26 +35,11 @@ from app.modules.inquiry.web_helpers import (
     workbook_download_paths,
 )
 from app.modules.customers.factory import get_customer_service
+from app.modules.quotes.domain import QuoteValidationError
 from app.modules.quotes.factory import get_quote_service
-from app.security import actor_name, can, can_any, permission_required, wants_json_response
+from app.security import actor_name, can, permission_required, wants_json_response
 
 logger = logging.getLogger(__name__)
-
-
-def _write_quote_price_fields(price_cny: float, price_options: dict) -> dict:
-    mode = price_options.get("price_mode")
-    if mode == "tax":
-        return {"tax_price": round(price_cny, 2), "currency": "CNY"}
-    if mode == "net":
-        net_price = (Decimal(str(price_cny)) / Decimal("1.1")).quantize(
-            Decimal("1"),
-            rounding=ROUND_HALF_UP,
-        )
-        return {"net_price": int(net_price), "currency": "CNY"}
-    if mode == "usd":
-        exchange_rate = float(price_options.get("exchange_rate") or 0)
-        return {"tax_price": round(price_cny / 1.1 / exchange_rate, 2), "currency": "USD"}
-    return {}
 
 
 def _export_error(message: str, status: int = 400):
@@ -80,14 +65,10 @@ def register(app) -> None:
             return _export_error("请选择有效的匹配列。")
         match_columns = match_columns or []
 
-        price_options, price_error = price_options_from_request()
-        if price_error:
-            return _export_error(price_error)
-        if price_options.get("price_mode") != "none" and not can_any(
-            "add_customer_prices", "edit_customer_prices", "delete_customer_prices"
-        ):
-            return _export_error("没有权限导出带单价的查询结果。", 403)
         try:
+            price_options = price_options_from_request()
+            if price_options.price_mode != "none" and not can("view_catalog_prices"):
+                return _export_error("没有权限导出带单价的查询结果。", 403)
             adjustments = adjustments_from_request()
         except ValueError as exc:
             return _export_error(str(exc))
@@ -101,6 +82,9 @@ def register(app) -> None:
             if output_name
             else result_output_path(original_filename, fallback_suffix=upload_path.suffix)
         )
+        if price_options.price_mode == "none":
+            output_path = output_path.parent / "unpriced" / output_path.name
+            output_path.parent.mkdir(parents=True, exist_ok=True)
         output_path, export_path = workbook_download_paths(
             normalized_workbook_output_path(output_path, upload_path.suffix), return_link,
         )
@@ -111,7 +95,7 @@ def register(app) -> None:
                 match_column=match_column_payload(match_columns),
                 header_rows=header_rows_from_request(upload_path),
                 write_output=True,
-                options=parse_price_options(price_options, default="none"),
+                options=price_options,
                 adjustments=adjustments,
             )
             detail_prefix = f"手动选择 {match_columns_display(match_columns)} 列；" if match_columns else ""
@@ -149,6 +133,7 @@ def register(app) -> None:
 
     @app.post("/match/write-quotes")
     @permission_required("add_customer_prices")
+    @permission_required("view_catalog_prices")
     def write_match_quotes():
         service = get_inquiry_service()
 
@@ -165,17 +150,15 @@ def register(app) -> None:
         if not get_customer_service().find_by_name(customer_name):
             return _export_error(f"客户 {customer_name} 未登记，请先在客户列表中新增。")
 
-        price_options, price_error = price_options_from_request()
-        if price_error:
-            return _export_error(price_error)
         try:
+            options = price_options_from_request()
             adjustments = adjustments_from_request()
         except ValueError as exc:
             return _export_error(str(exc))
         if adjustments and not can("edit_customer_prices"):
             return _export_error("没有权限调整本次报价产品或单价。", 403)
-        if price_options.get("price_mode") == "none":
-            return _export_error("未选择单价方式，无法写入报价；请先在下载弹窗中选择含税或不含税单价。")
+        if options.price_mode == "none":
+            return _export_error("未选择单价方式，无法写入报价；请先在下载弹窗中选择含税、不含税或美金价。")
 
         match_columns = optional_match_columns() or []
         customer_code_column = customer_code_column_from_request()
@@ -183,62 +166,59 @@ def register(app) -> None:
         remark = request.form.get("remark", "").strip()
         output_path, temporary_path = quote_output_paths(original_filename, upload_path.suffix)
         try:
-            summary = service.analyze_workbook(
-                upload_path,
-                temporary_path,
-                match_column=match_column_payload(match_columns),
-                header_rows=header_rows_from_request(upload_path),
-                write_output=True,
-                options=parse_price_options(price_options, default="none"),
-                customer_code_column=customer_code_column,
-                adjustments=adjustments,
+            headers = header_rows_from_request(upload_path)
+
+            def export(selected_adjustments):
+                return service.analyze_workbook(
+                    upload_path,
+                    temporary_path,
+                    match_column=match_column_payload(match_columns),
+                    header_rows=headers,
+                    write_output=True,
+                    options=options,
+                    customer_code_column=customer_code_column,
+                    adjustments=selected_adjustments,
+                )["rows"]
+
+            rows_data, skipped = prepare_quote_rows(
+                export, adjustments, options, customer_name, quote_choices_from_request(),
             )
             temporary_path.replace(output_path)
+        except QuotePriceConflict as exc:
+            if wants_json_response():
+                return jsonify(ok=False, error=str(exc), price_conflicts=exc.conflicts), 409
+            return _export_error(str(exc), 409)
         except ValueError as exc:
-            temporary_path.unlink(missing_ok=True)
-            output_path.unlink(missing_ok=True)
             return _export_error(f"生成失败：{exc}")
         except Exception:
             logger.exception("Quote write-back analysis failed")
-            temporary_path.unlink(missing_ok=True)
-            output_path.unlink(missing_ok=True)
             return _export_error("生成失败，请稍后重试。", 500)
+        finally:
+            temporary_path.unlink(missing_ok=True)
 
-        rows_data: list[dict] = []
-        seen_keys: set[tuple[str, str]] = set()
-        skipped = 0
         actor = actor_name()
         try:
             attachment_path = output_path.resolve().relative_to(OUTPUT_DIR.resolve()).as_posix()
         except ValueError:
             output_path.unlink(missing_ok=True)
             return _export_error("报价文件保存位置无效。", 500)
-        for row in summary["rows"]:
-            bld_no = str(row.get("bld_no") or "").strip()
-            price_cny = row.get("price_cny")
-            if not bld_no or " / " in bld_no or price_cny is None:
-                skipped += 1
-                continue
-            customer_product_code = str(row.get("customer_product_code") or "").strip()
-            key = (bld_no, customer_product_code)
-            if key in seen_keys:
-                continue
-            seen_keys.add(key)
-            data = {
+        for data in rows_data:
+            data.update({
                 "customer_name": customer_name,
-                "bld_no": bld_no,
-                "customer_product_code": customer_product_code,
                 "quoted_by": actor,
                 "source_type": "excel",
                 "source_text": original_filename,
                 "attachment_path": attachment_path,
                 "remark": remark,
-            }
-            data.update(_write_quote_price_fields(float(price_cny), price_options))
-            rows_data.append(data)
+            })
 
         try:
-            written_records, service_skipped, quote_no = get_quote_service().create_many(rows_data, actor=actor)
+            written_records, service_skipped, quote_no = get_quote_service().create_many(
+                rows_data, actor=actor, strict=True,
+            )
+        except QuoteValidationError as exc:
+            output_path.unlink(missing_ok=True)
+            return _export_error(f"本次报价未写入：{exc}")
         except Exception:
             logger.exception("Quote write-back failed")
             output_path.unlink(missing_ok=True)
@@ -267,6 +247,7 @@ def register(app) -> None:
 
     @app.post("/match/drawings/download")
     @permission_required("generate_match")
+    @permission_required("view_product_drawings")
     def download_match_drawings():
         service = get_inquiry_service()
         if not service.catalog_available():

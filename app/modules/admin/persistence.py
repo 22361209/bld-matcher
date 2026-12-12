@@ -30,8 +30,17 @@ def list_audit_logs(
     query: str = "",
     actor: str = "",
     limit: int = 300,
+    include_catalog_prices: bool = True,
 ) -> list[sqlite3.Row]:
     sql = "SELECT * FROM audit_logs"
+    if not include_catalog_prices:
+        # Apply the same redaction to text search and rendered log entries.
+        sql = """SELECT * FROM (
+            SELECT id, action, target_type, target_key, actor, created_at,
+                CASE WHEN target_type = 'product' AND detail LIKE '%含税单价%'
+                     THEN '该操作涉及目录单价，详情已隐藏。' ELSE detail END AS detail
+            FROM audit_logs
+        )"""
     params: list[object] = []
     clauses: list[str] = []
     if query.strip():
@@ -434,6 +443,8 @@ def update_role_permissions(
     if bool(role["is_system"]):
         raise ValueError("管理员角色是系统固定角色，不能修改。")
     permission_set = {str(permission) for permission in permissions}
+    if "edit_catalog_prices" in permission_set:
+        permission_set.add("view_catalog_prices")
     if permission_set - ALL_PERMISSION_KEYS:
         raise ValueError("角色包含未知权限。")
     if permission_set - ASSIGNABLE_PERMISSION_KEYS:
@@ -477,6 +488,8 @@ def save_role(
     # permissions 为 None 表示仅维护名称，保留角色现有权限（仅编辑场景）。
     permission_set = None if permissions is None and role_key else {str(permission) for permission in permissions or ()}
     if permission_set is not None:
+        if "edit_catalog_prices" in permission_set:
+            permission_set.add("view_catalog_prices")
         if permission_set - ALL_PERMISSION_KEYS:
             raise ValueError("角色包含未知权限。")
         if permission_set - ASSIGNABLE_PERMISSION_KEYS:

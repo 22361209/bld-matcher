@@ -53,6 +53,7 @@
         <p class="note">BLD 号建立后不可修改；图纸在两个图纸位各自的预览窗口中上传。</p>
       </div>
       <form method="post" class="record-form modal-form customer-product-form" data-customer-product-edit-form>
+        <input type="hidden" name="version" data-versioned-edit>
         {{ csrf_field() }}
         <label>
           <span>BLD 号</span>

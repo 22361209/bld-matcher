@@ -3,6 +3,7 @@
       {% if can("edit_customers") %}
       <form class="customer-contact-create" action="{{ url_for('save_customer_contact', customer_id=customer.id) }}" method="post">
         {{ csrf_field() }}
+        <input type="hidden" name="version" value="{{ contacts_version }}" data-versioned-edit>
         <label><span>姓名</span><input name="name" required maxlength="120"></label>
         <label><span>职位</span><input name="title" maxlength="120"></label>
         <label><span>角色</span><input name="role" maxlength="120" placeholder="例如 采购、技术、财务"></label>
@@ -18,6 +19,7 @@
           {% for contact in contacts %}
             <form class="customer-contact-card" action="{{ url_for('save_customer_contact', customer_id=customer.id) }}" method="post">
               {{ csrf_field() }}
+              <input type="hidden" name="version" value="{{ contacts_version }}" data-versioned-edit>
               <input type="hidden" name="contact_id" value="{{ contact.id }}">
               <div class="customer-contact-card-heading"><strong>{{ contact.name }}</strong>{% if contact.is_primary %}<span class="linear-status active">主要联系人</span>{% endif %}</div>
               <label><span>姓名</span><input name="name" value="{{ contact.name }}" required maxlength="120"></label>

@@ -40,11 +40,15 @@ class BusinessSyncRepository:
         development_file_dir: Path | None = None,
         allow_development: bool = True,
         allow_costing: bool = False,
+        allow_catalog_prices: bool = True,
+        allow_drawings: bool = True,
     ) -> None:
         self.database_path = database_path
         self.development_file_dir = development_file_dir
         self.allow_development = allow_development
         self.allow_costing = allow_costing
+        self.allow_catalog_prices = allow_catalog_prices
+        self.allow_drawings = allow_drawings
         self.media_dirs = {
             "drawings": drawing_dir,
             "product_images": image_dir,
@@ -62,6 +66,7 @@ class BusinessSyncRepository:
         include_material_drawings: bool = False,
         date_range: DateRange | None = None,
     ) -> Path:
+        self._check_catalog_access("products" in selected, include_drawings)
         if "development" in selected and not self.allow_development:
             raise ValueError("没有开发资料及文件访问权限。")
         if "costing" in selected and not self.allow_costing:
@@ -90,11 +95,25 @@ class BusinessSyncRepository:
 
     package_datasets = staticmethod(package_datasets)
 
+    def _check_catalog_access(self, products: bool, drawings: bool) -> None:
+        if products and not self.allow_catalog_prices:
+            raise ValueError("没有同步产品目录价格的权限。")
+        if drawings and not self.allow_drawings:
+            raise ValueError("没有产品图纸查看权限。")
+
+    def _read_for_import(self, snapshot: Path) -> tuple[dict[str, object], dict[str, list[dict[str, object]]]]:
+        # The uploaded path may have changed since the preliminary route check.
+        # Enforce the request's rights on the private, validated import snapshot.
+        manifest, payload = self.read(snapshot)
+        media = manifest.get("media")
+        self._check_catalog_access("products" in payload, isinstance(media, dict) and media.get("drawings") is True)
+        return manifest, payload
+
     def preview(self, package_path: Path, *, permitted_deletions: Collection[str] = ()) -> dict[str, object]:
         return preview_package(
             self.database_path,
             package_path,
-            read_package_fn=self.read,
+            read_package_fn=self._read_for_import,
             normalized_incoming_fn=self._normalized_incoming,
             permitted_deletions=permitted_deletions,
             media_summary_fn=self._media_summary,
@@ -149,7 +168,7 @@ class BusinessSyncRepository:
             deactivate_local_only=deactivate_local_only,
             selected_deletions=selected_deletions or {},
             permitted_deletions=permitted_deletions,
-            read_package_fn=self.read,
+            read_package_fn=self._read_for_import,
             normalized_incoming_fn=self._normalized_incoming,
             media_copy_fn=self._copy_requested_media,
             media_restore_fn=self._restore_media,

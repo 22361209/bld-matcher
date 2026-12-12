@@ -305,7 +305,7 @@ if (document.body.dataset.page === "products.list") {
     if (sourceInput instanceof HTMLInputElement) sourceInput.value = String(source.id);
     if (productModalTitle instanceof HTMLElement) productModalTitle.textContent = `复制产品资料 · ${source.bld_no}`;
     if (productModalNote instanceof HTMLElement) {
-      productModalNote.textContent = "请填写新的 BLD NO.；保存后会复制当前产品资料，所选图片或 PDF 图纸会覆盖对应的复制文件。";
+      productModalNote.textContent = "请填写新的 BLD NO.。保存后会复制有权限的资料，所选文件会覆盖对应的复制文件。";
     }
     openProductModal();
   };

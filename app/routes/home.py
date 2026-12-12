@@ -6,11 +6,12 @@ from pathlib import Path
 from flask import abort, flash, jsonify, redirect, render_template, request, send_file, url_for
 
 from app.config import CATALOG_PATH, OUTPUT_DIR
-from app.helpers import all_recent_outputs, download_name, user_output_dir, user_recent_outputs
+from app.helpers import all_recent_outputs, download_name, user_file_label, user_output_dir, user_recent_outputs
 from app.matcher import ProductCatalog, catalog_summary
 from app.modules.business_sync.access import can_access_package
 from app.modules.inquiry.factory import get_inquiry_service
 from app.modules.products.factory import get_product_service
+from app.platform.retention import MATERIAL_OUTPUT_PATTERN
 from app.security import can, permission_required
 
 
@@ -39,6 +40,18 @@ def _is_inquiry_result(path: Path) -> bool:
     return "catalog-export" not in name and "料单" not in path.name
 
 
+def _can_read_workbook(path: Path) -> bool:
+    if can("view_catalog_prices") or path.suffix.lower() not in {".xls", ".xlsx"}:
+        return True
+    user_root = user_output_dir(create=False).resolve()
+    if (user_root / "unpriced") in path.resolve().parents:
+        return True
+    return bool(
+        path.parent.resolve() == user_root and path.name.startswith(f"{user_file_label()}-")
+        and MATERIAL_OUTPUT_PATTERN.search(path.name) and can("generate_material_sheet")
+    )
+
+
 def _operation_user(path: Path) -> str:
     parts = path.relative_to(OUTPUT_DIR).parts
     parent = parts[0] if len(parts) > 1 else ""
@@ -51,7 +64,7 @@ def _history_rows(paths: list[Path], query: str) -> list[dict]:
     needle = query.strip().lower()
     rows = []
     for path in paths:
-        if not _is_inquiry_result(path):
+        if not _is_inquiry_result(path) or not _can_read_workbook(path):
             continue
         operator = _operation_user(path)
         if needle and needle not in path.name.lower() and needle not in operator.lower():
@@ -161,7 +174,11 @@ def register(app) -> None:
             if user_root not in path.parents:
                 flash("当前账号没有权限下载这个文件。", "error")
                 return redirect(url_for("index"))
+        if not _can_read_workbook(path):
+            abort(403)
         filename = path.name.casefold()
+        if filename.startswith("drawings-") and filename.endswith(".zip") and not can("view_product_drawings"):
+            abort(403)
         if filename.startswith("business-data-") and filename.endswith(".tar.gz"):
             try:
                 allowed = can_access_package(path)

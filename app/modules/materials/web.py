@@ -18,6 +18,8 @@ from app.helpers import (
 )
 from app.security import actor_name, can, permission_required, wants_json_response
 
+from app.platform.record_revision import EditConflict
+from .edit_revision import material_revision
 from .factory import get_material_service
 from .infrastructure import MaterialImportBusyError
 from .list_query import column_filters_from_request, pagination as build_pagination
@@ -99,7 +101,7 @@ def register(app) -> None:
             show_material_items=True,
             material_file_stats=service.source_stats(),
             material_stats=page.stats,
-            material_items=page.records,
+            material_items=page.records, material_revision=material_revision,
             total_material_items=page.total,
             material_page_size=MATERIAL_PAGE_SIZE,
             pagination=pagination,
@@ -148,11 +150,14 @@ def register(app) -> None:
     def upload_material_data():
         try:
             if request.form.get("confirm") == "1":
-                receipt = session.pop("bom_import", None)
-                if not receipt:
-                    raise ValueError("预览已失效，请重新选择文件。")
-                basename, original_name, digest = receipt
-                upload_path = user_upload_dir() / Path(basename).name
+                receipt = session.get("bom_import")
+                preview_id = request.form.get("preview_id")
+                if not preview_id or not isinstance(receipt, dict) or receipt.get("preview_id") != preview_id:
+                    raise ValueError("此预览已失效，请在最新预览页确认或重新选择文件。")
+                # Only the matching tab may consume the current preview.
+                session.pop("bom_import")
+                original_name, digest = receipt["original_name"], receipt["digest"]
+                upload_path = user_upload_dir() / Path(receipt["basename"]).name
                 if not upload_path.is_file():
                     raise ValueError("预览文件已失效，请重新选择文件。")
             else:
@@ -160,11 +165,21 @@ def register(app) -> None:
                 if not file or not file.filename or Path(file.filename).suffix.lower() != ".xlsx":
                     raise ValueError("请选择材料数据 Excel 文件。")
                 original_name = clean_original_filename(file.filename, fallback_suffix=".xlsx")
-                upload_path = user_upload_path(original_name, prefix=f"material-{uuid4().hex}")
+                preview_id = uuid4().hex
+                upload_path = user_upload_path(original_name, prefix=f"material-{preview_id}")
                 file.save(upload_path)
                 preview = get_material_service().preview_import(upload_path)
-                session["bom_import"] = [upload_path.name, original_name, preview["digest"]]
-                return render_template("material_import_preview.html", preview=preview, original=original_name)
+                if preview["new"] and not preview["conflicts"]:
+                    session["bom_import"] = {
+                        "preview_id": preview_id, "basename": upload_path.name,
+                        "original_name": original_name, "digest": preview["digest"],
+                    }
+                else:
+                    session.pop("bom_import", None)
+                    preview_id = None
+                return render_template(
+                    "material_import_preview.html", preview=preview, original=original_name, preview_id=preview_id
+                )
             get_material_service().import_data(
                 upload_path,
                 original_name=original_name, digest=digest,
@@ -195,13 +210,13 @@ def register(app) -> None:
         if not item:
             flash("材料明细不存在。", "error")
             return redirect(url_for("material_items"))
-        return render_template("material_item_form.html", item=item, resolve_bom=request.args.get("resolve") == "1")
+        return render_template("material_item_form.html", item=item, revision=material_revision(item), resolve_bom=request.args.get("resolve") == "1")
 
     @app.post("/materials/items/save")
     @permission_required("manage_material_items")
     def save_material_item():
         data = {
-            "id": request.form.get("id", ""),
+            "id": request.form.get("id", ""), "revision": request.form.get("revision", ""),
             "copy_from": request.form.get("copy_from", ""),
             "model": request.form.get("model", ""),
             "code": request.form.get("code", ""),
@@ -221,6 +236,11 @@ def register(app) -> None:
         copy_json = bool(data["copy_from"]) and wants_json_response()
         try:
             get_material_service().save_item(data, actor=actor_name())
+        except EditConflict as exc:
+            if wants_json_response():
+                return jsonify(ok=False, error=str(exc)), 409
+            return render_template("material_item_form.html", item=data, revision=data["revision"],
+                                   resolve_bom=data.get("resolve_bom") == "1", edit_conflict=str(exc)), 409
         except ValueError as exc:
             if copy_json:
                 return jsonify(ok=False, error=str(exc)), 422
@@ -242,7 +262,9 @@ def register(app) -> None:
     @permission_required("manage_material_items")
     def stop_material_item(item_id: int):
         try:
-            get_material_service().deactivate_item(item_id, actor=actor_name())
+            get_material_service().deactivate_item(item_id, actor=actor_name(), expected_revision=request.form.get("revision", ""))
+        except EditConflict:
+            raise
         except ValueError as exc:
             flash(str(exc), "error")
             return redirect(url_for("material_items"))

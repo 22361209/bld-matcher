@@ -23,6 +23,8 @@ from .bom_query import MaterialBOM
 from .bom_store import migrate_rows, update_bom
 from app.platform.audit_store import log_event
 from app.platform.clock import now_text
+from app.platform.record_revision import EditConflict
+from .edit_revision import material_revision
 
 
 class SQLiteMaterialRepository:
@@ -75,6 +77,15 @@ class SQLiteMaterialRepository:
 
     def change_bom(self, data, actor):
         self.connection.execute("BEGIN IMMEDIATE")
+        action = data.get("action")
+        if action in ("edit", "usage", "remove", "restore", "delete") and not data.get("revision"):
+            raise ValueError("页面缺少版本信息，请重新打开核对。")
+        if action == "delete":
+            code = data.get("code")
+            graph = MaterialBOM(self.connection)
+            if code not in graph.parts or graph.delete_revision(code) != data["revision"]:
+                raise ValueError("物料或关联清单已变化，请重新核对后再删除。")
+            data = dict(data, revision=graph.parts[code]["updated_at"])
         update_bom(self.connection, data, actor)
         self.audit("维护生产 BOM", "material_bom", data.get("code", ""),
                    f"{data.get('action')} · {data.get('parent', '')}", actor=actor)
@@ -121,7 +132,11 @@ class SQLiteMaterialRepository:
     def save(self, data: Mapping[str, object], *, actor: str) -> int:
         if not self.connection.in_transaction:
             self.connection.execute("BEGIN IMMEDIATE")
+        if data.get("copy_from") and data.get("id"):
+            raise ValueError("复制新建时不能指定要编辑的记录。")
         previous = self.get(int(str(data["id"]))) if data.get("id") else None
+        if data.get("id") and "revision" in data and (not previous or material_revision(previous) != data["revision"]):
+            raise EditConflict("材料明细已变更或已删除。请重新打开核对，本次没有覆盖已保存的内容。")
         if previous and self.connection.execute("""SELECT 1 FROM bom_links WHERE origin=?1 UNION SELECT 1 FROM bom_source_aliases WHERE origin=?1
             UNION SELECT 1 FROM bom_removed_sources WHERE origin=?1""", (previous["sync_id"],)).fetchone():
             raise ValueError("此原始记录已归档，请从 BOM 中编辑共享资料或装配用量。")
@@ -132,9 +147,11 @@ class SQLiteMaterialRepository:
             migrate_rows(self.connection)
         return saved
 
-    def deactivate(self, item_id: int, *, actor: str) -> None:
+    def deactivate(self, item_id: int, *, actor: str, expected_revision: str | None = None) -> None:
         self.connection.execute("BEGIN IMMEDIATE")
         row = self.get(item_id)
+        if expected_revision is not None and (not row or material_revision(row) != expected_revision):
+            raise EditConflict("材料明细已变更，请刷新后再停用。")
         if row and self.connection.execute("SELECT 1 FROM bom_links WHERE origin=?1 UNION SELECT 1 FROM bom_source_aliases WHERE origin=?1", (row["sync_id"],)).fetchone():
             raise ValueError("此原始记录已归档，请在 BOM 中修改当前母件的关系状态。")
         deactivate_material_item(self.connection, item_id, actor=actor, commit=False)

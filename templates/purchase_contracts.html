@@ -101,6 +101,9 @@
                   来源报价 {{ contract_draft.source_quote_no }} · 中文版 · {{ contract_draft.currency }} ·
                   {% if contract_draft.price_basis == "tax" %}含税价{% elif contract_draft.price_basis == "net" %}不含税价{% else %}按原报价口径{% endif %}
                 </p>
+                {% if contract_rows|selectattr("original_unit_price", "defined")|list %}
+                  <p class="contract-source-summary">部分原报价已四舍五入到 4 位小数，请核对明细中的单价。</p>
+                {% endif %}
               {% endif %}
             </div>
             <button class="linear-button primary" type="submit" data-purchase-submit-button>生成 PDF</button>
@@ -156,7 +159,7 @@
                     <th>产品名称</th>
                     <th>适用车型</th>
                     <th>数量</th>
-                    <th>单价{% if is_sales %}（{{ contract_draft.currency }}）{% endif %}</th>
+                    <th title="单价最多保留 4 位小数">单价{% if is_sales %}（{{ contract_draft.currency }}）{% endif %}</th>
                     <th>金额</th>
                     <th>备注</th>
                     <th>交期</th>
@@ -179,7 +182,10 @@
                       <td><input name="product_name[]" value="{{ row.product_name }}" data-purchase-name {% if is_sales and contract_draft.source_quote_no %}readonly{% endif %}></td>
                       <td><input name="models[]" value="{{ row.models }}" data-purchase-models {% if is_sales and contract_draft.source_quote_no %}readonly{% endif %}></td>
                       <td><input name="quantity[]" value="{{ row.quantity }}" inputmode="decimal" {% if loop.first %}required{% endif %}></td>
-                      <td><input name="unit_price[]" value="{{ row.unit_price }}" inputmode="decimal" {% if is_sales and contract_draft.source_quote_no %}readonly{% endif %} {% if loop.first %}required{% endif %}></td>
+                      <td>
+                        <input name="unit_price[]" value="{{ row.unit_price }}" inputmode="decimal" {% if is_sales and contract_draft.source_quote_no %}readonly{% endif %} {% if loop.first %}required{% endif %}>
+                        {% if row.get("original_unit_price") %}<small>原价 {{ row.original_unit_price }}</small>{% endif %}
+                      </td>
                       <td class="purchase-amount-cell" data-purchase-amount></td>
                       <td><input name="item_note[]" value="{{ row.note }}" {% if is_sales and contract_draft.source_quote_no %}readonly{% endif %}></td>
                       <td><input name="delivery_date[]" value="{{ row.delivery_date }}"></td>

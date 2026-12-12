@@ -6,6 +6,9 @@
 {% block page_class %}shell wide app-surface{% endblock %}
 {% block page_head %}<link rel="stylesheet" href="{{ url_for('static', filename='pages/product_sync.css', v=static_version('pages/product_sync.css')) }}">{% endblock %}
 {% block page_content %}
+{% if 'quotes' in datasets %}
+<p class="note">同步报价前，请先将接收端升级到支持报价重号分配的版本。旧版接收端可能把同号的不同报价合在一起。</p>
+{% endif %}
 <section class="sync-panel-grid">
   <form action="{{ url_for('export_business_data_sync') }}" method="post" class="sync-panel sync-export-panel">
     {{ csrf_field() }}
@@ -16,8 +19,8 @@
         {% for key, value in datasets.items() if key not in ('bom_parts','bom_links','bom_source_aliases','bom_removed_links','bom_removed_sources') %}
           <label class="sync-option"><input type="checkbox" name="dataset" value="{{ key }}" checked><span><strong>{{ value[2] }}</strong><small>{{ '明细金额、修改记录及参考资料' if key == 'costing' else ('物料档案、装配关系和历史来源' if key == 'materials' else value[0]) }}</small></span></label>
         {% endfor %}
-        <label class="sync-option"><input type="checkbox" name="include_drawings" value="1"><span><strong>产品图纸</strong><small>随产品目录打包 data/drawings</small></span></label>
-        <label class="sync-option"><input type="checkbox" name="include_images" value="1"><span><strong>产品图片</strong><small>仅打包已引用大图，导入端生成缩略图</small></span></label>
+        {% if 'products' in datasets and can("view_product_drawings") %}<label class="sync-option"><input type="checkbox" name="include_drawings" value="1"><span><strong>产品图纸</strong><small>随产品目录打包 data/drawings</small></span></label>{% endif %}
+        {% if 'products' in datasets %}<label class="sync-option"><input type="checkbox" name="include_images" value="1"><span><strong>产品图片</strong><small>仅打包已引用大图，导入端生成缩略图</small></span></label>{% endif %}
         <label class="sync-option"><input type="checkbox" name="include_material_drawings" value="1"><span><strong>物料图纸</strong><small>随材料明细打包 data/material_drawings</small></span></label>
       </div>
     </div>
@@ -42,7 +45,7 @@
     {% for key in date_datasets if key in datasets %}
       <label class="sync-option"><input type="checkbox" name="dataset" value="{{ key }}" checked><span>{{ datasets[key][2] }}</span></label>
     {% endfor %}
-    <label class="sync-option"><input type="checkbox" name="include_images" value="1"><span>附带包内启用产品图片</span></label>
+    {% if 'products' in datasets %}<label class="sync-option"><input type="checkbox" name="include_images" value="1"><span>附带包内启用产品图片</span></label>{% endif %}
   </div>
   <div class="sync-panel-foot"><p>材料、BOM、成本、开发单和图纸可通过上方完整数据包导出。</p><button class="linear-button primary" type="submit">导出日期变更包</button></div>
 </form>
@@ -56,7 +59,7 @@
   {{ csrf_field() }}
   <input type="hidden" name="package_path" value="{{ preview.package_path }}">
   <input type="hidden" name="preview_token" value="{{ preview.token }}">
-  {% if preview.media.drawings %}<label class="sync-compact-check"><input type="checkbox" name="include_drawings" value="1"><span>导入包内产品图纸</span></label>{% endif %}
+  {% if preview.media.drawings and can("view_product_drawings") %}<label class="sync-compact-check"><input type="checkbox" name="include_drawings" value="1"><span>导入包内产品图纸</span></label>{% endif %}
   {% if preview.media.product_images %}<label class="sync-compact-check"><input type="checkbox" name="include_images" value="1"><span>导入包内产品图片</span></label>{% endif %}
   {% if preview.media.material_drawings %}<label class="sync-compact-check"><input type="checkbox" name="include_material_drawings" value="1"><span>导入包内物料图纸</span></label>{% endif %}
   {% if preview.summary.products and preview.summary.products.counts.local_only %}<label class="sync-compact-check"><input type="checkbox" name="deactivate_local_only" value="1"><span>停用包内不存在的本机产品</span></label>{% endif %}
@@ -67,6 +70,9 @@
     <div>
       <h2>导入预览</h2>
       {% if preview.date_changes %}<p>按日期导出 · {{ preview.date_changes.start }} 至 {{ preview.date_changes.end }}</p>{% endif %}
+      {% if preview.summary.quotes and preview.summary.quotes.legacy_date_warning %}
+        <p><strong>旧版日期包缺少同批报价明细摘要。</strong>同一张报价分多次导出且明细没有重叠时，可能被拆成多张。建议改用完整报价包，或升级发送端后重新导出。</p>
+      {% endif %}
       {% if can_import %}<p>确认后导入标为“新增”和“更新”的记录。{% if preview.summary.development %}开发单差异按整单确认，仅导入所选开发单的文件，保留已有历史修订。{% endif %}</p>
       {% else %}<p>本账号可比较此数据包。确认导入需要维护权限（{{ import_denied_labels|join('、') }}）。</p>{% endif %}
     </div>
@@ -81,6 +87,25 @@
     </div>{% endif %}
   </section>
 
+  {% if preview.summary.quotes and preview.summary.quotes.number_changes %}
+    <section class="import-preview-dataset">
+      <h3 class="import-preview-dataset-title">报价单号对照（{{ preview.summary.quotes.number_changes|length }}）</h3>
+      <p class="note">本机原单号保持不变。确认导入后，同一批次的报价明细使用同一个本机单号。</p>
+      <div class="workspace-table-wrap">
+        <table class="workspace-table">
+          <thead><tr><th scope="col">数据包单号</th><th scope="col">导入后单号</th><th scope="col">包内明细</th><th scope="col">处理</th></tr></thead>
+          <tbody>
+            {% for item in preview.summary.quotes.number_changes %}
+              <tr>
+                <td>{{ item.original or '旧版未编号' }}</td><td><strong>{{ item.target }}</strong></td><td>{{ item.count }} 行</td>
+                <td>{% if not item.original %}无原始批次，逐行分配单号{% elif item.reused %}同一批次，沿用本机单号{% else %}单号已占用，整单分配新号{% endif %}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  {% endif %}
   {% if preview.deletions %}
     <section class="import-preview-dataset">
       <h3 class="import-preview-dataset-title">待确认删除（{{ preview.deletions|length }}）</h3>

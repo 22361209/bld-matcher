@@ -417,7 +417,7 @@ class CustomerProductRouteTest(unittest.TestCase):
         self.assertIn("指定版本不存在", payload["error"])
 
     def test_import_catalog_drawing_fetch_json(self) -> None:
-        app = self._route_app({"edit_customers"})
+        app = self._route_app({"edit_customers", "view_product_drawings"})
         calls = []
 
         def import_catalog_drawing(*args, **kwargs):
@@ -437,7 +437,7 @@ class CustomerProductRouteTest(unittest.TestCase):
         self.assertEqual(kwargs["actor"], "tester")
 
     def test_import_catalog_drawing_missing_returns_json_400(self) -> None:
-        app = self._route_app({"edit_customers"})
+        app = self._route_app({"edit_customers", "view_product_drawings"})
 
         def import_catalog_drawing(*args, **kwargs):
             raise CustomerProductValidationError(
@@ -454,7 +454,7 @@ class CustomerProductRouteTest(unittest.TestCase):
         self.assertIn("无法引入", response.get_json()["error"])
 
     def test_versions_json_structure(self) -> None:
-        app = self._route_app({"view_customers"})
+        app = self._route_app({"view_customers", "view_product_drawings"})
         product = _product(
             drawings=(_slot("bld"),),
             catalog=CatalogProductInfo(bld_no="K8053", item_name="支架总成", has_drawing=True),
@@ -603,7 +603,7 @@ class CustomerProductsTabRenderTest(unittest.TestCase):
             ),
         )
         html = self._render(
-            {"view_customers", "edit_customers", "delete_customers"},
+            {"view_customers", "edit_customers", "delete_customers", "view_product_drawings"},
             customer_products=[product],
             quoted_options=[SimpleNamespace(bld_no="K8053", customer_product_code="CUST-001")],
         )
@@ -640,6 +640,13 @@ class CustomerProductsTabRenderTest(unittest.TestCase):
         self.assertIn("报价记录中的图纸关联也会一并清除", html)
         self.assertIn('value="K8053" data-code="CUST-001"', html)
         self.assertIn('data-catalog-has-drawing="true"', html)
+
+    def test_customer_editor_without_catalog_drawing_permission_cannot_import(self) -> None:
+        product = _product(catalog=CatalogProductInfo(bld_no="K8053", item_name="支架总成", has_drawing=True))
+        html = self._render({"view_customers", "edit_customers"}, customer_products=[product])
+        self.assertNotIn("data-import-url=", html)
+        self.assertNotIn("data-drawing-import-catalog", html)
+        self.assertNotIn('data-catalog-has-drawing="true"', html)
 
     def test_products_tab_hides_edit_controls_for_viewer(self) -> None:
         product = _product(drawings=(_slot("bld"),))

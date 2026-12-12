@@ -13,9 +13,9 @@ from app.config import DATA_DIR
 from app.helpers import user_file_label, user_output_dir, user_upload_dir, user_upload_path
 from app.locks import ImportLockError, import_lock
 from app.modules.costing.domain import CostingValidationError
-from app.security import actor_name, permission_required
+from app.security import actor_name, can, permission_required
 
-from .access import can_access_package, costing_access, development_access, permitted_datasets, permitted_deletions
+from .access import can_access_package, catalog_access, costing_access, development_access, permitted_datasets, permitted_deletions
 from ._schema import DATE_DATASETS, DELETION_PERMISSIONS
 from .infrastructure import DATASETS, PACKAGE_SUFFIX, BusinessSyncRepository
 from .service import BusinessSyncService
@@ -35,6 +35,8 @@ def _service(*, write: bool = False) -> BusinessSyncService:
             development_file_dir=DATA_DIR / "development_files",
             allow_development=development_access(write=write),
             allow_costing=costing_access(write=write),
+            allow_catalog_prices=catalog_access(write=write),
+            allow_drawings=can("view_product_drawings"),
         )
     )
 
@@ -87,6 +89,8 @@ def register(app) -> None:
     @permission_required("sync_product_data")
     def export_business_data_sync():
         selected = _selected()
+        if request.form.get("include_drawings") == "1" and not can("view_product_drawings"):
+            abort(403)
         if not set(selected).issubset(permitted_datasets()):
             abort(403)
         if not selected:
@@ -151,6 +155,8 @@ def register(app) -> None:
     @app.post("/business-data-sync/apply")
     @permission_required("sync_product_data")
     def apply_business_data_sync():
+        if request.form.get("include_drawings") == "1" and not can("view_product_drawings"):
+            abort(403)
         path = _uploaded_path()
         if path is None:
             flash("数据包路径无效，请重新上传预览。", "error")

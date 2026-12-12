@@ -137,10 +137,11 @@ class TestWebProductImportAndSync(WebAppTestBase):
         self.addCleanup(self.cleanup_products, "K-OPTREG-%")
         self.addCleanup(self.cleanup_option_values, "OPTREG%")
         self.login()
-        for _ in range(2):
+        for attempt in range(2):
             saved = self.client.post(
                 "/products/save",
                 data={
+                    "revision": self.product_revision("K-OPTREG-001") if attempt else "",
                     "bld_no": "K-OPTREG-001",
                     "series": "optreg brand\noptreg second",
                     "item": "Optreg Arm",

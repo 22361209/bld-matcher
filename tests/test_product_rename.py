@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import sqlite3
 import unittest
+from io import BytesIO
+from unittest.mock import patch
 
 from PIL import Image
+from werkzeug.datastructures import FileStorage
 
 from tests.web_app_test_base import WebAppTestBase
 
@@ -157,7 +161,7 @@ class ProductRenameTests(WebAppTestBase):
 
         response = self.client.post(
             "/products/K-RENAME-OLD/rename",
-            data={"new_bld_no": "K-RENAME-NEW"},
+            data={"new_bld_no": "K-RENAME-NEW", "revision": self.edit_revision("/products/K-RENAME-OLD/rename")},
             follow_redirects=False,
         )
         self.assertEqual(response.status_code, 302)
@@ -183,7 +187,27 @@ class ProductRenameTests(WebAppTestBase):
                 "SELECT * FROM audit_logs WHERE action = ? AND target_key = ?",
                 ("产品型号迁移", "K-RENAME-NEW"),
             ).fetchone()
+            quote = conn.execute("SELECT id, version FROM quote_records WHERE bld_no='K-RENAME-NEW'").fetchone()
         self.assertIsNotNone(audit)
+        self.assertEqual(quote["version"], 2)
+        deleted = self.client.post(f"/quotes/{quote['id']}/delete", data={"version": "1"},
+                                   headers={"Accept": "application/json"})
+        self.assertEqual(deleted.status_code, 409)
+
+    def test_stale_rename_does_not_move_the_latest_media(self):
+        self.login()
+        code = "K-STALE-RENAME"
+        self._insert_product(code)
+        path = f"/products/{code}/rename"
+        version = self.edit_revision(path)
+        self._insert_product(code, image=True)
+        for revision in (version, ""):
+            result = self.client.post(path, data={"revision": revision, "new_bld_no": "K-OUTDATED"},
+                                      headers={"Accept": "application/json"})
+            self.assertEqual(result.status_code, 409)
+        self.assertTrue(self._bld_exists(code))
+        self.assertTrue((self.root / "data/product_images/K-STALE-RENAME.png").exists())
+        self.assertFalse(self._bld_exists("K-OUTDATED"))
 
     def test_editor_cannot_access_rename(self):
         self._create_editor("editor-rename-deny")
@@ -210,12 +234,81 @@ class ProductRenameTests(WebAppTestBase):
 
         response = self.client.post(
             "/products/K-RENAME-SOURCE/rename",
-            data={"new_bld_no": "K-RENAME-TARGET"},
+            data={"new_bld_no": "K-RENAME-TARGET", "revision": self.edit_revision("/products/K-RENAME-SOURCE/rename")},
             follow_redirects=False,
         )
         self.assertEqual(response.status_code, 302)
         self.assertTrue(self._bld_exists("K-RENAME-SOURCE"))
         self.assertTrue(self._bld_exists("K-RENAME-TARGET"))
+
+    def _competing_service(self):
+        from app.modules.products.repository import SQLiteProductUnitOfWork
+        from app.modules.products.service import ProductService
+
+        def connect(path):
+            conn = self.web.connect(path)
+            conn.execute("PRAGMA busy_timeout=0")
+            return conn
+
+        return ProductService(
+            lambda: SQLiteProductUnitOfWork(self.web.DB_PATH, connection_factory=connect),
+            lambda: None, lambda: {},
+        )
+
+    def test_rename_cannot_move_files_before_failed_edit_restores_them(self):
+        from app.modules.products.factory import get_product_service
+
+        service = get_product_service()
+        rival = self._competing_service()
+        old, new = "RENAME-DURING-EDIT", "RENAMED-AFTER-EDIT"
+        self._insert_product(old, image=True)
+        product_id = self._product_id(old)
+        original = FileStorage(stream=BytesIO(b"%PDF-original"), filename="original.pdf")
+        service.save_drawing(product_id, original, actor="tester")
+        backup = self.root / "before-edit-rename.sqlite3"
+
+        # A competing writer must stop before the backup and file moves, not just
+        # at the final SQL update. A zero timeout lets us check without sleeps.
+        with service.unit_of_work_factory() as edit:
+            pending = FileStorage(stream=BytesIO(b"%PDF-pending"), filename="pending.pdf")
+            edit.repository.save_drawing(product_id, pending, actor="tester")
+            edit.repository.delete_image(product_id, 1, actor="tester")
+            with self.assertRaisesRegex(sqlite3.OperationalError, "locked"):
+                rival.rename_bld_no(old, new, actor="tester", backup_path=backup)
+            self.assertFalse(backup.exists())
+            # No commit, so both the pending PDF and the image deletion roll back.
+
+        rival.rename_bld_no(old, new, actor="tester", backup_path=backup)
+        updated = service.get(product_id)
+        self.assertEqual(updated.bld_no, new)
+        self.assertEqual(updated.drawing_original_name, "original.pdf")
+        self.assertEqual((self.root / "data" / updated.drawing_path).read_bytes(), b"%PDF-original")
+        self.assertTrue((self.root / "data/product_images" / f"{new}_1.png").is_file())
+
+    def test_failed_rename_holds_writer_until_original_files_are_restored(self):
+        from app.modules.products.factory import get_product_service
+        from app.modules.products.repository_media_transactions import ProductRenameMediaTransaction
+
+        service = get_product_service()
+        rival = self._competing_service()
+        old, new = "RENAME-FAIL", "RENAME-DISCARD"
+        self._insert_product(old, image=True, drawing=True)
+        product_id = self._product_id(old)
+        rollback = ProductRenameMediaTransaction.rollback
+
+        def interleave(transaction):
+            with self.assertRaisesRegex(sqlite3.OperationalError, "locked"):
+                rival.delete_drawing(product_id, actor="tester")
+            rollback(transaction)
+
+        with patch.object(ProductRenameMediaTransaction, "rollback", interleave), patch(
+            "app.modules.products.repository_writes.rename_persisted_bld_no", side_effect=RuntimeError("rename failed"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "rename failed"):
+                service.rename_bld_no(old, new, actor="tester", backup_path=self.root / "rename-fail.sqlite3")
+        self.assertEqual(service.get(product_id).bld_no, old)
+        self.assertTrue((self.root / "data/product_images" / f"{old}.png").is_file())
+        self.assertEqual((self.root / "data/drawings/pdf" / f"{old}.pdf").read_bytes(), b"%PDF-1.4 test")
 
     def test_rename_form_link_visible_to_admin_only(self):
         self.login()

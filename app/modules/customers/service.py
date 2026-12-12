@@ -17,6 +17,7 @@ from .domain import (
     clean_customer_name,
     clean_customer_status,
     clean_single_line,
+    contacts_version,
 )
 
 
@@ -31,7 +32,7 @@ class CustomerBusinessReader:
     def quote_history(self, customer_id: int, customer_name: str, *, limit: int = 50) -> list[CustomerQuoteSummary]:
         return []
 
-    def rename_customer_references(self, customer_id: int, old_name: str, new_name: str) -> int:
+    def rename_customer_references(self, customer_id: int, old_name: str, new_name: str, *, transaction: object) -> int:
         return 0
 
 
@@ -49,6 +50,21 @@ def customer_sync_id(name: str) -> str:
 
 def _bounded_filter_text(value: object, *, limit: int) -> str:
     return " ".join(str(value or "").split())[:limit]
+
+
+def _require_version(current: str, expected: str | None) -> None:
+    if expected is not None and current != expected:
+        raise CustomerValidationError(
+            "customer.version_conflict", "客户资料已变化或表单版本已失效，请刷新后核对最新资料。"
+        )
+
+
+def _lock_for_edit(connection: Any, customer_id: int, expected_version: str | None) -> Customer:
+    customer = repository.lock_customer(connection, customer_id)
+    if customer is None:
+        raise CustomerValidationError("customer.not_found", "客户不存在。")
+    _require_version(customer.edit_version, expected_version)
+    return customer
 
 
 class CustomerService:
@@ -145,6 +161,7 @@ class CustomerService:
             "customer": customer,
             "summary": summary,
             "contacts": contacts,
+            "contacts_version": contacts_version(customer, contacts),
             "quotes": self.business_reader.quote_history(customer.id, customer.name) if include_business else [],
             "contracts": self.contract_reader.documents(customer.id, customer.name) if include_business else [],
         }
@@ -163,12 +180,12 @@ class CustomerService:
             connection.commit()
             return customer
 
-    def update_owner(self, customer_id: int, owner_username: object, *, actor: str) -> Customer:
+    def update_owner(
+        self, customer_id: int, owner_username: object, *, actor: str, expected_version: str | None = None
+    ) -> Customer:
         normalized_owner = clean_single_line(owner_username, limit=120)
         with self.connection_factory() as connection:
-            customer = repository.get_customer(connection, customer_id)
-            if customer is None:
-                raise CustomerValidationError("customer.not_found", "客户不存在。")
+            customer = _lock_for_edit(connection, customer_id, expected_version)
             if (
                 normalized_owner != customer.owner_username
                 and normalized_owner
@@ -195,7 +212,9 @@ class CustomerService:
             assert updated is not None
         return updated
 
-    def rename(self, customer_id: int, name: object, *, reason: object, actor: str) -> Customer:
+    def rename(
+        self, customer_id: int, name: object, *, reason: object, actor: str, expected_version: str | None = None
+    ) -> Customer:
         normalized_name = clean_customer_name(name)
         normalized_reason = self._change_reason(reason)
         if not normalized_name:
@@ -203,15 +222,16 @@ class CustomerService:
         if len(normalized_name) > 200:
             raise CustomerValidationError("customer.name_too_long", "客户名称不能超过 200 个字符。")
         with self.connection_factory() as connection:
-            customer = repository.get_customer(connection, customer_id)
-            if customer is None:
-                raise CustomerValidationError("customer.not_found", "客户不存在。")
+            customer = _lock_for_edit(connection, customer_id, expected_version)
             if normalized_name == customer.name:
                 raise CustomerValidationError("customer.identity_unchanged", "客户名称未发生变化。")
             existing = repository.find_by_name(connection, normalized_name)
             if existing and existing.id != customer.id:
                 raise CustomerValidationError("customer.duplicate", f"客户 {normalized_name} 已存在。")
             repository.update_customer_name(connection, customer.id, name=normalized_name)
+            self.business_reader.rename_customer_references(
+                customer.id, customer.name, normalized_name, transaction=connection
+            )
             log_event(
                 connection,
                 "变更客户名称",
@@ -223,30 +243,15 @@ class CustomerService:
             connection.commit()
             updated = repository.get_customer(connection, customer.id)
             assert updated is not None
-        try:
-            self.business_reader.rename_customer_references(customer.id, customer.name, normalized_name)
-        except Exception:
-            with self.connection_factory() as connection:
-                repository.update_customer_name(connection, customer.id, name=customer.name)
-                log_event(
-                    connection,
-                    "客户名称变更回滚",
-                    "customer",
-                    customer.name,
-                    f"历史报价名称同步失败，客户名称已恢复；原变更原因：{normalized_reason}",
-                    actor=actor,
-                )
-                connection.commit()
-            raise
         return updated
 
-    def update_code(self, customer_id: int, code: object, *, reason: object, actor: str) -> Customer:
+    def update_code(
+        self, customer_id: int, code: object, *, reason: object, actor: str, expected_version: str | None = None
+    ) -> Customer:
         normalized_code = clean_single_line(code, limit=80)
         normalized_reason = self._change_reason(reason)
         with self.connection_factory() as connection:
-            customer = repository.get_customer(connection, customer_id)
-            if customer is None:
-                raise CustomerValidationError("customer.not_found", "客户不存在。")
+            customer = _lock_for_edit(connection, customer_id, expected_version)
             if normalized_code == customer.code:
                 raise CustomerValidationError("customer.identity_unchanged", "客户编号未发生变化。")
             if normalized_code:
@@ -274,12 +279,12 @@ class CustomerService:
             raise CustomerValidationError("customer.change_reason_required", "请填写变更原因。")
         return reason
 
-    def set_status(self, customer_id: int, status: object, *, actor: str) -> Customer:
+    def set_status(
+        self, customer_id: int, status: object, *, actor: str, expected_version: str | None = None
+    ) -> Customer:
         normalized = clean_customer_status(status)
         with self.connection_factory() as connection:
-            customer = repository.get_customer(connection, customer_id)
-            if customer is None:
-                raise CustomerValidationError("customer.not_found", "客户不存在。")
+            customer = _lock_for_edit(connection, customer_id, expected_version)
             if customer.status != normalized:
                 repository.set_customer_status(connection, customer.id, status=normalized)
                 action = "启用客户" if normalized == "active" else "停用客户"
@@ -296,6 +301,7 @@ class CustomerService:
         *,
         actor: str,
         contact_id: int | None = None,
+        expected_version: str | None = None,
     ) -> CustomerContact:
         name = clean_single_line(data.get("name"), limit=120)
         if not name:
@@ -309,10 +315,9 @@ class CustomerService:
             raise CustomerValidationError("customer.contact_email_invalid", "联系人邮箱格式无效。")
         is_primary = str(data.get("is_primary") or "").lower() in {"1", "true", "on", "yes"}
         with self.connection_factory() as connection:
-            customer = repository.get_customer(connection, customer_id)
-            if customer is None:
-                raise CustomerValidationError("customer.not_found", "客户不存在。")
+            customer = _lock_for_edit(connection, customer_id, None)
             contacts = repository.list_contacts(connection, customer_id)
+            _require_version(contacts_version(customer, contacts), expected_version)
             existing = repository.get_contact(connection, customer_id, contact_id) if contact_id else None
             if contact_id and existing is None:
                 raise CustomerValidationError("customer.contact_not_found", "联系人不存在。")
@@ -363,11 +368,13 @@ class CustomerService:
             connection.commit()
             return normalized_contact
 
-    def delete_contact(self, customer_id: int, contact_id: int, *, actor: str) -> CustomerContact:
+    def delete_contact(
+        self, customer_id: int, contact_id: int, *, actor: str, expected_version: str | None = None
+    ) -> CustomerContact:
         with self.connection_factory() as connection:
-            customer = repository.get_customer(connection, customer_id)
-            if customer is None:
-                raise CustomerValidationError("customer.not_found", "客户不存在。")
+            customer = _lock_for_edit(connection, customer_id, None)
+            contacts = repository.list_contacts(connection, customer_id)
+            _require_version(contacts_version(customer, contacts), expected_version)
             contact = repository.get_contact(connection, customer_id, contact_id)
             if contact is None:
                 raise CustomerValidationError("customer.contact_not_found", "联系人不存在。")

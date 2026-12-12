@@ -19,6 +19,7 @@ from .document_values import (
     _contract_line_amount,
     _contract_total_amount,
     _parse_decimal,
+    _parse_unit_price,
     _rmb_upper,
     _text,
 )
@@ -102,7 +103,7 @@ def purchase_contract_from_form(form: Any) -> dict[str, Any]:
         if not code:
             raise ValueError(f"{row_label}型号不能为空。")
         quantity = _parse_decimal(quantity_text, f"{row_label}数量", positive=True)
-        unit_price = _parse_decimal(price_text, f"{row_label}单价")
+        unit_price = _parse_unit_price(price_text, f"{row_label}单价")
         amount = _contract_line_amount(quantity, unit_price, row_label)
         total_quantity += quantity
         total = _contract_total_amount(total, amount)
@@ -249,7 +250,7 @@ def sales_contract_from_form(
         if not source_controlled and not code:
             raise ValueError(f"{row_label}型号不能为空。")
         quantity = _parse_decimal(quantity_text, f"{row_label}数量", positive=True)
-        unit_price = Decimal("0") if source_controlled else _parse_decimal(price_text, f"{row_label}单价")
+        unit_price = Decimal("0") if source_controlled else _parse_unit_price(price_text, f"{row_label}单价")
         amount = _contract_line_amount(quantity, unit_price, row_label)
         total_quantity += quantity
         total = _contract_total_amount(total, amount)

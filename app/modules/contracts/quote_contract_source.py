@@ -10,7 +10,7 @@ from .document_values import (
     MONEY_QUANT,
     _contract_line_amount,
     _contract_total_amount,
-    _parse_decimal,
+    _parse_unit_price,
     _rmb_upper,
 )
 from .ports import QuoteSalesContractSourcePort, QuoteSelectionTokenPort
@@ -185,7 +185,7 @@ class QuoteContractSource:
             if not isinstance(posted, Mapping) or not isinstance(source, Mapping):
                 raise ValueError(ROWS_CHANGED)
             quantity = cast(Decimal, posted["quantity"])
-            unit_price = _parse_decimal(source.get("unit_price"), "来源报价价格")
+            unit_price = _parse_unit_price(source.get("unit_price"), f"第 {index} 行来源报价单价")
             amount = _contract_line_amount(quantity, unit_price, f"第 {index} 行")
             total = _contract_total_amount(total, amount)
             total_quantity += quantity
@@ -237,6 +237,11 @@ class QuoteContractSource:
                     "product_name": str(item.get("product_name") or ""),
                     "models": str(item.get("models") or ""),
                     "unit_price": str(item.get("unit_price") or ""),
+                    **(
+                        {"original_unit_price": str(item["original_unit_price"])}
+                        if item.get("original_unit_price")
+                        else {}
+                    ),
                     "price_kind": str(item.get("price_kind") or ""),
                     "remark": str(item.get("note") or ""),
                 }

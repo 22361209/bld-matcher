@@ -6,6 +6,7 @@ from typing import cast
 from flask import Response, abort, flash, redirect, render_template, request, send_file, url_for
 
 from app.drawings import product_drawing_path
+from app.platform.record_revision import EditConflict
 from app.modules.products.factory import get_product_service
 from app.modules.products.service import ProductNotFoundError
 from app.product_media import resolve_product_image_path, resolve_product_image_thumb_path
@@ -58,11 +59,13 @@ def register(app) -> None:
             product = get_product_service().save_drawing(
                 product_id,
                 file,
-                actor=actor_name(),
+                actor=actor_name(), expected_revision=request.form.get("revision", ""),
             ).web_payload()
         except ProductNotFoundError:
             flash("产品不存在。", "error")
             return redirect(url_for("products") + "#products-results")
+        except EditConflict:
+            raise
         except ValueError as exc:
             flash(f"图纸上传失败：{exc}", "error")
             return redirect(url_for("products") + "#products-results")
@@ -108,7 +111,9 @@ def register(app) -> None:
         embedded = request.form.get("embedded") == "1"
         target = _media_delete_target(product_id, embedded=embedded)
         try:
-            get_product_service().delete_image(product_id, slot, actor=actor_name())
+            get_product_service().delete_image(product_id, slot, actor=actor_name(), expected_revision=request.form.get("revision", ""))
+        except EditConflict:
+            raise
         except LookupError:
             flash("产品不存在。", "error")
             return redirect(target)
@@ -127,7 +132,9 @@ def register(app) -> None:
         embedded = request.form.get("embedded") == "1"
         target = _media_delete_target(product_id, embedded=embedded)
         try:
-            get_product_service().delete_drawing(product_id, actor=actor_name())
+            get_product_service().delete_drawing(product_id, actor=actor_name(), expected_revision=request.form.get("revision", ""))
+        except EditConflict:
+            raise
         except LookupError:
             flash("产品不存在。", "error")
             return redirect(target)

@@ -1,0 +1,245 @@
+from __future__ import annotations
+
+import io
+import json
+import re
+from unittest.mock import patch
+
+import xlrd
+import xlwt
+from openpyxl import Workbook, load_workbook
+
+from tests.web_app_test_base import WebAppTestBase
+
+
+class TestInquiryQuotePrices(WebAppTestBase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        from app.modules.customers.factory import get_customer_service
+        from app.modules.products.factory import get_product_service
+        from app.modules.quotes.factory import get_quote_service
+
+        get_customer_service().create("报价确认客户", actor="tester")
+        cls.quotes = get_quote_service()
+        for code, price in [("KWQ01", "80"), ("KWQ02", "88"), ("KWQ03", "80.19")]:
+            get_product_service().save({
+                "bld_no": code, "oe_no_1": "OE-" + code, "price_cny": price, "active": "1",
+            }, actor="tester")
+
+    def upload(self, rows, *, suffix="xlsx"):
+        self.login()
+        source = io.BytesIO()
+        values = [["客户编码", "参考号"], *rows]
+        if suffix == "xls":
+            book = xlwt.Workbook()
+            sheet = book.add_sheet("询价")
+            for i, row in enumerate(values):
+                for j, cell in enumerate(row):
+                    sheet.write(i, j, cell)
+        else:
+            book = Workbook()
+            for row in values:
+                book.active.append(row)
+        book.save(source)
+        source.seek(0)
+        filename = "询价." + suffix
+        page = self.client.post("/match", data={"inquiry": (source, filename)})
+        self.assertEqual(page.status_code, 200)
+        html = page.get_data(as_text=True)
+        selection = {
+            "upload_path": re.search(r'name="upload_path" value="([^"]+)"', html).group(1),
+            "original_filename": filename,
+            "output_name": re.search(r'name="output_name" value="([^"]+)"', html).group(1),
+            "match_columns": ["1"],
+            "customer_code_column": "0",
+        }
+        result = self.client.post("/match/column", data=selection)
+        self.assertEqual(result.status_code, 200)
+        self.assertIn('id="inquiry-quote-prices"', result.get_data(as_text=True))
+        return {**selection, "customer_name": "报价确认客户", "price_mode": "tax"}
+
+    def write(self, form, *, choices=None, status=200):
+        data = dict(form)
+        if choices is not None:
+            data["quote_price_choices"] = json.dumps(choices)
+        response = self.client.post("/match/write-quotes", data=data, headers={"Accept": "application/json"})
+        self.assertEqual(response.status_code, status, response.get_data(as_text=True))
+        return response.get_json()
+
+    def attachment(self, receipt):
+        with self.client.get(receipt["download_url"]) as response:
+            self.assertEqual(response.status_code, 200)
+            data = response.get_data()
+        if receipt["download_filename"].endswith(".xls"):
+            sheet = xlrd.open_workbook(file_contents=data).sheet_by_index(0)
+            return [sheet.row_values(row) for row in range(1, sheet.nrows)]
+        book = load_workbook(io.BytesIO(data), data_only=True)
+        try:
+            return list(book.active.values)[1:]
+        finally:
+            book.close()
+
+    def state(self):
+        outputs = {path for path in (self.root / "outputs").rglob("*") if path.is_file()}
+        return self.quotes.stats().total, outputs
+
+    def test_different_choices_per_group_preserve_rows_and_product_corrections(self):
+        form = self.upload([
+            ["A", "OE-KWQ01"], ["A", "OE-KWQ02"], ["A", "OE-KWQ01"],
+            ["B", "OE-KWQ01"], ["B", "OE-KWQ01"], ["B", "OE-KWQ01"],
+            ["B", "OE-KWQ02"], ["B", "unmatched-oe"],
+        ])
+        form["inquiry_adjustments"] = json.dumps({
+            "sheet:1:row:3": {"expected_bld_no": "KWQ02", "target_bld_no": "KWQ01", "tax_price": "90.35"},
+            "sheet:1:row:6": {"expected_bld_no": "KWQ01", "tax_price": "0"},
+        })
+        before = self.state()
+        groups = self.write(form, status=409)["price_conflicts"]
+        self.assertEqual(self.state(), before)
+        self.assertEqual([group["customer_product_code"] for group in groups], ["A", "B"])
+        self.assertEqual(groups[0]["options"][0]["sources"], ["sheet:1:row:2", "sheet:1:row:4"])
+        self.assertEqual(groups[0]["options"][1]["label"], "含税单价 90.35")
+        choices = {groups[0]["key"]: groups[0]["options"][1]["value"], groups[1]["key"]: "all"}
+        receipt = self.write(form, choices=choices)
+        self.assertEqual((receipt["written"], receipt["skipped"]), (4, 1))
+        records = self.quotes.records_by_quote_no(receipt["quote_no"])
+        self.assertCountEqual([(r.customer_product_code, r.bld_no, r.tax_price) for r in records], [
+            ("A", "KWQ01", 90.35), ("B", "KWQ01", 80), ("B", "KWQ01", 0), ("B", "KWQ02", 88),
+        ])
+        rows = self.attachment(receipt)
+        self.assertEqual([r[3] for r in rows], [90.35, 90.35, 90.35, 80, 0, 80, 88, None])
+        self.assertIn("KWQ02 → KWQ01", rows[1][-1])
+
+    def test_deduplicate_by_exported_price_after_net_rounding(self):
+        form = self.upload([["C", "OE-KWQ01"], ["C", "OE-KWQ01"]])
+        form.update(price_mode="net", inquiry_adjustments=json.dumps({
+            "sheet:1:row:3": {"expected_bld_no": "KWQ01", "tax_price": "80.01"},
+        }))
+        receipt = self.write(form)
+        self.assertEqual(receipt["written"], 1)
+        record, = self.quotes.records_by_quote_no(receipt["quote_no"])
+        self.assertIsNone(record.tax_price)
+        self.assertEqual(record.net_price, 73)
+        self.assertEqual([row[3] for row in self.attachment(receipt)], [73, 73])
+
+    def test_xls_usd_choice_with_blank_customer_code_hides_tax_price_note(self):
+        form = self.upload([["", "OE-KWQ01"], ["", "OE-KWQ01"]], suffix="xls")
+        form.update(price_mode="usd", exchange_rate="7.2", inquiry_adjustments=json.dumps({
+            "sheet:1:row:3": {"expected_bld_no": "KWQ01", "tax_price": "90"},
+        }))
+        group, = self.write(form, status=409)["price_conflicts"]
+        self.assertEqual(group["customer_product_code"], "")
+        self.assertEqual(group["options"][0]["label"], "美金价 10.10")
+        receipt = self.write(form, choices={group["key"]: group["options"][0]["value"]})
+        record, = self.quotes.records_by_quote_no(receipt["quote_no"])
+        self.assertEqual((record.tax_price, record.currency), (10.1, "USD"))
+        rows = self.attachment(receipt)
+        self.assertEqual([row[3] for row in rows], [10.1, 10.1])
+        self.assertNotIn("80.00", str(rows))
+        self.assertNotIn("90.00", str(rows))
+        self.assertNotIn("含税单价", str(rows))
+
+    def test_half_up_price_matches_api_export_and_persisted_quote(self):
+        form = self.upload([["A", "OE-KWQ03"]])
+        form.update(price_mode="usd", exchange_rate="7.2")
+        receipt = self.write(form)
+        record, = self.quotes.records_by_quote_no(receipt["quote_no"])
+        self.assertEqual((record.tax_price, record.currency), (10.13, "USD"))
+        self.assertEqual(self.attachment(receipt)[0][3], 10.13)
+        token = self.create_internal_api_token()
+        auth = {"Authorization": f"Bearer {token}"}
+        payload = {"numbers": ["OE-KWQ03"], "price_mode": "usd", "exchange_rate": 7.2}
+        legacy = self.client.post("/api/internal/inquiry/numbers", json=payload, headers=auth)
+        self.assertEqual(legacy.status_code, 200)
+        self.assertEqual(legacy.get_json()["rows"][0]["export_price"], 10.13)
+        exported = self.client.post(
+            "/api/v1/inquiries/export", json={**payload, "source_name": "half-up"},
+            headers={**auth, "Idempotency-Key": "usd-half-up-export"},
+        )
+        self.assertEqual(exported.status_code, 201)
+        data = exported.get_json()["data"]
+        self.assertEqual(data["rows"][0]["export_price"], 10.13)
+        with self.client.get(data["artifact"]["download_url"], headers=auth) as response:
+            self.assertEqual(response.status_code, 200)
+            book = load_workbook(io.BytesIO(response.get_data()), data_only=True)
+            self.assertEqual(book.active.cell(2, 3).value, 10.13)
+            book.close()
+
+    def test_exchange_rate_errors_do_not_create_quotes_or_exports(self):
+        form = self.upload([["A", "OE-KWQ03"]])
+        token = self.create_internal_api_token()
+        auth = {"Authorization": f"Bearer {token}"}
+        before = self.state()
+        for index, rate in enumerate(("", "NaN", "Infinity", "-Infinity", "1e999", "1e-999", "abc", 0, -1, True)):
+            with self.subTest(rate=rate):
+                options = {"price_mode": "usd", "exchange_rate": rate}
+                rejected = self.write({**form, **options}, status=400)
+                self.assertIn("汇率", rejected["error"])
+                download = self.client.post("/match/download", data={**form, **options},
+                                            headers={"Accept": "application/json"})
+                self.assertEqual(download.status_code, 400)
+                payload = {**options, "numbers": ["OE-KWQ03"]}
+                legacy = self.client.post("/api/internal/inquiry/analyze", json=payload, headers=auth)
+                self.assertEqual(legacy.status_code, 400)
+                modern = self.client.post("/api/v1/inquiries/analyze", json=payload,
+                                          headers={**auth, "Idempotency-Key": f"rate-validation-{index}"})
+                self.assertEqual(modern.status_code, 422)
+        self.assertEqual(self.state(), before)
+
+    def test_invalid_partial_or_stale_choices_never_publish_files_or_quotes(self):
+        form = self.upload([[code, "OE-KWQ01"] for code in ("C", "C", "D", "D")])
+        adjustments = {key: {"expected_bld_no": "KWQ01", "tax_price": "90"}
+                       for key in ("sheet:1:row:3", "sheet:1:row:5")}
+        form["inquiry_adjustments"] = json.dumps(adjustments)
+        before = self.state()
+        a, b = self.write(form, status=409)["price_conflicts"]
+        self.write(form, choices={a["key"]: "all"}, status=409)
+        self.write(form, choices={a["key"]: "999.99", b["key"]: "all"}, status=409)
+        self.write(form, choices={a["key"]: "sheet:1:row:5", b["key"]: "all"}, status=409)
+        self.write(form, choices=[a["key"]], status=400)
+        adjustments["sheet:1:row:3"]["tax_price"] = "92"
+        form["inquiry_adjustments"] = json.dumps(adjustments)
+        stale = {a["key"]: "all", b["key"]: "all"}
+        new_a, _ = self.write(form, choices=stale, status=409)["price_conflicts"]
+        self.assertNotEqual(a["key"], new_a["key"])
+        form.pop("inquiry_adjustments")
+        self.write(form, choices=stale, status=400)
+        self.assertEqual(self.state(), before)
+
+    def test_invalid_second_quote_rolls_back_the_batch_and_removes_attachment(self):
+        from app.modules.inquiry import download_web
+        from app.modules.quotes.domain import QuoteValidationError
+
+        form = self.upload([["A", "OE-KWQ01"], ["B", "OE-KWQ02"]])
+        before = self.state()
+        error = QuoteValidationError("quote.product_unknown", "产品已停用")
+        with patch.object(download_web, "get_quote_service", return_value=self.quotes), \
+                patch.object(self.quotes, "_validate_product", side_effect=[None, error]):
+            failure = self.write(form, status=400)
+        self.assertIn("产品已停用", failure["error"])
+        self.assertEqual(self.state(), before)
+
+    def test_price_changes_during_attachment_generation_abort_the_write(self):
+        from app.modules.inquiry import download_web
+
+        form = self.upload([["A", "OE-KWQ01"], ["A", "OE-KWQ01"]])
+        form["inquiry_adjustments"] = json.dumps({
+            "sheet:1:row:3": {"expected_bld_no": "KWQ01", "tax_price": "95"},
+        })
+        group, = self.write(form, status=409)["price_conflicts"]
+        before = self.state()
+        service = download_web.get_inquiry_service()
+        analyze = service.analyze_workbook
+
+        def change_catalog_price(*args, **kwargs):
+            summary = analyze(*args, **kwargs)
+            if kwargs["adjustments"]["sheet:1:row:3"].tax_price == 80:
+                summary["rows"][0]["price_cny"] = 81
+            return summary
+
+        with patch.object(download_web, "get_inquiry_service", return_value=service), \
+                patch.object(service, "analyze_workbook", side_effect=change_catalog_price):
+            failure = self.write(form, choices={group["key"]: "sheet:1:row:2"}, status=400)
+        self.assertIn("单价已变化", failure["error"])
+        self.assertEqual(self.state(), before)

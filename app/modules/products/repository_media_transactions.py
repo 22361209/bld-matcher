@@ -1,13 +1,9 @@
 from __future__ import annotations
 
-import shutil
 import sqlite3
-import tempfile
 from pathlib import Path
-from uuid import uuid4
 
 from app.config import (
-    DATA_DIR,
     DRAWING_ARCHIVE_DIR,
     DRAWING_PDF_DIR,
     PRODUCT_IMAGE_ARCHIVE_DIR,
@@ -16,118 +12,11 @@ from app.config import (
 from app.drawings import drawing_storage_name, product_drawing_path, safe_filename_part
 from app.product_media import (
     PRODUCT_IMAGE_DATA_PREFIX,
-    PRODUCT_IMAGE_OUTPUT_SUFFIX,
     image_slot_field,
     product_image_storage_name,
     product_image_thumb_path,
     resolve_product_image_path,
 )
-
-
-class NewProductMediaTransaction:
-    """Restore any media side effects when creating a copied product fails."""
-
-    def __init__(
-        self,
-        *,
-        source: sqlite3.Row,
-        target: sqlite3.Row,
-        image_files: list[tuple[int, object]] | None,
-        drawing_file: object | None,
-    ) -> None:
-        self.source = source
-        self.target = target
-        self.image_files = image_files or []
-        self.drawing_file = drawing_file
-        self.backup_dir: Path | None = None
-        self.file_changes: list[tuple[Path, Path | None]] = []
-        self.directory_changes: list[tuple[Path, Path | None]] = []
-
-    @staticmethod
-    def _atomic_copy(source: Path, target: Path) -> None:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        temporary = target.with_name(f".{target.name}.{uuid4().hex}.rollback")
-        try:
-            shutil.copy2(source, temporary)
-            temporary.replace(target)
-        finally:
-            temporary.unlink(missing_ok=True)
-
-    def _image_targets(self) -> set[Path]:
-        targets: set[Path] = set()
-        target_bld_no = self.target["bld_no"]
-
-        def add_image_target(slot: int) -> None:
-            path = PRODUCT_IMAGE_DIR / product_image_storage_name(target_bld_no, PRODUCT_IMAGE_OUTPUT_SUFFIX, slot)
-            targets.add(path)
-            thumbnail = product_image_thumb_path(path.name)
-            if thumbnail is not None:
-                targets.add(thumbnail)
-
-        for slot in range(1, 6):
-            field = image_slot_field(slot)
-            reference = str(self.source[field] or "") if field in self.source.keys() else ""
-            source_path = resolve_product_image_path(reference.rsplit("/", 1)[-1])
-            if source_path is not None:
-                add_image_target(slot)
-        for slot, file in self.image_files:
-            if Path(str(getattr(file, "filename", "") or "")).suffix:
-                add_image_target(slot)
-        return targets
-
-    def begin(self) -> None:
-        backup_root = DATA_DIR / "local-backups"
-        backup_root.mkdir(parents=True, exist_ok=True)
-        self.backup_dir = Path(tempfile.mkdtemp(prefix="copy-product-media-", dir=backup_root))
-        try:
-            targets = self._image_targets()
-            if product_drawing_path(self.source) is not None or self.drawing_file is not None:
-                targets.add(DRAWING_PDF_DIR / drawing_storage_name(self.target["bld_no"]))
-            for index, path in enumerate(sorted(targets)):
-                backup = self.backup_dir / "files" / str(index) if path.exists() else None
-                if backup is not None:
-                    self._atomic_copy(path, backup)
-                self.file_changes.append((path, backup))
-
-            safe_bld_no = safe_filename_part(self.target["bld_no"], "product")
-            for name, path in (
-                ("product-images", PRODUCT_IMAGE_ARCHIVE_DIR / safe_bld_no),
-                ("drawings", DRAWING_ARCHIVE_DIR / safe_bld_no),
-            ):
-                backup = self.backup_dir / "archives" / name if path.exists() else None
-                if backup is not None:
-                    shutil.copytree(path, backup)
-                self.directory_changes.append((path, backup))
-        except Exception:
-            self.finalize()
-            raise
-
-    def rollback(self) -> None:
-        errors: list[str] = []
-        for path, backup in reversed(self.file_changes):
-            try:
-                if backup is not None and backup.exists():
-                    self._atomic_copy(backup, path)
-                else:
-                    path.unlink(missing_ok=True)
-            except OSError:
-                errors.append(path.name)
-        for path, backup in reversed(self.directory_changes):
-            try:
-                if path.exists():
-                    shutil.rmtree(path)
-                if backup is not None and backup.exists():
-                    shutil.copytree(backup, path)
-            except OSError:
-                errors.append(path.name)
-        if errors:
-            raise RuntimeError(f"复制产品媒体回滚失败：{', '.join(errors)}")
-        self.finalize()
-
-    def finalize(self) -> None:
-        if self.backup_dir is not None:
-            shutil.rmtree(self.backup_dir, ignore_errors=True)
-            self.backup_dir = None
 
 
 class ProductRenameMediaTransaction:

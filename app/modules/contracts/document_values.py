@@ -4,6 +4,7 @@ from decimal import Decimal, DecimalException, InvalidOperation, ROUND_HALF_UP, 
 
 
 MONEY_QUANT = Decimal("0.01")
+UNIT_PRICE_QUANT = Decimal("0.0001")
 MAX_DECIMAL_ADJUSTED_EXPONENT = 12
 MAX_CONTRACT_AMOUNT = Decimal("999999999999999.99")
 
@@ -14,6 +15,18 @@ def _text(value: object) -> str:
 
 def _money(value: Decimal) -> str:
     return f"{value.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP):,.2f}"
+
+
+def _parse_unit_price(value: object, label: str) -> Decimal:
+    price = _parse_decimal(value, label)
+    contract_price = price.quantize(UNIT_PRICE_QUANT, rounding=ROUND_HALF_UP)
+    if price != contract_price:
+        raise ValueError(f"{label}最多保留 4 位小数。")
+    return contract_price or Decimal("0")
+
+
+def _unit_price(value: Decimal) -> str:
+    return f"{value:,.4f}".rstrip("0").rstrip(".")
 
 
 def _quantity(value: Decimal) -> str:
@@ -56,15 +69,15 @@ def _rmb_upper(value: Decimal) -> str:
         parts = []
         section_index = 0
         zero_pending = False
-        while yuan:
-            section = yuan % 10000
+        remaining = yuan
+        while remaining:
+            remaining, section = divmod(remaining, 10000)
             if section:
-                prefix = digits[0] if zero_pending and parts else ""
-                parts.append(prefix + section_to_upper(section) + sections[section_index])
+                separator = digits[0] if zero_pending else ""
+                parts.append(section_to_upper(section) + sections[section_index] + separator)
                 zero_pending = section < 1000
             elif parts:
                 zero_pending = True
-            yuan //= 10000
             section_index += 1
         yuan_text = "".join(reversed(parts)) + "元"
     jiao, fen = divmod(fraction, 10)
@@ -115,7 +128,7 @@ def _parse_decimal(
     positive: bool = False,
     allow_zero: bool = True,
 ) -> Decimal:
-    text = _text(value)
+    text = "" if value is None else str(value).strip()
     if not text:
         raise ValueError(f"{label}不能为空。")
     try:

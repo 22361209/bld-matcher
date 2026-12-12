@@ -96,6 +96,24 @@ def _upload(name: str, payload: bytes, content_type: str) -> FileStorage:
     return FileStorage(stream=io.BytesIO(payload), filename=name, content_type=content_type)
 
 
+def test_stale_product_edits_and_deletes_are_rejected_before_any_file_moves(product_env) -> None:
+    service, _database, storage, _history = product_env
+    product = service.create(1, "K8053", actor="creator")
+    updated = service.update(1, product.id, "CURRENT", actor="editor", expected_version=product.edit_version)
+    for version in ("", product.edit_version):
+        with pytest.raises(CustomerProductValidationError, match="已变化"):
+            service.update(1, product.id, "STALE", actor="other", expected_version=version)
+    with_drawing = service.upload_version(
+        1, product.id, "customer", [_upload("drawing.pdf", PDF_PAYLOAD, "application/pdf")], actor="editor",
+    )
+    with pytest.raises(CustomerProductValidationError, match="已变化"):
+        service.delete(1, product.id, actor="other", expected_version=updated.edit_version)
+    retained = service.get(1, product.id)
+    assert retained.customer_product_code == "CURRENT"
+    assert retained.edit_version == with_drawing.edit_version
+    assert (storage / retained.slot("customer").current_file.storage_path).read_bytes() == PDF_PAYLOAD
+
+
 def test_create_requires_quoted_bld_no_and_defaults_from_history(product_env) -> None:
     service, database_path, _storage_root, quote_history = product_env
 

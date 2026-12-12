@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -74,6 +75,18 @@ class RuntimeHealthService:
             connection.close()
         ready = all(bool(item.get("ok")) for item in checks.values())
         return ReadinessReport(ready=ready, checks=checks)
+
+    def inspect_restored_files(self, root: Path) -> dict[str, object]:
+        """Inspect only a verified disposable restore. Never use the live service database."""
+        from .restore_inspection import inspect_files
+
+        if (root.name != "restored" or not root.parent.name.startswith("bld-restore-")
+                or self.database_path != root / "data/products.sqlite3"
+                or self.database_path.resolve(strict=True) != self.database_path
+                or self.database_path.stat().st_nlink != 1):
+            raise ValueError("Expected a private restored database")
+        with closing(self._read_only_connection()) as connection:
+            return inspect_files(connection, root)
 
     def _read_only_connection(self) -> sqlite3.Connection:
         uri = self.database_path.resolve().as_uri() + "?mode=ro"

@@ -115,9 +115,9 @@ class MaterialService:
             unit_of_work.commit()
         return item_id
 
-    def deactivate_item(self, item_id: int, *, actor: str) -> None:
+    def deactivate_item(self, item_id: int, *, actor: str, expected_revision: str | None = None) -> None:
         with self.unit_of_work_factory() as unit_of_work:
-            unit_of_work.repository.deactivate(item_id, actor=actor)
+            unit_of_work.repository.deactivate(item_id, actor=actor, expected_revision=expected_revision)
             unit_of_work.commit()
 
     def create_template(self) -> Path:

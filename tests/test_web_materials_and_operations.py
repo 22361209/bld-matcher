@@ -425,7 +425,7 @@ class TestWebMaterialsAndOperations(WebAppTestBase):
         html = self.client.get("/materials/items/history?q=M-SCRAP").get_data(as_text=True)
         self.assertIn('data-col="scrap-weight">1.2569</td>', html)
         self.assertIn('data-col="scrap-percent">56.95</td>', html)
-        self.client.post("/materials/items/save", data={**form, "id": item_id, "net_weight": ""})
+        self.client.post("/materials/items/save", data={**form, "id": item_id, "net_weight": "", "revision": self.edit_revision(f"/materials/items/{item_id}/edit")})
         html = self.client.get("/materials/items/history?q=M-SCRAP").get_data(as_text=True)
         self.assertIn('data-col="net-weight">—</td>', html)
         self.assertIn('data-col="scrap-weight">—</td>', html)
@@ -617,6 +617,7 @@ class TestWebMaterialsAndOperations(WebAppTestBase):
                 "053_material_bom_parent_model",
                 "054_material_plate_codes",
                 "055_business_date_changes",
+                "056_catalog_price_permissions",
             ],
         )
 

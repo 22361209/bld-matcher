@@ -294,7 +294,7 @@ if (typeof document !== "undefined" && document.body?.dataset.page === "customer
     }
     if (setCurrentButton) setCurrentButton.hidden = !version || version.is_current;
     if (importButton) {
-      importButton.hidden = drawingState.kind !== "bld";
+      importButton.hidden = drawingState.kind !== "bld" || !drawingState.importUrl;
       importButton.disabled = !drawingState.catalogHasDrawing;
       importButton.title = drawingState.catalogHasDrawing
         ? "将产品目录图纸引入为新的 BLD 图纸版本"
@@ -508,6 +508,8 @@ if (typeof document !== "undefined" && document.body?.dataset.page === "customer
     const editButton = event.target.closest("[data-open-customer-product-edit]");
     if (editButton && editForm instanceof HTMLFormElement) {
       editForm.action = editButton.dataset.updateUrl || "";
+      editForm.querySelector('[name="version"]').value = editButton.dataset.version || "";
+      editForm.querySelector("[data-version-feedback]")?.remove();
       const bldField = editForm.querySelector("[data-customer-product-edit-bld]");
       const codeField = editForm.querySelector("[data-customer-product-edit-code]");
       const nameField = editForm.querySelector("[data-customer-product-edit-name]");

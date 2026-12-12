@@ -403,6 +403,20 @@ class TestWebApi(WebAppTestBase):
         self.assertFalse(rejected_payload["ok"])
         self.assertIn("file_path 不在允许读取范围内", rejected_payload["error"])
 
+    def test_all_inquiry_endpoints_require_run_scope_before_reading_payload(self):
+        token = self.create_internal_api_token(scopes=["products:read"], name="Catalog only")
+        for route in ("internal/inquiry/numbers", "internal/inquiry/file", "internal/inquiry/analyze",
+                      "v1/inquiries/analyze", "v1/inquiries/export"):
+            with self.subTest(route=route):
+                response = self.client.post(f"/api/{route}", json={}, headers={"Authorization": f"Bearer {token}"})
+                self.assertEqual(response.status_code, 403)
+                error = response.get_json()["error"]
+                if route.startswith("internal"):
+                    self.assertFalse(response.get_json()["ok"])
+                    self.assertIn("inquiries:run", error)
+                else:
+                    self.assertEqual(error["code"], "auth.insufficient_scope")
+
     def test_internal_api_requires_api_key(self):
         response = self.client.post(
             "/api/internal/inquiry/numbers",
@@ -601,6 +615,35 @@ class TestWebApi(WebAppTestBase):
         self.assertTrue(Path(stored["storage_path"]).resolve().is_relative_to((self.root / "outputs").resolve()))
         self.assertEqual(len(stored["sha256"]), 64)
         self.assertEqual(audit["actor"], "WorkBuddy Inquiry V1")
+
+    def test_duplicate_price_revision_is_rejected_even_with_a_frozen_clock(self):
+        from datetime import datetime
+        from unittest.mock import patch
+        from app.modules.products.persistence import upsert_product
+
+        code = "PRICE-REVISION-CLOCK"
+        key = self.create_internal_api_token(scopes=["products:read", "products:write"])
+        headers = {"Authorization": f"Bearer {key}"}
+
+        class FixedClock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return cls(2026, 12, 12, 12, 30, 30)
+
+        with patch("app.platform.record_revision.datetime", FixedClock):
+            with self.web.connect(self.web.DB_PATH) as conn:
+                upsert_product(conn, {"bld_no": code, "price_cny": "75"}, actor="tester")
+            product = self.client.get("/api/v1/products/search", query_string={"bld": code},
+                                      headers=headers).get_json()["data"]["products"][0]
+            url = f"/api/v1/products/{product['id']}/price"
+            for price, expected in ((88, 200), (93, 412)):
+                result = self.client.post(url, headers={**headers, "Idempotency-Key": f"clock-test-{price}"},
+                                          json={"price_cny": price, "expected_updated_at": product["updated_at"]})
+                self.assertEqual(result.status_code, expected)
+            saved = self.client.get("/api/v1/products/search", query_string={"bld": code},
+                                    headers=headers).get_json()["data"]["products"][0]
+            self.assertEqual(saved["price_cny"], 88)
+            self.assertNotEqual(saved["updated_at"], product["updated_at"])
 
     def test_product_price_v1_requires_write_scope_and_prevents_stale_updates(self):
         from app.modules.products.persistence import upsert_product

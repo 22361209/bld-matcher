@@ -319,6 +319,28 @@ test("account preview applies every prerequisite when granting or denying a cost
 });
 
 
+test("granting catalog price edits implies viewing unless the account denies view", () => {
+  const harness = buildAccountHarness();
+  const [view, edit] = harness.rows;
+  view.row.dataset.permission = "view_catalog_prices";
+  edit.row.dataset.permission = "edit_catalog_prices";
+  edit.row.dataset.requires = "view_catalog_prices";
+  const allowEdit = edit.radios.find((radio) => radio.value === "allow");
+  allowEdit.checked = true;
+  harness.accountForm.dispatch("change", { target: allowEdit });
+  assert.equal(view.finalResult.dataset.state, "allow");
+  assert.equal(edit.finalResult.dataset.state, "allow");
+  const denyView = view.radios.find((radio) => radio.value === "deny");
+  denyView.checked = true;
+  harness.accountForm.dispatch("change", { target: denyView });
+  assert.equal(view.finalResult.dataset.state, "deny");
+  assert.equal(edit.finalResult.dataset.state, "deny");
+  harness.resetButton.dispatch("click");
+  assert.equal(view.finalResult.dataset.state, "deny");
+  assert.equal(edit.finalResult.dataset.state, "deny");
+});
+
+
 test("role permission summary counts checkbox changes", () => {
   const checkboxes = [true, false, true].map((checked) => new HTMLInputElement({
     type: "checkbox",
@@ -343,6 +365,17 @@ test("role permission summary counts checkbox changes", () => {
   checkboxes[0].checked = false;
   roleForm.dispatch("change", { target: checkboxes[0] });
   assert.equal(count.textContent, "2");
+
+  const [view, edit] = checkboxes;
+  view.value = "view_catalog_prices";
+  edit.value = "edit_catalog_prices";
+  roleForm.dispatch("change", { target: edit });
+  assert.equal(view.checked, true);
+  assert.equal(count.textContent, "3");
+  view.checked = false;
+  roleForm.dispatch("change", { target: view });
+  assert.equal(edit.checked, false);
+  assert.equal(count.textContent, "1");
 });
 
 

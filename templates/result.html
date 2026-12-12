@@ -3,7 +3,7 @@
 {% set can_regenerate_download = upload_path is defined and upload_path %}
 {% set selected_match_columns = match_columns if match_columns is defined else ([match_column] if match_column is defined and match_column|string != "" else []) %}
 {% set has_manual_match_column = selected_match_columns|length > 0 %}
-{% set can_view_product_price = can_any("add_customer_prices", "edit_customer_prices", "delete_customer_prices") %}
+{% set can_view_product_price = can("view_catalog_prices") %}
 {% set show_price_column = can_view_product_price %}
 {% set source_sheets = summary.source_sheets|default([]) %}
 {% set source_columns = source_sheets|map(attribute='columns')|sum(start=[]) %}
@@ -67,13 +67,15 @@
             {% endif %}
             {% if output_pending %}
               <button class="linear-button primary" type="button" data-open-download-modal>下载 Excel</button>
-              <form data-inquiry-drawings action="{{ url_for('download_match_drawings') }}" method="post" class="inline-form" data-submit-wait data-submit-wait-text="正在打包图纸..." data-submit-wait-button-text="打包中..." data-submit-wait-reset="6000">
-                {{ csrf_field() }}
-                <input type="hidden" name="upload_path" value="{{ upload_path }}">
-                <input type="hidden" name="original_filename" value="{{ original_filename }}">
-                {{ workbook_selection_fields() }}
-                <button class="linear-button subtle" type="submit">下载图纸包</button>
-              </form>
+              {% if can("view_product_drawings") %}
+                <form data-inquiry-drawings action="{{ url_for('download_match_drawings') }}" method="post" class="inline-form" data-submit-wait data-submit-wait-text="正在打包图纸..." data-submit-wait-button-text="打包中..." data-submit-wait-reset="6000">
+                  {{ csrf_field() }}
+                  <input type="hidden" name="upload_path" value="{{ upload_path }}">
+                  <input type="hidden" name="original_filename" value="{{ original_filename }}">
+                  {{ workbook_selection_fields() }}
+                  <button class="linear-button subtle" type="submit">下载图纸包</button>
+                </form>
+              {% endif %}
               {% if has_manual_match_column %}
                 <form action="{{ url_for('back_to_match_column') }}" method="post" class="inline-form">
                   {{ csrf_field() }}
@@ -94,7 +96,7 @@
               {% else %}
                 <a class="linear-button primary" href="{{ url_for('download', name=download_name(output_path)) }}" download="{{ output_path.name }}">下载 Excel</a>
               {% endif %}
-              {% if upload_path %}
+              {% if upload_path and can("view_product_drawings") %}
                 <form data-inquiry-drawings action="{{ url_for('download_match_drawings') }}" method="post" class="inline-form" data-submit-wait data-submit-wait-text="正在打包图纸..." data-submit-wait-button-text="打包中..." data-submit-wait-reset="6000">
                   {{ csrf_field() }}
                   <input type="hidden" name="upload_path" value="{{ upload_path }}">
@@ -187,7 +189,7 @@
             <h2 id="download-excel-title">下载 Excel</h2>
             <p>选择这次导出的单价方式。</p>
           </div>
-          <form id="inquiry-download-options-form" action="{{ url_for('download_match_result') }}" method="post" class="download-options-form" data-inquiry-download-form{% if can("add_customer_prices") %} data-quotes-url="{{ url_for('quote_web.quotes') }}"{% endif %}>
+          <form id="inquiry-download-options-form" action="{{ url_for('download_match_result') }}" method="post" class="download-options-form" data-inquiry-download-form{% if can_view_product_price and can("add_customer_prices") %} data-quotes-url="{{ url_for('quote_web.quotes') }}"{% endif %}>
             {{ csrf_field() }}
             <input type="hidden" name="upload_path" value="{{ upload_path }}">
             <input type="hidden" name="original_filename" value="{{ original_filename }}">
@@ -213,7 +215,7 @@
               <span>汇率</span>
               <input name="exchange_rate" type="number" step="0.0001" min="0.0001" placeholder="例如 7.20" data-exchange-rate>
             </label>
-            {% if can("add_customer_prices") %}
+            {% if can_view_product_price and can("add_customer_prices") %}
               <label>
                 <span>客户名称（必填）</span>
                 <span class="combobox" data-combobox="customer" data-lookup-url="{{ url_for('customer_lookup') }}" {% if can("add_customers") %}data-can-create="1" data-create-url="{{ url_for('save_customer') }}"{% endif %}>
@@ -224,14 +226,14 @@
                 <span>备注（可选）</span>
                 <input name="remark" placeholder="写入本次所有报价记录">
               </label>
-              <p class="note">报价按所选单价方式写入。取消浏览器下载后，已写入的报价仍会保留。</p>
+              <p class="note">同一 BLD 和客户编码的相同单价只写一条，不同单价需先确认。取消下载后仍保留已写入的报价。</p>
             {% endif %}
             <p class="submit-wait-message" data-submit-wait-message aria-live="polite"></p>
             <a data-generated-excel-link hidden>重新下载本次 Excel</a>
-            {% if can("add_customer_prices") %}<p data-quote-recovery hidden></p>{% endif %}
-            <div class="download-modal-actions{% if can("add_customer_prices") %} inquiry-download-modal-actions{% endif %}">
+            {% if can_view_product_price and can("add_customer_prices") %}<p data-quote-recovery hidden></p>{% endif %}
+            <div class="download-modal-actions{% if can_view_product_price and can("add_customer_prices") %} inquiry-download-modal-actions{% endif %}">
               <button class="download-cancel-button" type="button" data-close-download-modal>取消</button>
-              {% if can("add_customer_prices") %}
+              {% if can_view_product_price and can("add_customer_prices") %}
                 <button class="download-cancel-button" type="submit" data-download-only-submit>仅下载 Excel</button>
                 <button class="download-confirm-button" type="submit" formaction="{{ url_for('write_match_quotes') }}" data-write-quotes-submit>写入报价并下载</button>
               {% else %}
@@ -241,6 +243,20 @@
           </form>
         </div>
       </div>
+      {% if can("add_customer_prices") and can_view_product_price %}
+        <dialog class="dialog-panel inquiry-source-dialog" id="inquiry-quote-prices" aria-labelledby="quote-prices-title">
+          <form method="dialog">
+            <div class="dialog-header"><h2 id="quote-prices-title">确认不同单价</h2></div>
+            <p data-quote-price-message></p>
+            <p class="note">选择一个单价时，附件中该组的所有报价行都会改为所选单价。全部保留时，附件保留各行单价，每种单价写一条报价。</p>
+            <div class="inquiry-source-options" data-quote-price-groups></div>
+            <div class="form-actions">
+              <button class="linear-button subtle" type="submit" value="cancel" formnovalidate>返回核对</button>
+              <button class="linear-button primary" type="submit" value="confirm">确认写入并下载</button>
+            </div>
+          </form>
+        </dialog>
+      {% endif %}
     {% endif %}
 {% if can("manage_aliases") %}
       <div class="map-oe-modal" id="map-oe-modal" aria-hidden="true">

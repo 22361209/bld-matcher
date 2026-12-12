@@ -58,9 +58,9 @@ class TubeService:
             for tolerance, count in sorted(grouped.items())
         ]
 
-    def get_item(self, item_id: int) -> dict[str, object] | None:
+    def get_item(self, item_id: int, *, for_edit: bool = False) -> dict[str, object] | None:
         with self.unit_of_work_factory() as unit_of_work:
-            return unit_of_work.repository.get(item_id)
+            return unit_of_work.repository.get(item_id, for_edit=for_edit)
 
     def bom_catalog(self):
         with self.unit_of_work_factory() as work:
@@ -89,9 +89,9 @@ class TubeService:
                                    "spec": row["spec_text"], "gross_weight": format(weight, "f")})
         return candidates
 
-    def save(self, data: Mapping[str, object], *, actor: str) -> int:
+    def save(self, data: Mapping[str, object], *, actor: str, expected_revision: str | None = None) -> int:
         with self.unit_of_work_factory() as unit_of_work:
-            item_id = unit_of_work.repository.save(data, actor=actor)
+            item_id = unit_of_work.repository.save(data, actor=actor, expected_revision=expected_revision)
             unit_of_work.commit()
             return item_id
 

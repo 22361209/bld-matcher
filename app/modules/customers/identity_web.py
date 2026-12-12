@@ -18,14 +18,16 @@ def _overview_url(customer_id: int) -> str:
 
 
 def _success(customer: Customer, message: str):
+    flash(message, "success")
     if wants_json_response():
         return jsonify({"ok": True, "customer": {"id": customer.id, "name": customer.name}})
-    flash(message, "success")
     return redirect(_overview_url(customer.id))
 
 
 def _failure(customer_id: int, prefix: str, error: Exception):
     if wants_json_response():
+        if isinstance(error, CustomerValidationError) and error.code == "customer.version_conflict":
+            return jsonify({"ok": False, "error": error.message}), 409
         message = error.message if isinstance(error, CustomerValidationError) else "客户资料更新失败，请稍后重试。"
         return jsonify({"ok": False, "error": message}), 400 if isinstance(error, CustomerValidationError) else 500
     if isinstance(error, CustomerValidationError):
@@ -43,6 +45,7 @@ def register(app) -> None:
             customer = get_customer_service().update_owner(
                 customer_id,
                 request.form.get("owner_username", ""),
+                expected_version=request.form.get("version", ""),
                 actor=actor_name(),
             )
         except CustomerValidationError as exc:
@@ -59,6 +62,7 @@ def register(app) -> None:
             customer = get_customer_service().rename(
                 customer_id,
                 request.form.get("name", ""),
+                expected_version=request.form.get("version", ""),
                 reason=request.form.get("reason", ""),
                 actor=actor_name(),
             )
@@ -76,6 +80,7 @@ def register(app) -> None:
             customer = get_customer_service().update_code(
                 customer_id,
                 request.form.get("code", ""),
+                expected_version=request.form.get("version", ""),
                 reason=request.form.get("reason", ""),
                 actor=actor_name(),
             )

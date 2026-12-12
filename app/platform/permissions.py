@@ -27,6 +27,11 @@ PERMISSION_DEFINITIONS: tuple[PermissionDefinition, ...] = (
     ),
     PermissionDefinition("view_logs", "查看操作日志", "查看操作日志和系统更新记录。", "系统与审计"),
     PermissionDefinition("view_products", "查看产品目录", "查看产品目录、产品详情和产品图片。", "产品目录"),
+    PermissionDefinition("view_catalog_prices", "查看产品目录单价", "在产品目录、询价、合同选品及导出中查看目录单价。", "产品目录"),
+    PermissionDefinition(
+        "edit_catalog_prices", "修改产品目录单价", "可在产品维护、目录导入或询价改价时修改目录单价，自动包含查看单价。", "产品目录",
+        requires=("view_catalog_prices",),
+    ),
     PermissionDefinition("view_product_drawings", "查看产品图纸", "查看、预览和下载产品 PDF 图纸。", "产品目录"),
     PermissionDefinition("import_catalog", "导入产品目录", "下载目录模板并预览、确认目录导入。", "产品目录"),
     PermissionDefinition("export_catalog", "导出产品目录", "按当前筛选条件导出完整产品目录。", "产品目录"),
@@ -70,16 +75,16 @@ PERMISSION_DEFINITIONS: tuple[PermissionDefinition, ...] = (
     PermissionDefinition(
         "add_customer_prices",
         "新增报价",
-        "新增、导入报价并从询价结果写入报价；新增时可关联客户产品图纸版本，同时参与控制产品目录单价的可见性。",
+        "新增、导入报价并从询价结果写入报价；新增时可关联客户产品图纸版本。",
         "询价、客户与报价",
     ),
     PermissionDefinition(
         "edit_customer_prices",
         "修正报价",
-        "修正已有报价、调整询价结果报价并维护报价行关联图纸；同时参与控制产品目录单价的可见性。",
+        "修正已有报价、调整询价结果报价并维护报价行关联图纸。",
         "询价、客户与报价",
     ),
-    PermissionDefinition("delete_customer_prices", "删除报价", "删除报价记录；同时参与控制产品目录单价的可见性。", "询价、客户与报价"),
+    PermissionDefinition("delete_customer_prices", "删除报价", "删除报价记录。", "询价、客户与报价"),
     PermissionDefinition("view_contracts", "查看合同", "查看采购、销售合同记录并下载合同文档。", "合同与生产"),
     PermissionDefinition("generate_contract", "生成合同", "生成采购、销售合同。", "合同与生产"),
     PermissionDefinition("generate_material_sheet", "生成生产料单", "查询并生成生产料单。", "合同与生产"),
@@ -110,7 +115,7 @@ PERMISSION_DEFINITIONS: tuple[PermissionDefinition, ...] = (
     PermissionDefinition(
         "sync_product_data",
         "业务数据同步",
-        "导入、导出跨设备业务数据，可携带产品图纸、产品图片和物料图纸。开发资料和成本核算另按各自的查看与维护权限控制。",
+        "导入、导出跨设备业务数据，可携带产品图纸、产品图片和物料图纸。目录单价、产品图纸、开发资料和成本核算另按相应权限控制。",
         "数据管理",
     ),
 )
@@ -184,6 +189,8 @@ def effective_permissions(
         for permission, effect in overrides.items()
         if effect == "allow" and permission in ASSIGNABLE_PERMISSION_KEYS
     )
+    if "edit_catalog_prices" in allowed and overrides.get("edit_catalog_prices") != "deny":
+        allowed.add("view_catalog_prices")
     allowed.difference_update(
         permission
         for permission, effect in overrides.items()

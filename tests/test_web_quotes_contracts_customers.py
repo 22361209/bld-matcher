@@ -121,7 +121,7 @@ class TestWebQuotesContractsCustomers(WebAppTestBase):
         saved = self.client.post(
             "/products/save",
             data={
-                "bld_no": "K-PRICE-VIS-001",
+                "revision": self.product_revision("K-PRICE-VIS-001"), "bld_no": "K-PRICE-VIS-001",
                 "series": "TEST",
                 "item": "Price Vis Arm Renamed",
                 "active": "1",
@@ -556,7 +556,7 @@ class TestWebQuotesContractsCustomers(WebAppTestBase):
 
         with self.web.connect(self.web.DB_PATH) as conn:
             latest_record = conn.execute(
-                "SELECT id FROM quote_records WHERE customer_name = ? AND bld_no = ? ORDER BY quote_date DESC, id DESC",
+                "SELECT id, version FROM quote_records WHERE customer_name = ? AND bld_no = ? ORDER BY quote_date DESC, id DESC",
                 ("博世", "K48620"),
             ).fetchone()
             first_record = conn.execute(
@@ -573,6 +573,7 @@ class TestWebQuotesContractsCustomers(WebAppTestBase):
         response = self.client.post(
             f"/quotes/{quote_id}/edit",
             data={
+                "version": latest_record["version"],
                 "customer_name": "博世",
                 "bld_no": "K48620",
                 "customer_product_code": "BOSCH-K48620",
@@ -607,6 +608,7 @@ class TestWebQuotesContractsCustomers(WebAppTestBase):
         response = self.client.post(
             f"/quotes/{quote_id}/edit",
             data={
+                "version": revised["version"],
                 "customer_name": "博世",
                 "bld_no": "K48620",
                 "tax_price": "5.65",
@@ -642,7 +644,9 @@ class TestWebQuotesContractsCustomers(WebAppTestBase):
         self.assertEqual(refreshed_payload["net_price"], None)
         self.assertEqual(refreshed_payload["remark"], "")
 
-        response = self.client.post(f"/quotes/{quote_id}/delete", follow_redirects=False)
+        response = self.client.post(
+            f"/quotes/{quote_id}/delete", data={"version": refreshed_payload["version"]}, follow_redirects=False
+        )
         self.assertEqual(response.status_code, 302)
         with self.web.connect(self.web.DB_PATH) as conn:
             deleted = conn.execute("SELECT * FROM quote_records WHERE id = ?", (quote_id,)).fetchone()

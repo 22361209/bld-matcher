@@ -172,6 +172,33 @@ class WorkbookInquiryAdjustmentTest(unittest.TestCase):
         workbook.save(str(path))
         return path
 
+    def test_only_tax_export_includes_the_adjusted_cny_price_in_notes(self) -> None:
+        adjustments = parse_adjustments({"sheet:1:row:2": {
+            "expected_bld_no": "K8053LB", "target_bld_no": "K8053LA", "tax_price": "80.19",
+        }})
+        for source, generate in ((self._xls_with_physical_gaps(), generate_xls_with_bld),
+                                 (self._xlsx_with_physical_gaps(), generate_xlsx_with_bld)):
+            for mode, expected in (("none", None), ("tax", 80.19), ("net", 73), ("usd", 10.13)):
+                with self.subTest(suffix=source.suffix, mode=mode):
+                    output = self.root / f"result-{mode}{source.suffix}"
+                    generate(source, output, self.catalog, write_output=True, adjustments=adjustments,
+                             price_mode=mode, exchange_rate=7.2)
+                    if source.suffix == ".xls":
+                        values = xlrd.open_workbook(str(output)).sheet_by_index(0).row_values(1)
+                    else:
+                        book = load_workbook(output)
+                        values = [cell.value for cell in book.active[2]]
+                        book.close()
+                    self.assertIn("K8053LA", values)
+                    self.assertIn("K8053LB → K8053LA", values[-1])
+                    if expected is not None:
+                        self.assertEqual(values[2], expected)
+                    if mode == "tax":
+                        self.assertIn("¥80.19", values[-1])
+                    else:
+                        self.assertNotIn("80.19", str(values))
+                        self.assertNotIn("含税单价", str(values))
+
     def test_clear_and_rematch_preserve_original_cells_in_both_formats(self) -> None:
         edits = parse_adjustments({
             "sheet:1:row:2": {"expected_bld_no": "K8053LB", "clear_match": True},
@@ -333,7 +360,7 @@ class ProductLookupAdjustmentTest(unittest.TestCase):
 
         @app.before_request
         def load_test_user() -> None:
-            g.user = {"username": "tester", "role": "viewer", "permissions": {"add_customer_prices", "view_products"}}
+            g.user = {"username": "tester", "role": "viewer", "permissions": {"view_catalog_prices", "view_products"}}
 
         options_web.register(app)
         records = [
@@ -461,6 +488,7 @@ class InquiryAdjustmentRouteTest(unittest.TestCase):
                             {
                                 "bld_no": "K8053LA",
                                 "customer_product_code": "CUST-1",
+                                "adjustment_key": "sheet:1:row:2",
                                 "price_cny": 80.0,
                             }
                         ]
@@ -471,13 +499,13 @@ class InquiryAdjustmentRouteTest(unittest.TestCase):
                     self.write = write
                     self.rows = []
 
-                def create_many(self, rows, *, actor):
+                def create_many(self, rows, *, actor, strict):
                     self.rows = list(rows)
                     return ([SimpleNamespace(id=1)] if self.write else []), 0, "Q260731001"
 
             inquiry_service = FakeInquiryService()
             quote_service = FakeQuoteService(write=True)
-            app = self._route_app({"add_customer_prices"})
+            app = self._route_app({"add_customer_prices", "view_catalog_prices"})
             client = app.test_client()
             patches = (
                 patch.object(download_web, "OUTPUT_DIR", output_root),

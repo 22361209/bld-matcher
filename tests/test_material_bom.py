@@ -552,7 +552,7 @@ class MaterialBOMWebTests(WebAppTestBase):
         save(action="create", mode="create", code="FREE-LIST", name="独立件", kind="冲压件",
              spec="3.5×416×126", pieces="4")
         with self.web.connect(self.web.DB_PATH) as conn:
-            revision = MaterialBOM(conn).parts["FREE-LIST"]["updated_at"]
+            revision = MaterialBOM(conn).delete_revision("FREE-LIST")
         library = self.client.get("/materials/items", query_string=dict(view="library")).get_data(as_text=True)
         self.assertNotIn("W-LIST", library)
         self.assertIn("KA-LIST", library)
@@ -568,7 +568,7 @@ class MaterialBOMWebTests(WebAppTestBase):
         with self.web.connect(self.web.DB_PATH) as conn:
             graph = MaterialBOM(conn)
             self.assertNotIn("FREE-LIST", graph.parts)
-            revision = graph.parts["W-LIST"]["updated_at"]
+            revision = graph.delete_revision("W-LIST")
         detail = self.client.get("/materials/items", query_string=dict(mode="detail", selected="W-LIST")).get_data(as_text=True)
         self.assertIn("删除母件", detail)
         self.assertIn("子件档案保留", detail)
@@ -589,7 +589,7 @@ class MaterialBOMWebTests(WebAppTestBase):
         ), follow_redirects=True)
         self.assertEqual(created.status_code, 200)
         with self.web.connect(self.web.DB_PATH) as conn:
-            revision = MaterialBOM(conn).parts["KA-REFERENCED"]["updated_at"]
+            revision = MaterialBOM(conn).delete_revision("KA-REFERENCED")
         deleted = self.client.post("/materials/bom/save", data=dict(
             action="delete", code="KA-REFERENCED", revision=revision
         ), follow_redirects=True)

@@ -12,6 +12,7 @@
       {% if can("edit_customers") %}
       <form method="post" action="{{ url_for('set_customer_status', customer_id=customer.id) }}">
         {{ csrf_field() }}
+        <input type="hidden" name="version" value="{{ customer.edit_version }}">
         <input type="hidden" name="status" value="{{ 'inactive' if customer.status == 'active' else 'active' }}">
         {% if customer.status == "active" %}
           <button class="linear-button danger" type="submit" data-confirm="确认停用客户“{{ customer.name }}”？客户档案、报价、合同和文件都会保留，停用后不能用于新报价，之后仍可重新启用。">停用客户</button>

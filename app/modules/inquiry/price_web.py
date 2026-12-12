@@ -17,7 +17,7 @@ def register(app) -> None:
     @app.post("/match/catalog-price")
     @permission_required("generate_match")
     @permission_required("edit_customer_prices")
-    @permission_required("edit_products")
+    @permission_required("edit_catalog_prices")
     def inquiry_catalog_price():
         secret = current_app.secret_key
         if not secret:

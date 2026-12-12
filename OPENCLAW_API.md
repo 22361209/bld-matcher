@@ -5,6 +5,7 @@
 ## 访问边界
 
 - 路径前缀：`/api/internal/`
+- `inquiry/numbers`、`inquiry/file`、`inquiry/analyze` 都要求 `inquiries:run`，与 v1 一致。无有效密钥返回 401，已认证但缺少该权限返回 403 并保留旧版错误格式。
 - 必须先在网页右上角管理员菜单进入“内部 API Key”生成 Key。完整 Key 只在创建时显示一次；页面之后只显示遮罩标识，并支持逐条删除。删除后 Key 立即失效且不可恢复。
 - 调用方必须传：
 
@@ -52,7 +53,7 @@ reYYMMDD_源文件名称.xls/xlsx
 - `net`：不含税单价，按 `含税单价 / 1.1` 四舍五入到整数
 - `usd`：美金价，按 `含税单价 / 1.1 / exchange_rate` 保留两位小数
 
-选择 `usd` 时必须传 `exchange_rate`。
+选择 `usd` 时必须传 `exchange_rate`。提供的汇率必须是大于 0 的有限数字。美金价一次换算后按十进制四舍五入至美分。例如含税价 80.19 元、汇率 7.2，返回 10.13 美元，Excel 与报价记录相同。
 
 ## 号码列表生成 Excel
 

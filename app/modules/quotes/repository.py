@@ -126,6 +126,11 @@ class SQLiteQuoteRepository:
     def get(self, quote_id: int) -> QuoteRecord | None:
         return _record(self.connection.execute("SELECT * FROM quote_records WHERE id = ?", (quote_id,)).fetchone())
 
+    def lock_for_edit(self, quote_id: int) -> QuoteRecord | None:
+        # A customer can be renamed while a quote is being reassigned to it.
+        self.connection.execute("BEGIN IMMEDIATE")
+        return self.get(quote_id)
+
     def list(self, filters: QuoteFilters, *, limit: int, offset: int) -> list[QuoteRecord]:
         sql = "SELECT * FROM quote_records"
         clauses, params = _filter_clauses(filters)
@@ -302,12 +307,21 @@ class SQLiteQuoteRepository:
         )
 
     def next_quote_no(self, day: str) -> str:
+        # Sync brings in quote rows, not another installation's counter. Reserve
+        # the next sequence in a single write so concurrent writers cannot race.
+        # GLOB uses the quote_no prefix index. Compare suffixes numerically past 999.
         self.connection.execute(
             """
-            INSERT INTO quote_no_counters (day, last_seq) VALUES (?, 1)
-            ON CONFLICT(day) DO UPDATE SET last_seq = last_seq + 1
+            INSERT INTO quote_no_counters (day, last_seq)
+            VALUES (?, (
+                SELECT COALESCE(MAX(CAST(substr(quote_no, 8) AS INTEGER)), 0) + 1
+                FROM quote_records
+                WHERE quote_no GLOB ? AND length(quote_no) <= 20
+                  AND substr(quote_no, 8) NOT GLOB '*[^0-9]*'
+            ))
+            ON CONFLICT(day) DO UPDATE SET last_seq = MAX(last_seq + 1, excluded.last_seq)
             """,
-            (day,),
+            (day, f"Q{day}[0-9][0-9][0-9]*"),
         )
         row = self.connection.execute(
             "SELECT last_seq FROM quote_no_counters WHERE day = ?",
@@ -418,6 +432,12 @@ ConnectionFactory = Callable[[Path], sqlite3.Connection]
 
 
 class SQLiteQuoteUnitOfWork:
+    def join(self, transaction: object) -> SQLiteQuoteRepository:
+        # The customer service owns the active transaction and its commit.
+        if not isinstance(transaction, sqlite3.Connection) or not transaction.in_transaction:
+            raise RuntimeError("Customer rename requires an active transaction.")
+        return SQLiteQuoteRepository(transaction)
+
     def __init__(self, database_path: Path, *, connection_factory: ConnectionFactory = connect) -> None:
         self.database_path = database_path
         self.connection_factory = connection_factory

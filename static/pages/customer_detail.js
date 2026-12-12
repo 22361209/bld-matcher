@@ -1,3 +1,4 @@
+import "../components/versioned_form.js?v=20261212-1";
 if (typeof document !== "undefined" && document.body?.dataset.page === "customers.detail") {
   const dialogs = Array.from(document.querySelectorAll("[data-customer-identity-dialog]"));
 

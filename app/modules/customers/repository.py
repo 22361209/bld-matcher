@@ -11,6 +11,11 @@ from .domain import Customer, CustomerContact
 CUSTOMER_COLUMNS = "id, name, sync_id, code, status, owner_username, created_at, updated_at"
 
 
+def lock_customer(connection: sqlite3.Connection, customer_id: int) -> Customer | None:
+    connection.execute("BEGIN IMMEDIATE")
+    return get_customer(connection, customer_id)
+
+
 def _customer(row: sqlite3.Row) -> Customer:
     return Customer(
         id=int(row["id"]),

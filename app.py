@@ -13,6 +13,7 @@ from app.modules.admin.persistence import ensure_default_admin
 from app.modules.products.factory import get_product_service
 from app.platform.api_errors import ApiError, error_response
 from app.platform.logging_config import configure_logging
+from app.platform.record_revision import EditConflict
 from app.platform.request_context import is_machine_api_path, register_request_context
 from app.product_status import format_product_status
 from app.routes import register_routes
@@ -106,6 +107,13 @@ def create_app() -> Flask:
                 return jsonify({"ok": False, "error": "账号已停用。"}), 403
             flash("账号已停用。", "error")
             return redirect(url_for("login"))
+
+    @web_app.errorhandler(EditConflict)
+    def stale_editor(error):
+        if wants_json_response():
+            return jsonify(ok=False, error=str(error)), 409
+        flash(str(error), "error")
+        return redirect(safe_referrer(url_for("index")))
 
     @web_app.errorhandler(RequestEntityTooLarge)
     def upload_too_large(_error):

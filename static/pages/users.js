@@ -128,6 +128,7 @@ if (accountForm) {
     let allowedCount = 0;
     let overrideCount = 0;
     const allowed = new Set();
+    let priceViewDenied = false;
 
     rows.forEach((row) => {
       const permission = row.dataset.permission || "";
@@ -146,6 +147,7 @@ if (accountForm) {
         ? isSystemRole || override === "allow" || (override === "inherit" && roleAllows)
         : isSystemRole;
       if (grantsPermission) allowed.add(permission);
+      if (permission === "view_catalog_prices" && override === "deny") priceViewDenied = true;
       if (!isSystemRole && radios.length && override !== "inherit") overrideCount += 1;
 
       const roleResult = row.querySelector("[data-role-result]");
@@ -155,6 +157,7 @@ if (accountForm) {
       }
     });
 
+    if (allowed.has("edit_catalog_prices") && !priceViewDenied) allowed.add("view_catalog_prices");
     rows.forEach((row) => {
       const requires = (row.dataset.requires || "").split(" ").filter(Boolean);
       const finalAllows = allowed.has(row.dataset.permission) && requires.every((key) => allowed.has(key));
@@ -212,6 +215,15 @@ if (roleForm) {
   };
   roleForm.addEventListener("change", (event) => {
     if (event.target instanceof HTMLInputElement && event.target.name === "permissions") {
+      const target = event.target;
+      if (target.value === "edit_catalog_prices" && target.checked) {
+        const view = checkboxes.find((box) => box.value === "view_catalog_prices");
+        if (view) view.checked = true;
+      }
+      if (target.value === "view_catalog_prices" && !target.checked) {
+        const edit = checkboxes.find((box) => box.value === "edit_catalog_prices");
+        if (edit) edit.checked = false;
+      }
       refreshRolePermissionCount();
     }
   });

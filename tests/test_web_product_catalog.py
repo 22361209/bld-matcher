@@ -830,7 +830,7 @@ class TestWebProductCatalog(WebAppTestBase):
         clear = self.client.post(
             "/products/save",
             data={
-                "bld_no": "K-PRICE-CLEAR",
+                "revision": self.product_revision("K-PRICE-CLEAR"), "bld_no": "K-PRICE-CLEAR",
                 "series": "CLEARED",
                 "item": "PRICE TEST",
                 "oe_no_1": "PRICE-CLEAR-OE",
@@ -851,7 +851,7 @@ class TestWebProductCatalog(WebAppTestBase):
         invalid = self.client.post(
             "/products/save",
             data={
-                "bld_no": "K-PRICE-CLEAR",
+                "revision": self.product_revision("K-PRICE-CLEAR"), "bld_no": "K-PRICE-CLEAR",
                 "series": "BAD",
                 "item": "PRICE TEST",
                 "oe_no_1": "PRICE-CLEAR-OE",
@@ -907,7 +907,7 @@ class TestWebProductCatalog(WebAppTestBase):
         save = self.client.post(
             "/products/save",
             data={
-                "bld_no": "K-STATUS-001",
+                "revision": self.product_revision("K-STATUS-001"), "bld_no": "K-STATUS-001",
                 "series": "TEST",
                 "item": "Front Left Lower Control Arm",
                 "oe_no_1": "STATUS-OE-001",
@@ -947,7 +947,7 @@ class TestWebProductCatalog(WebAppTestBase):
         response = self.client.post(
             "/products/save",
             data={
-                "bld_no": "K-IMAGE-FAIL",
+                "revision": self.product_revision("K-IMAGE-FAIL"), "bld_no": "K-IMAGE-FAIL",
                 "series": "NEW",
                 "item": "IMAGE TEST UPDATED",
                 "oe_no_1": "IMAGE-FAIL-OE",
@@ -1062,7 +1062,7 @@ class TestWebProductCatalog(WebAppTestBase):
         self.assertIn(f'formaction="/products/{product["id"]}/delete"', edit_html)
         self.assertIn('data-confirm="确认删除 K-DELETE-001', edit_html)
 
-        delete = self.client.post(f"/products/{product['id']}/delete", follow_redirects=False)
+        delete = self.client.post(f"/products/{product['id']}/delete", data={"revision": self.product_revision(product["bld_no"])}, follow_redirects=False)
         self.assertEqual(delete.status_code, 302)
         self.assertTrue(delete.headers["Location"].endswith("/products"))
 

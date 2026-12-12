@@ -16,7 +16,7 @@
     </div>
   </form>
 </dialog>
-{% if can("edit_products") %}
+{% if can("edit_catalog_prices") %}
 <dialog class="dialog-panel inquiry-source-dialog" data-price-dialog aria-labelledby="inquiry-catalog-title">
   <form class="inquiry-edit-form" action="{{ url_for('inquiry_catalog_price') }}" method="post">
     {{ csrf_field() }}

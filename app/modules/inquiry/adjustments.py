@@ -92,6 +92,7 @@ def apply_adjustment(
     catalog: ProductCatalog,
     match: CatalogMatch | None,
     adjustment: InquiryAdjustment | None,
+    *, include_tax_note: bool = True,
 ) -> tuple[CatalogMatch | None, Decimal | None, str]:
     if adjustment is None:
         return match, None, ""
@@ -132,16 +133,18 @@ def apply_adjustment(
             note = f"本次报价指定：{match.bld_no} → {target_bld_no}"
     elif conflict_candidates and (not adjustment.query or adjustment.tax_price is not None):
         raise ValueError("多个候选 BLD 的命中行需要先选定实际产品，再调整单价。")
-    if adjustment.tax_price is not None:
+    if include_tax_note and adjustment.tax_price is not None:
         price_note = f"本次报价含税单价：¥{adjustment.tax_price:.2f}"
         note = f"{note}；{price_note}" if note else price_note
     return adjusted_match, adjustment.tax_price, note
 
 
-def match_inquiry_row(catalog: ProductCatalog, name, oe, description, adjustment: InquiryAdjustment | None):
+def match_inquiry_row(
+    catalog: ProductCatalog, name, oe, description, adjustment: InquiryAdjustment | None, *, price_mode: str,
+):
     if adjustment and adjustment.query:
         oe = adjustment.query
         match = catalog.match("", oe)
     else:
         match = catalog.match(name, oe, description)
-    return oe, *apply_adjustment(catalog, match, adjustment)
+    return oe, *apply_adjustment(catalog, match, adjustment, include_tax_note=price_mode == "tax")

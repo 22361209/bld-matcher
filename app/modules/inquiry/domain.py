@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
-from typing import Mapping
+from typing import Mapping, SupportsIndex, SupportsInt
 
 from app.matcher import (
     CatalogMatch,
@@ -90,9 +91,11 @@ def parse_bool(value: object, *, default: bool) -> bool:
 
 
 def parse_int(value: object, *, default: int, minimum: int, maximum: int) -> int:
+    if not isinstance(value, (str, bytes, bytearray, SupportsInt, SupportsIndex)):
+        return default
     try:
         parsed = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         parsed = default
     return max(minimum, min(maximum, parsed))
 
@@ -153,6 +156,20 @@ def parse_match_columns(payload: Mapping[str, object]) -> object:
     return parse_match_column(payload_value(payload, "match_column", "column"))
 
 
+def parse_exchange_rate(value: object) -> float:
+    try:
+        rate = float(str(value).strip())
+    except (ValueError, OverflowError):
+        raise InquiryValidationError(
+            "inquiry.invalid_exchange_rate", "选择美金价时，请填写有效汇率（exchange_rate）。",
+        ) from None
+    if not math.isfinite(rate) or rate <= 0:
+        raise InquiryValidationError(
+            "inquiry.invalid_exchange_rate", "美金价汇率（exchange_rate）必须为大于 0 的有限数字。",
+        )
+    return rate
+
+
 def parse_price_options(payload: Mapping[str, object], *, default: str = "tax") -> PriceOptions:
     mode = str(payload_value(payload, "price_mode", default=default) or default).strip().lower()
     if mode not in PRICE_EXPORT_MODES:
@@ -160,22 +177,9 @@ def parse_price_options(payload: Mapping[str, object], *, default: str = "tax") 
             "inquiry.invalid_price_mode",
             "price_mode 仅支持 none、tax、net、usd。",
         )
-    raw_rate = str(payload_value(payload, "exchange_rate", default="") or "").strip()
-    exchange_rate = None
-    if mode == "usd":
-        try:
-            exchange_rate = float(raw_rate)
-        except ValueError as exc:
-            raise InquiryValidationError(
-                "inquiry.invalid_exchange_rate",
-                "选择美金价时，请传有效 exchange_rate。",
-            ) from exc
-        if exchange_rate <= 0:
-            raise InquiryValidationError(
-                "inquiry.invalid_exchange_rate",
-                "exchange_rate 必须大于 0。",
-            )
-    return PriceOptions(mode, exchange_rate, raw_rate)
+    raw_rate = str(payload_value(payload, "exchange_rate", default="")).strip()
+    rate = parse_exchange_rate(raw_rate) if mode == "usd" or raw_rate else None
+    return PriceOptions(mode, rate if mode == "usd" else None, raw_rate)
 
 
 def split_text_codes(text: str) -> list[str]:
@@ -216,26 +220,34 @@ def extract_numbers(payload: Mapping[str, object]) -> tuple[list[str], list[str]
     return numbers, invalid
 
 
-def _decimal_price(value: object) -> Decimal | None:
+def decimal_price(value: object) -> Decimal | None:
     if value in (None, ""):
         return None
     try:
-        return Decimal(str(value).strip())
+        price = Decimal(str(value).strip())
     except (InvalidOperation, ValueError):
         return None
+    return price if price.is_finite() else None
 
 
 def export_price(value: object, options: PriceOptions) -> int | float | None:
-    price = _decimal_price(value)
+    """Round once, after conversion, for API results, workbook cells and stored quotes."""
+    price = decimal_price(value)
     if price is None or options.price_mode == "none":
         return None
     if options.price_mode == "tax":
         return float(price.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
     if options.price_mode == "net":
         return int((price / Decimal("1.1")).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
-    if options.price_mode == "usd" and options.exchange_rate:
-        rate = Decimal(str(options.exchange_rate))
-        return float((price / Decimal("1.1") / rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+    if options.price_mode == "usd":
+        rate = Decimal(str(parse_exchange_rate(options.exchange_rate)))
+        try:
+            usd = price / (Decimal("1.1") * rate)
+            return float(usd.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+        except InvalidOperation:
+            raise InquiryValidationError(
+                "inquiry.invalid_exchange_rate", "美金价超出可计算范围，请核对汇率和单价。",
+            ) from None
     return None
 
 

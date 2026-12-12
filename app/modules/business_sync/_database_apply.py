@@ -28,6 +28,7 @@ from ._comparison import (
 from ._date_changes import Selection, apply_deletions
 from ._package_archive import Manifest, PackageReader, Payload
 from ._package_snapshot import prepared_package
+from ._quote_numbers import plan_quote_numbers, reserve_imported_numbers
 from ._schema import DATASETS, LOCAL_MEDIA_COLUMNS, MEDIA_DATASETS
 from ._development import apply_aggregates, verify_applied_files
 from ._development_files import restore_development_files
@@ -253,6 +254,10 @@ def _apply_package(
         if state_token(connection, package_path, tuple(payload), material_sources=material_sources,
                        development_file_dir=development_file_dir, development_rows=payload.get("development", [])) != expected_token:
             raise ValueError("预览后数据包或本机数据已变化，请重新上传预览。")
+        plan_quote_numbers(
+            connection, payload.get("quotes", []), cast(dict, manifest.get("quote_batch_peers", {})),
+            legacy_v1=manifest["version"] == 1,
+        )
         media_requests = {
             "drawings": include_drawings,
             "product_images": include_images,
@@ -274,6 +279,7 @@ def _apply_package(
             for row in connection.execute("SELECT id FROM quote_records").fetchall()
         }
         imported_quote_ids: set[int] = set()
+        imported_numbers: set[str] = set()
         resolve_quote_customers_fn(connection, payload, customer_mappings)
         for key, incoming_rows in payload.items():
             if key == "costing":
@@ -368,7 +374,10 @@ def _apply_package(
                     if imported is None:
                         raise RuntimeError("Imported quote could not be reloaded.")
                     imported_quote_ids.add(int(imported["id"]))
+                    imported_numbers.add(str(incoming.get("quote_no") or ""))
             result[key] = counts
+        if imported_numbers:
+            reserve_imported_numbers(connection, imported_numbers)
         if {"bom_parts", "bom_links", "materials"}.intersection(payload):
             from app.modules.materials.bom_store import validate_graph, migrate_rows
             _reconcile_bom_removals(connection, payload)

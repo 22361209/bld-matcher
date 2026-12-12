@@ -3,11 +3,11 @@ from __future__ import annotations
 import logging
 from pathlib import Path, PurePosixPath
 
-from flask import Blueprint, flash, make_response, redirect, render_template, request, send_file, url_for
+from flask import Blueprint, flash, jsonify, make_response, redirect, render_template, request, send_file, url_for
 
 from app.config import OUTPUT_DIR
 from app.helpers import user_upload_path
-from app.security import actor_name, can, permission_required, safe_referrer
+from app.security import actor_name, can, permission_required, safe_referrer, wants_json_response
 
 from .domain import QuoteValidationError
 from .factory import get_quote_service
@@ -214,49 +214,45 @@ def save_quote():
     )
 
 
+def _change_quote(quote_id: int, *, delete: bool):
+    def respond(message: str, status: int):
+        if status == 200 or not wants_json_response():
+            flash(message, "success" if status == 200 else "error")
+        if wants_json_response():
+            return (jsonify({"ok": True}) if status == 200 else jsonify({"ok": False, "error": message})), status
+        return redirect(safe_referrer(url_for("quote_web.quotes") + "#quote-results"))
+
+    versions = request.form.getlist("version")
+    version = versions[0].strip() if len(versions) == 1 else ""
+    if not (version.isascii() and version.isdigit() and len(version) <= 19 and int(version) > 0):
+        return respond("报价表单版本已失效，请刷新后再操作。", 409)
+    try:
+        if delete:
+            get_quote_service().delete(quote_id, actor=actor_name(), expected_version=int(version))
+        else:
+            get_quote_service().update(quote_id, _web_quote_data(), actor=actor_name(), expected_version=int(version))
+    except QuoteValidationError as exc:
+        return respond(f"修正失败：{exc.message}", 400)
+    except QuoteNotFoundError:
+        return respond("报价记录不存在，请刷新后核对。", 404)
+    except QuoteVersionConflictError:
+        return respond("报价记录已被其他操作修改，请刷新页面后核对。", 409)
+    except Exception:
+        logger.exception("Quote mutation failed", extra={"quote_id": quote_id})
+        return respond("报价操作失败，请稍后重试。", 500)
+    return respond("报价记录已删除。" if delete else "报价记录已修正，并保留修改日志。", 200)
+
+
 @quote_web.post("/quotes/<int:quote_id>/edit", endpoint="edit_quote")
 @permission_required("edit_customer_prices")
 def edit_quote(quote_id: int):
-    version_text = request.form.get("version", "").strip()
-    expected_version = int(version_text) if version_text.isdigit() else None
-    try:
-        get_quote_service().update(
-            quote_id,
-            _web_quote_data(),
-            actor=actor_name(),
-            expected_version=expected_version,
-        )
-    except QuoteValidationError as exc:
-        flash(f"修正失败：{exc.message}", "error")
-        return redirect(safe_referrer(url_for("quote_web.quotes") + "#quote-results"))
-    except QuoteNotFoundError:
-        flash("报价记录不存在。", "error")
-        return redirect(safe_referrer(url_for("quote_web.quotes") + "#quote-results"))
-    except QuoteVersionConflictError:
-        flash("报价记录已被其他操作修改，请刷新页面后重试。", "error")
-        return redirect(safe_referrer(url_for("quote_web.quotes") + "#quote-results"))
-    except Exception:
-        logger.exception("Quote update failed")
-        flash("修正失败，请稍后重试。", "error")
-        return redirect(safe_referrer(url_for("quote_web.quotes") + "#quote-results"))
-    flash("报价记录已修正，并保留修改日志。", "success")
-    return redirect(safe_referrer(url_for("quote_web.quotes") + "#quote-results"))
+    return _change_quote(quote_id, delete=False)
 
 
 @quote_web.post("/quotes/<int:quote_id>/delete", endpoint="delete_quote")
 @permission_required("delete_customer_prices")
 def delete_quote(quote_id: int):
-    try:
-        get_quote_service().delete(quote_id, actor=actor_name())
-    except QuoteNotFoundError:
-        flash("报价记录不存在。", "error")
-        return redirect(safe_referrer(url_for("quote_web.quotes") + "#quote-results"))
-    except Exception:
-        logger.exception("Quote delete failed")
-        flash("删除失败，请稍后重试。", "error")
-        return redirect(safe_referrer(url_for("quote_web.quotes") + "#quote-results"))
-    flash("报价记录已删除。", "success")
-    return redirect(safe_referrer(url_for("quote_web.quotes") + "#quote-results"))
+    return _change_quote(quote_id, delete=True)
 
 
 @quote_web.post("/quotes/import/preview", endpoint="quote_import_preview")

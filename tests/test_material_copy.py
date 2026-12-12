@@ -19,7 +19,7 @@ class TestMaterialCopy(WebAppTestBase):
         with self.web.connect(self.web.DB_PATH) as conn:
             previous_id, previous_sync = conn.execute("SELECT id, sync_id FROM material_items WHERE model=? AND code='B'",
                                                       (fields["model"],)).fetchone()
-        self.client.post("/materials/items/save", data={**fields, "id": previous_id, "code": "B2"})
+        self.client.post("/materials/items/save", data={**fields, "id": previous_id, "code": "B2", "revision": self.edit_revision(f"/materials/items/{previous_id}/edit")})
         self.assertTrue(self.client.post("/materials/items/save", data=copy, headers=headers).json["ok"])
         self.assertEqual(self.client.post("/materials/items/save", data=copy, headers=headers).status_code, 422)
         with self.web.connect(self.web.DB_PATH) as conn:

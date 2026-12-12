@@ -1,4 +1,136 @@
-document.querySelectorAll("[data-purchase-contract-form]").forEach((form) => {
+const maxCents = 99_999_999_999_999_999n;
+const powerOfTen = (places) => 10n ** BigInt(places);
+
+// Parse the entered decimal directly. A binary float can move a half cent below the rounding threshold.
+const parseDecimal = (text) => {
+  const match = /^\+?(\d+(?:\.\d*)?|\.\d+)(?:e([+-]?\d+))?$/i.exec(text.replaceAll(",", ""));
+  if (!match) return null;
+  const [whole, fraction = ""] = match[1].split(".");
+  const digits = (whole + fraction).replace(/^0+/, "");
+  if (!digits) return { units: 0n, scale: 0 };
+  let scale = fraction.length - Number(match[2] ?? 0);
+  if (digits.length - scale > 13) return null;
+  const trimmed = digits.replace(/0+$/, "");
+  scale -= digits.length - trimmed.length;
+  if (scale > 1000) return null;
+  return { units: BigInt(trimmed) * powerOfTen(Math.max(0, -scale)), scale: Math.max(0, scale) };
+};
+
+const formatDecimal = ({ units, scale }) => {
+  if (!scale) return String(units);
+  const digits = String(units).padStart(scale + 1, "0");
+  return (digits.slice(0, -scale) + "." + digits.slice(-scale)).replace(/0+$/, "").replace(/\.$/, "");
+};
+
+const formatMoney = (cents) => (
+  (cents / 100n).toLocaleString("zh-CN") + "." + String(cents % 100n).padStart(2, "0")
+);
+
+const rmbUpper = (totalCents) => {
+  const digits = "零壹贰叁肆伍陆柒捌玖";
+  const units = ["", "拾", "佰", "仟"];
+  const sections = ["", "万", "亿", "兆"];
+  let yuan = Number(totalCents / 100n);
+  const fraction = Number(totalCents % 100n);
+
+  const sectionToUpper = (section) => {
+    let result = "";
+    let zeroPending = false;
+    for (let index = 0; index < 4; index += 1) {
+      const digit = section % 10;
+      if (digit) {
+        if (zeroPending) {
+          result = digits[0] + result;
+          zeroPending = false;
+        }
+        result = digits[digit] + units[index] + result;
+      } else if (result) {
+        zeroPending = true;
+      }
+      section = Math.floor(section / 10);
+    }
+    return result;
+  };
+
+  let yuanText = "零元";
+  if (yuan > 0) {
+    const parts = [];
+    let sectionIndex = 0;
+    let zeroPending = false;
+    while (yuan > 0) {
+      const section = yuan % 10000;
+      if (section) {
+        const separator = zeroPending ? digits[0] : "";
+        parts.push(sectionToUpper(section) + sections[sectionIndex] + separator);
+        zeroPending = section < 1000;
+      } else if (parts.length) {
+        zeroPending = true;
+      }
+      yuan = Math.floor(yuan / 10000);
+      sectionIndex += 1;
+    }
+    yuanText = parts.reverse().join("") + "元";
+  }
+
+  if (!fraction) return `${yuanText}整`;
+  const jiao = Math.floor(fraction / 10);
+  const fen = fraction % 10;
+  let fractionText = "";
+  if (jiao) {
+    fractionText += `${digits[jiao]}角`;
+  } else if (totalCents >= 100n) {
+    fractionText += digits[0];
+  }
+  if (fen) {
+    fractionText += `${digits[fen]}分`;
+  }
+  return yuanText + fractionText;
+};
+
+export function contractPreview(entries, currency = "CNY") {
+  let totalCents = 0n;
+  const totalQuantity = { units: 0n, scale: 0 };
+  let invalid = false;
+  const lines = entries.map(({ quantity, unitPrice }) => {
+    const count = parseDecimal(quantity.trim());
+    const price = parseDecimal(unitPrice.trim());
+    const line = { amount: "", unitPrice, priceError: "", quantityError: "" };
+    if (quantity.trim() && !count?.units) line.quantityError = "数量须为大于 0 的有效数字。";
+    if (unitPrice.trim() && !price) line.priceError = "单价须为非负的有效数字。";
+    if (price) {
+      if (price.scale > 4) line.priceError = "单价最多保留 4 位小数。";
+      else line.unitPrice = formatDecimal(price);
+    }
+    if (line.quantityError || line.priceError) {
+      invalid = true;
+      return line;
+    }
+    if (!count || !price) return line;
+    const divisor = powerOfTen(count.scale + price.scale);
+    const numerator = count.units * price.units * 100n;
+    const cents = (numerator + divisor / 2n) / divisor;
+    if (numerator > maxCents * divisor || totalCents + cents > maxCents) {
+      line.quantityError = numerator > maxCents * divisor ? "行金额数值过大。" : "合同合计金额数值过大。";
+      invalid = true;
+      return line;
+    }
+    line.amount = formatMoney(cents);
+    totalCents += cents;
+    const scale = Math.max(count.scale, totalQuantity.scale);
+    totalQuantity.units = totalQuantity.units * powerOfTen(scale - totalQuantity.scale)
+      + count.units * powerOfTen(scale - count.scale);
+    totalQuantity.scale = scale;
+    return line;
+  });
+  return {
+    lines,
+    quantity: !invalid && totalQuantity.units ? formatDecimal(totalQuantity) : "",
+    amount: invalid ? "" : formatMoney(totalCents),
+    upper: !invalid && currency === "CNY" ? rmbUpper(totalCents) : "",
+  };
+}
+
+const bindContractForm = (form) => {
   const body = form.querySelector("[data-purchase-rows]");
   const addButton = form.querySelector("[data-add-purchase-row]");
   if (!(body instanceof HTMLTableSectionElement) || !(addButton instanceof HTMLButtonElement)) return;
@@ -44,87 +176,12 @@ document.querySelectorAll("[data-purchase-contract-form]").forEach((form) => {
     document.body.classList.remove("modal-open");
   };
 
-  const parseNumber = (value) => {
-    const number = Number.parseFloat(String(value || "").replace(/,/g, ""));
-    return Number.isFinite(number) ? number : null;
-  };
-
-  const formatMoney = (value) => value.toLocaleString("zh-CN", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
-
-  const formatQuantity = (value) => {
-    if (!value) return "";
-    return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(4))).replace(/\.0+$/, "");
-  };
-
-  const rmbUpper = (value) => {
-    const digits = "零壹贰叁肆伍陆柒捌玖";
-    const units = ["", "拾", "佰", "仟"];
-    const sections = ["", "万", "亿", "兆"];
-    const totalCents = Math.max(0, Math.round(value * 100));
-    let yuan = Math.floor(totalCents / 100);
-    const fraction = totalCents % 100;
-
-    const sectionToUpper = (section) => {
-      let result = "";
-      let zeroPending = false;
-      for (let index = 0; index < 4; index += 1) {
-        const digit = section % 10;
-        if (digit) {
-          if (zeroPending) {
-            result = digits[0] + result;
-            zeroPending = false;
-          }
-          result = digits[digit] + units[index] + result;
-        } else if (result) {
-          zeroPending = true;
-        }
-        section = Math.floor(section / 10);
-      }
-      return result;
-    };
-
-    let yuanText = "零元";
-    if (yuan > 0) {
-      const parts = [];
-      let sectionIndex = 0;
-      let zeroPending = false;
-      while (yuan > 0) {
-        const section = yuan % 10000;
-        if (section) {
-          const prefix = zeroPending && parts.length ? digits[0] : "";
-          parts.push(prefix + sectionToUpper(section) + sections[sectionIndex]);
-          zeroPending = section < 1000;
-        } else if (parts.length) {
-          zeroPending = true;
-        }
-        yuan = Math.floor(yuan / 10000);
-        sectionIndex += 1;
-      }
-      yuanText = parts.reverse().join("") + "元";
-    }
-
-    if (!fraction) return `${yuanText}整`;
-    const jiao = Math.floor(fraction / 10);
-    const fen = fraction % 10;
-    let fractionText = "";
-    if (jiao) {
-      fractionText += `${digits[jiao]}角`;
-    } else if (totalCents >= 100) {
-      fractionText += digits[0];
-    }
-    if (fen) {
-      fractionText += `${digits[fen]}分`;
-    }
-    return yuanText + fractionText;
-  };
-
   const syncRows = () => {
     const rows = Array.from(body.querySelectorAll("tr"));
-    let totalQuantity = 0;
-    let totalAmount = 0;
+    const preview = contractPreview(rows.map((row) => ({
+      quantity: row.querySelector('[name="quantity[]"]').value,
+      unitPrice: row.querySelector('[name="unit_price[]"]').value,
+    })), form.querySelector('[name="currency"]')?.value);
     rows.forEach((row, index) => {
       const indexCell = row.querySelector("[data-purchase-index]");
       if (indexCell instanceof HTMLElement) {
@@ -136,32 +193,17 @@ document.querySelectorAll("[data-purchase-contract-form]").forEach((form) => {
           input.required = index === 0;
         }
       });
-      const quantity = parseNumber(row.querySelector('[name="quantity[]"]')?.value);
-      const unitPrice = parseNumber(row.querySelector('[name="unit_price[]"]')?.value);
-      const amountCell = row.querySelector("[data-purchase-amount]");
-      if (quantity !== null && unitPrice !== null && quantity >= 0 && unitPrice >= 0) {
-        const amount = Math.round(quantity * unitPrice * 100) / 100;
-        totalQuantity += quantity;
-        totalAmount += amount;
-        if (amountCell instanceof HTMLElement) {
-          amountCell.textContent = formatMoney(amount);
-        }
-      } else if (amountCell instanceof HTMLElement) {
-        amountCell.textContent = "";
-      }
+      const { quantityError, priceError, unitPrice, amount } = preview.lines[index];
+      const priceInput = row.querySelector('[name="unit_price[]"]');
+      priceInput.setCustomValidity(priceError);
+      if (priceInput !== document.activeElement) priceInput.value = unitPrice;
+      row.querySelector('[name="quantity[]"]').setCustomValidity(quantityError);
+      row.querySelector("[data-purchase-amount]").textContent = priceError || quantityError || amount;
     });
-    if (totalQuantityCell instanceof HTMLElement) {
-      totalQuantityCell.textContent = formatQuantity(totalQuantity);
-    }
-    if (totalAmountCell instanceof HTMLElement) {
-      totalAmountCell.textContent = totalAmount ? formatMoney(totalAmount) : "";
-    }
-    if (totalSmallCell instanceof HTMLElement) {
-      totalSmallCell.textContent = formatMoney(totalAmount);
-    }
-    if (totalUpperCell instanceof HTMLElement) {
-      totalUpperCell.textContent = rmbUpper(totalAmount);
-    }
+    if (totalQuantityCell instanceof HTMLElement) totalQuantityCell.textContent = preview.quantity;
+    if (totalAmountCell instanceof HTMLElement) totalAmountCell.textContent = preview.quantity ? preview.amount : "";
+    if (totalSmallCell instanceof HTMLElement) totalSmallCell.textContent = preview.amount;
+    if (totalUpperCell instanceof HTMLElement) totalUpperCell.textContent = preview.upper;
   };
 
   const createRow = () => {
@@ -264,6 +306,7 @@ document.querySelectorAll("[data-purchase-contract-form]").forEach((form) => {
 
   body.addEventListener("blur", (event) => {
     const input = event.target;
+    if (input instanceof HTMLInputElement && input.name === "unit_price[]") syncRows();
     if (input instanceof HTMLInputElement && input.matches("[data-purchase-bld]")) {
       lookupProduct(input);
     }
@@ -334,4 +377,8 @@ document.querySelectorAll("[data-purchase-contract-form]").forEach((form) => {
   });
 
   syncRows();
-});
+};
+
+if (typeof document !== "undefined") {
+  document.querySelectorAll("[data-purchase-contract-form]").forEach(bindContractForm);
+}

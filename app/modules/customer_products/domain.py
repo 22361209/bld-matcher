@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from enum import StrEnum
 
 
@@ -202,6 +204,18 @@ class CustomerProduct:
     updated_at: str
     drawings: tuple[CustomerDrawingSlot, ...] = ()
     catalog: CatalogProductInfo | None = None
+
+    @property
+    def edit_version(self) -> str:
+        # Deleting the product also deletes its attached drawing versions.
+        state = asdict(replace(self, catalog=None))
+        return hashlib.sha256(json.dumps(state, sort_keys=True).encode()).hexdigest()
+
+    def require_version(self, expected: str | None) -> None:
+        if expected is not None and expected != self.edit_version:
+            raise CustomerProductValidationError(
+                "customer_product.conflict", "客户商品或图纸已变化，请刷新后核对最新资料。"
+            )
 
     def slot(self, kind: str) -> CustomerDrawingSlot | None:
         for drawing in self.drawings:
