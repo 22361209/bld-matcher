@@ -60,12 +60,12 @@ def quotes():
 
 def _quote_list_context() -> dict[str, object]:
     filters = filters_from_request()
-    page = requested_page()
+    requested = requested_page()
     try:
         service = get_quote_service()
         first_page = service.list_records(filters, limit=QUOTE_PAGE_SIZE, offset=0)
-        pagination = build_pagination(filters, page, first_page.total, page_size=QUOTE_PAGE_SIZE)
-        page_number = int(pagination["page"])
+        pagination = build_pagination(filters, requested, first_page.total, page_size=QUOTE_PAGE_SIZE)
+        page_number = pagination["page"]
         page = (
             first_page
             if page_number == 1
@@ -83,7 +83,7 @@ def _quote_list_context() -> dict[str, object]:
             )
         stats = service.stats().as_dict()
         quote_filter_options = service.filter_options(filters)
-        quote_column_filters = dict(filters.get("column_filters", {}))
+        quote_column_filters = filters["column_filters"]
         records = page.records
         total = page.total
     except QuoteValidationError as exc:
@@ -127,7 +127,7 @@ def _quote_list_context() -> dict[str, object]:
         "stats": stats,
         "pagination": pagination,
         "page_size": QUOTE_PAGE_SIZE,
-        "canonical_url": page_url(filters, int(pagination["page"])).split("#", 1)[0],
+        "canonical_url": page_url(filters, pagination["page"]).split("#", 1)[0],
     }
 
 

@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import TypedDict
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -30,7 +31,15 @@ def _percentile(samples: list[float], fraction: float) -> float:
     return ordered[max(0, math.ceil(len(ordered) * fraction) - 1)]
 
 
-def _measure(catalog: ProductCatalog, queries: list[str], rounds: int) -> dict[str, object]:
+class MatchMeasurement(TypedDict):
+    queries: int
+    matched: int
+    p50_ms: float
+    p95_ms: float
+    samples_ms: list[float]
+
+
+def _measure(catalog: ProductCatalog, queries: list[str], rounds: int) -> MatchMeasurement:
     samples: list[float] = []
     matched = 0
     for _ in range(rounds):

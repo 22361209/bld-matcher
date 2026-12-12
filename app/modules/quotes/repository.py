@@ -4,6 +4,7 @@ import json
 import sqlite3
 import uuid
 from collections.abc import Callable, Sequence
+from itertools import batched
 from pathlib import Path
 from types import TracebackType
 
@@ -11,7 +12,15 @@ from app.database import connect
 from app.platform.audit_store import log_event
 from app.platform.clock import now_text
 
-from .domain import QuoteDraft, QuoteDrawingLink, QuoteFilters, QuoteRecord, QuoteStats
+from .domain import (
+    CustomerQuoteHistoryRow,
+    CustomerQuoteStats,
+    QuoteDraft,
+    QuoteDrawingLink,
+    QuoteFilters,
+    QuoteRecord,
+    QuoteStats,
+)
 
 
 QUOTE_COLUMN_EXPRESSIONS = {
@@ -28,6 +37,22 @@ QUOTE_COLUMN_EXPRESSIONS = {
     "remark": "COALESCE(remark, '')",
 }
 EMPTY_FILTER_VALUE = "__blank__"
+
+# Two bind parameters per customer on databases with unlinked historical quotes.
+CUSTOMER_SUMMARY_BATCH_SIZE = 400
+_SUMMARY_FIELDS = """
+    COUNT(DISTINCT CASE WHEN COALESCE(quote_no, '') <> '' THEN quote_no ELSE 'legacy-' || id END) AS quote_count,
+    COUNT(DISTINCT COALESCE(NULLIF(bld_no, ''), product_model)) AS product_count,
+    COALESCE(MAX(quote_date), '') AS latest_quote_date
+"""
+
+
+def _customer_stats(row: sqlite3.Row) -> CustomerQuoteStats:
+    return {
+        "quote_count": int(row["quote_count"] or 0),
+        "product_count": int(row["product_count"] or 0),
+        "latest_quote_date": str(row["latest_quote_date"] or ""),
+    }
 
 
 def _record(row: sqlite3.Row | None) -> QuoteRecord | None:
@@ -336,28 +361,66 @@ class SQLiteQuoteRepository:
         ).fetchall()
         return [record for record in (_record(row) for row in rows) if record is not None]
 
-    def customer_summary(self, customer_id: int, customer_name: str) -> dict[str, object]:
+    def customer_summary(self, customer_id: int, customer_name: str) -> CustomerQuoteStats:
         row = self.connection.execute(
-            """
-            SELECT
-              COUNT(DISTINCT CASE
-                WHEN COALESCE(quote_no, '') <> '' THEN quote_no
-                ELSE 'legacy-' || id
-              END) AS quote_count,
-              COUNT(DISTINCT COALESCE(NULLIF(bld_no, ''), product_model)) AS product_count,
-              COALESCE(MAX(quote_date), '') AS latest_quote_date
+            f"""
+            SELECT {_SUMMARY_FIELDS}
             FROM quote_records
             WHERE customer_id = ? OR (customer_id IS NULL AND customer_name = ? COLLATE NOCASE)
             """,
             (customer_id, customer_name),
         ).fetchone()
-        return {
-            "quote_count": int(row["quote_count"] or 0),
-            "product_count": int(row["product_count"] or 0),
-            "latest_quote_date": str(row["latest_quote_date"] or ""),
-        }
+        return _customer_stats(row)
 
-    def customer_history(self, customer_id: int, customer_name: str, *, limit: int) -> list[dict[str, object]]:
+    def customer_summaries(self, customers: Sequence[tuple[int, str]]) -> dict[int, CustomerQuoteStats]:
+        names = {int(customer_id): str(name) for customer_id, name in customers}
+        if not names:
+            return {}
+        if len(names) == 1:
+            customer_id, name = next(iter(names.items()))
+            return {customer_id: self.customer_summary(customer_id, name)}
+        result: dict[int, CustomerQuoteStats] = {
+            cid: {"quote_count": 0, "product_count": 0, "latest_quote_date": ""} for cid in names
+        }
+        has_legacy = self.connection.execute(
+            "SELECT 1 FROM quote_records WHERE customer_id IS NULL LIMIT 1"
+        ).fetchone() is not None
+        for ids in batched(names, CUSTOMER_SUMMARY_BATCH_SIZE):
+            if has_legacy:
+                # Join only unlinked rows by name. Deduplicate quote and product keys
+                # after merging both sources, as one quote can contain rows of both kinds.
+                placeholders = ",".join("(?, ?)" for _ in ids)
+                rows = self.connection.execute(
+                    f"""
+                    WITH selected(cid, name) AS (VALUES {placeholders}),
+                    matched AS (
+                        SELECT customer_id, id, quote_no, bld_no, product_model, quote_date
+                        FROM quote_records WHERE customer_id IN (SELECT cid FROM selected)
+                        UNION ALL
+                        SELECT s.cid, q.id, q.quote_no, q.bld_no, q.product_model, q.quote_date
+                        FROM quote_records q JOIN selected s ON q.customer_name = s.name COLLATE NOCASE
+                        WHERE q.customer_id IS NULL
+                          -- Pre-filter other batches before scanning selected to resolve the ID.
+                          AND q.customer_name COLLATE NOCASE IN (SELECT name FROM selected)
+                    )
+                    SELECT customer_id, {_SUMMARY_FIELDS} FROM matched GROUP BY customer_id
+                    """,
+                    [value for cid in ids for value in (cid, names[cid])],
+                )
+            else:
+                placeholders = ",".join("?" for _ in ids)
+                rows = self.connection.execute(
+                    f"""
+                    SELECT customer_id, {_SUMMARY_FIELDS}
+                    FROM quote_records WHERE customer_id IN ({placeholders}) GROUP BY customer_id
+                    """,
+                    ids,
+                )
+            for row in rows:
+                result[int(row["customer_id"])] = _customer_stats(row)
+        return result
+
+    def customer_history(self, customer_id: int, customer_name: str, *, limit: int) -> list[CustomerQuoteHistoryRow]:
         rows = self.connection.execute(
             """
             SELECT COALESCE(NULLIF(quote_no, ''), '历史报价-' || id) AS quote_no,

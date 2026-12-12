@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hmac
 import secrets
+from collections.abc import Iterable
 from functools import wraps
 from urllib.parse import urlsplit
 
@@ -98,6 +99,8 @@ def safe_redirect_target(target: str | None, default: str) -> str:
 
 
 def landing_page_options(permissions: object | None = None) -> list[dict[str, str]]:
+    if permissions is not None and not isinstance(permissions, Iterable):
+        raise TypeError("登录页权限必须是可迭代的权限集合。")
     granted = set(permissions) if permissions is not None else None
 
     def has(permission: str) -> bool:

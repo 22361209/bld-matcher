@@ -1,5 +1,6 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import hashlib
 import io
 import json
 import tarfile
@@ -53,6 +54,32 @@ class SharedMaterialBOMTests(unittest.TestCase):
         self.assertEqual(len(graph.production()["8235"]), 1)
         self.assertEqual(self.conn.execute("SELECT count(*) FROM material_items").fetchone()[0], 6)
         validate_graph(self.conn)
+
+    def test_indexes_keep_reference_counts_and_delete_revisions_equivalent_to_full_scans(self):
+        self.legacy("A", "KA")
+        self.legacy("B", "KA", active="0")
+        self.legacy("B", "KB")
+        self.legacy("C", "KB")
+        migrate_rows(self.conn)
+        update_bom(self.conn, dict(action="remove", parent="C", code="KB"))
+        # Historical rows may use different case or contain the same code in both columns.
+        self.legacy("ka", "Ka")
+        graph = MaterialBOM(self.conn)
+        self.assertEqual(graph.parts["KA"]["reference_count"], 2)
+        self.assertEqual(graph.parts["KB"]["reference_count"], 1)
+        self.assertEqual(graph.parts[graph.parts["KA"]["plate"]]["reference_count"], 2)
+        for code, item in graph.parts.items():
+            links = [*graph.children.get(code, ()), *graph.parents.get(code, ())]
+            removed = [row for row in graph.removed if code in (row["parent"], row["child"])]
+            sources = sorted((row["id"], row["sync_id"], row["updated_at"]) for row in graph.sources.values()
+                             if code.casefold() in (row["code"].casefold(), row["model"].casefold()))
+            snapshot = [code, item["updated_at"], links, removed, sources]
+            expected = hashlib.sha256(json.dumps(snapshot, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+            self.assertEqual(graph.delete_revision(code), expected, code)
+        old = graph.delete_revision("KA")
+        self.conn.execute("UPDATE material_items SET updated_at='2026-02-01' WHERE model='ka'")
+        self.assertEqual(graph.delete_revision("KA"), old)
+        self.assertNotEqual(MaterialBOM(self.conn).delete_revision("KA"), old)
 
     def test_shared_stock_independent_yields_copy_and_assembly_explosion(self):
         for code in ("A", "B", "W"):

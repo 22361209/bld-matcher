@@ -45,7 +45,7 @@ def _read_rows(path: Path) -> list[list[object]]:
         finally:
             workbook.close()
     if path.suffix.lower() == ".xls":
-        book = xlrd.open_workbook(path, ignore_workbook_corruption=True)
+        book = xlrd.open_workbook(str(path), ignore_workbook_corruption=True)
         sheet = book.sheet_by_index(0)
         return [[sheet.cell_value(r, c) for c in range(sheet.ncols)] for r in range(sheet.nrows)]
     raise ValueError("报价记录导入仅支持 .xls 或 .xlsx。")

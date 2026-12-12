@@ -2,13 +2,16 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
+from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from openpyxl import Workbook, load_workbook
+from openpyxl.cell.cell import MergedCell
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.worksheet import Worksheet
 
 
 PLAN_HEADERS = ["型号", "车型", "计划数/只", "L", "R", "冲压完成时间", "备注"]
@@ -43,7 +46,14 @@ SUMMARY_HEADERS = [
 ]
 
 
-def normalize_model(value: Any) -> str:
+def _active_worksheet(workbook: Workbook) -> Worksheet:
+    sheet = workbook.active
+    if not isinstance(sheet, Worksheet):
+        raise ValueError("工作簿没有可用的活动工作表，请选中数据工作表后保存。")
+    return sheet
+
+
+def normalize_model(value: object) -> str:
     if value is None:
         return ""
     if isinstance(value, float) and value.is_integer():
@@ -51,16 +61,18 @@ def normalize_model(value: Any) -> str:
     return str(value).strip()
 
 
-def to_number(value: Any, field_name: str, row_number: int) -> float:
+def to_number(value: object, field_name: str, row_number: int, *, sheet: str = "生产计划") -> float:
     if value in (None, ""):
-        raise ValueError(f"生产计划第 {row_number} 行缺少 {field_name}")
+        raise ValueError(f"{sheet}第 {row_number} 行缺少 {field_name}")
+    if not isinstance(value, (int, float, str)):
+        raise ValueError(f"{sheet}第 {row_number} 行的 {field_name} 不是数字：{value}")
     try:
         return float(value)
-    except (TypeError, ValueError) as exc:
-        raise ValueError(f"生产计划第 {row_number} 行的 {field_name} 不是数字：{value}") from exc
+    except ValueError as exc:
+        raise ValueError(f"{sheet}第 {row_number} 行的 {field_name} 不是数字：{value}") from exc
 
 
-def clean_sheet_title(value: Any) -> str:
+def clean_sheet_title(value: object) -> str:
     text = normalize_model(value)
     if not text:
         return datetime.now().strftime("%Y%m%d%H%M")
@@ -89,10 +101,22 @@ def format_spec(thickness: float, width: float, length: float) -> str:
     return f"{format_thickness(thickness)}×{format_int(width)}×{format_int(length)}"
 
 
+def _material_dimensions(values: tuple[object, ...], row_number: int) -> tuple[float, float, float] | None:
+    # A partial row is ignored by both the source workbook refresh and the material reader.
+    if any(values[index] in (None, "") for index in (6, 8, 9, 10)):
+        return None
+    return (
+        to_number(values[8], "厚度", row_number, sheet="材料数据"),
+        to_number(values[9], "宽度", row_number, sheet="材料数据"),
+        to_number(values[10], "长度", row_number, sheet="材料数据"),
+    )
+
+
 def sync_material_specs_from_dimensions(path: Path) -> int:
-    values_wb = load_workbook(path, read_only=True, data_only=True)
-    edit_wb = load_workbook(path)
-    try:
+    with (
+        closing(load_workbook(path, read_only=True, data_only=True)) as values_wb,
+        closing(load_workbook(path)) as edit_wb,
+    ):
         if "材料数据" not in values_wb.sheetnames:
             raise ValueError("材料数据文件里找不到工作表：材料数据")
         values_ws = values_wb["材料数据"]
@@ -102,31 +126,27 @@ def sync_material_specs_from_dimensions(path: Path) -> int:
             model = normalize_model(values[0])
             if not model:
                 continue
-            pieces = values[6]
-            thickness = values[8]
-            width = values[9]
-            length = values[10]
-            if any(value in (None, "") for value in [pieces, thickness, width, length]):
-                continue
             try:
-                spec_text = format_spec(float(thickness), float(width), float(length))
-            except (TypeError, ValueError):
+                dimensions = _material_dimensions(values, row_number)
+            except ValueError:
                 continue
+            if dimensions is None:
+                continue
+            spec_text = format_spec(*dimensions)
             cell = edit_ws.cell(row_number, 6)
+            if isinstance(cell, MergedCell):
+                raise ValueError(f"材料数据第 {row_number} 行的规格尺寸位于合并单元格中，请取消合并后重试。")
             if str(cell.value or "") != spec_text:
                 cell.value = spec_text
                 changed += 1
         if changed:
             edit_wb.save(path)
         return changed
-    finally:
-        values_wb.close()
-        edit_wb.close()
 
 
 def create_plan_template(path: Path) -> None:
     wb = Workbook()
-    ws = wb.active
+    ws = _active_worksheet(wb)
     ws.title = "生产计划"
     ws.merge_cells("A1:G1")
     ws["A1"] = "26年4月冲压生产计划260423"
@@ -154,7 +174,7 @@ def create_plan_template(path: Path) -> None:
 def read_plan(path: Path) -> tuple[str, list[dict[str, Any]]]:
     wb = load_workbook(path, data_only=True)
     try:
-        ws = wb.active
+        ws = _active_worksheet(wb)
         title = ws["A1"].value if ws["A1"].value else path.stem
 
         header_row = None
@@ -208,12 +228,10 @@ def read_materials(path: Path) -> dict[str, list[dict[str, Any]]]:
             model = normalize_model(values[0])
             if not model:
                 continue
-            pieces = values[6]
-            thickness = values[8]
-            width = values[9]
-            length = values[10]
-            if any(value in (None, "") for value in [pieces, thickness, width, length]):
+            dimensions = _material_dimensions(values, row_number)
+            if dimensions is None:
                 continue
+            thickness, width, length = dimensions
             rows_by_model[model].append(
                 {
                     "source_row": row_number,
@@ -222,11 +240,11 @@ def read_materials(path: Path) -> dict[str, list[dict[str, Any]]]:
                     "category": values[2],
                     "car": values[3],
                     "part": values[4],
-                    "spec_text": format_spec(float(thickness), float(width), float(length)),
-                    "pieces": float(pieces),
-                    "thickness": float(thickness),
-                    "width": float(width),
-                    "length": float(length),
+                    "spec_text": format_spec(thickness, width, length),
+                    "pieces": to_number(values[6], "下料只数", row_number, sheet="材料数据"),
+                    "thickness": thickness,
+                    "width": width,
+                    "length": length,
                 }
             )
         return rows_by_model
@@ -342,7 +360,7 @@ def spec_sort_key(spec: str) -> tuple[float, float, float, str]:
         return 0, 0, 0, spec
 
 
-def style_plan_sheet(ws: Any) -> None:
+def style_plan_sheet(ws: Worksheet) -> None:
     blue = "1F4E78"
     thin = Side(style="thin", color="B7B7B7")
     for cell in ws[2]:
@@ -360,7 +378,7 @@ def style_plan_sheet(ws: Any) -> None:
         ws.column_dimensions[get_column_letter(idx)].width = width
 
 
-def style_output_sheet(ws: Any, header_rows: tuple[int, ...] = (), title_merge: str | None = None) -> None:
+def style_output_sheet(ws: Worksheet, header_rows: tuple[int, ...] = (), title_merge: str | None = None) -> None:
     blue = "1F4E78"
     light = "D9EAF7"
     total_fill = "FFF2CC"
@@ -389,9 +407,9 @@ def style_output_sheet(ws: Any, header_rows: tuple[int, ...] = (), title_merge: 
         ws[title_merge.split(":")[0]].alignment = Alignment(horizontal="center", vertical="center")
     widths: dict[int, int] = {}
     for row in ws.iter_rows():
-        for cell in row:
+        for column, cell in enumerate(row, start=1):
             value = "" if cell.value is None else str(cell.value)
-            widths[cell.column] = min(max(widths.get(cell.column, 0), len(value) + 2), 56)
+            widths[column] = min(max(widths.get(column, 0), len(value) + 2), 56)
     for column, width in widths.items():
         ws.column_dimensions[get_column_letter(column)].width = max(width, 10)
     for row in ws.iter_rows():
@@ -414,7 +432,7 @@ def write_output(
     total_bars = sum(item["bar_qty"] for item in detail)
 
     wb = Workbook()
-    ws_total = wb.active
+    ws_total = _active_worksheet(wb)
     ws_total.title = "总汇总"
     ws_total.append([f"{title}料单汇总"])
     ws_total.append(["下料总数/只", format_int(total_qty)])

@@ -12,6 +12,8 @@ from typing import cast
 from .domain import (
     QUOTE_CURRENCIES,
     QUOTE_MAX_PRICE,
+    CustomerQuoteHistoryRow,
+    CustomerQuoteStats,
     DrawingFileReference,
     QuoteDrawingLinkView,
     QuoteFilters,
@@ -463,14 +465,11 @@ class QuoteService:
             options[record.id] = options_by_customer[customer_id]
         return options
 
-    def customer_summaries(self, customers: Sequence[tuple[int, str]]) -> dict[int, dict[str, object]]:
+    def customer_summaries(self, customers: Sequence[tuple[int, str]]) -> dict[int, CustomerQuoteStats]:
         if not customers:
             return {}
         with self.unit_of_work_factory() as unit_of_work:
-            return {
-                int(customer_id): unit_of_work.repository.customer_summary(int(customer_id), str(customer_name))
-                for customer_id, customer_name in customers
-            }
+            return unit_of_work.repository.customer_summaries(customers)
 
     def customer_quote_history(
         self,
@@ -478,7 +477,7 @@ class QuoteService:
         customer_name: str,
         *,
         limit: int = 50,
-    ) -> list[dict[str, object]]:
+    ) -> list[CustomerQuoteHistoryRow]:
         with self.unit_of_work_factory() as unit_of_work:
             return unit_of_work.repository.customer_history(
                 int(customer_id),

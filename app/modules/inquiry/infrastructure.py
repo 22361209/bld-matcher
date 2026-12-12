@@ -25,11 +25,21 @@ from .domain import (
     looks_like_bld_shorthand,
 )
 from .adjustments import InquiryAdjustment
+from .excel.analysis import analyze_number_rows
 from .excel.cleanup import WorkbookCleanupResult
 from .excel.preview import PREVIEW_WINDOW_ROWS, preview_inquiry_rows
 
 
 ALLOWED_WORKBOOK_SUFFIXES = frozenset({".xls", ".xlsx"})
+
+
+def _plain_number_cells(numbers: list[str]) -> bool:
+    # Keep XLSX semantics for formulas, error cells, XML controls and Excel size limits.
+    return len(numbers) < 1_048_576 and all(
+        0 < len(number) <= 32_767 and number.isascii() and number.isprintable()
+        and not number.startswith(("=", "#"))
+        for number in numbers
+    )
 
 
 class WorkbookInquiryEngine:
@@ -82,7 +92,7 @@ class WorkbookInquiryEngine:
 
     def write_numbers_workbook(self, numbers: list[str], path: Path) -> Path:
         workbook = Workbook()
-        sheet = workbook.active
+        sheet = workbook.worksheets[0]
         sheet.title = "OpenClaw号码"
         sheet.append(["OE号"])
         for number in numbers:
@@ -95,7 +105,7 @@ class WorkbookInquiryEngine:
 
     def write_numbers_summary(self, summary: dict, output_path: Path, options: PriceOptions) -> None:
         workbook = Workbook()
-        sheet = workbook.active
+        sheet = workbook.worksheets[0]
         sheet.title = "OpenClaw号码"
         headers = ["OE号", "BLD NO."]
         price_label = PRICE_LABELS.get(options.price_mode, "")
@@ -138,34 +148,25 @@ class WorkbookInquiryEngine:
         persistent_source_path: Path | None = None,
         output_path: Path | None = None,
     ) -> tuple[dict, Path | None]:
+        def analyze_number_workbook(path: Path) -> dict:
+            self.write_numbers_workbook(numbers, path)
+            return self.analyze_workbook(
+                path, self.internal_output_dir / "__analysis.xlsx", catalog, write_output=False, options=options,
+            )
+
         source_path = persistent_source_path
         # Editable web previews need a physical source row, even for a single fragment.
         editable_preview = source_path is not None and output_path is None
         if not editable_preview and len(numbers) == 1 and looks_like_bld_shorthand(numbers[0]):
             summary = bld_fragment_summary(catalog, numbers[0])
-        elif source_path is not None:
-            self.write_numbers_workbook(numbers, source_path)
-            summary = generate_excel_with_bld(
-                source_path,
-                self.internal_output_dir / "__analysis.xlsx",
-                catalog,
-                write_output=False,
-                **options.as_kwargs(),
-            )
-            summary = augment_summary_with_bld_fragments(summary, catalog)
         else:
-            with tempfile.TemporaryDirectory(prefix="bld-inquiry-analysis-") as temporary_dir:
-                temporary_source = self.write_numbers_workbook(
-                    numbers,
-                    Path(temporary_dir) / "numbers.xlsx",
-                )
-                summary = generate_excel_with_bld(
-                    temporary_source,
-                    self.internal_output_dir / "__analysis.xlsx",
-                    catalog,
-                    write_output=False,
-                    **options.as_kwargs(),
-                )
+            if source_path is not None:
+                summary = analyze_number_workbook(source_path)
+            elif output_path is None and _plain_number_cells(numbers):
+                summary = analyze_number_rows(numbers, catalog, price_mode=options.price_mode)
+            else:
+                with tempfile.TemporaryDirectory(prefix="bld-inquiry-analysis-") as temporary_dir:
+                    summary = analyze_number_workbook(Path(temporary_dir) / "numbers.xlsx")
             summary = augment_summary_with_bld_fragments(summary, catalog)
         summary = attach_product_details(summary, catalog)
         if output_path is not None:
@@ -196,7 +197,8 @@ class WorkbookInquiryEngine:
             adjustments=adjustments,
             include_source_columns=include_source_columns,
             header_rows=header_rows,
-            **options.as_kwargs(),
+            price_mode=options.price_mode,
+            exchange_rate=options.exchange_rate,
         )
 
     def sanitize(self, source_path: Path) -> WorkbookCleanupResult:

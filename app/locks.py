@@ -1,15 +1,15 @@
 from __future__ import annotations
 
+import sys
 from contextlib import contextmanager
 from datetime import datetime
 
 from .config import DATA_DIR
 
-try:
-    import fcntl
-except ModuleNotFoundError:
-    fcntl = None
+if sys.platform == "win32":
     import msvcrt
+else:
+    import fcntl
 
 
 class ImportLockError(RuntimeError):
@@ -23,14 +23,14 @@ def import_lock(actor: str, label: str = "全局导入"):
     lock_path = lock_dir / "import.lock"
     with lock_path.open("a+", encoding="utf-8") as handle:
         try:
-            if fcntl is not None:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-            else:
+            if sys.platform == "win32":
                 handle.seek(0)
                 msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except (BlockingIOError, OSError) as exc:
             current = ""
-            if fcntl is not None:
+            if sys.platform != "win32":
                 handle.seek(0)
                 current = handle.read().strip()
             detail = f"：{current}" if current else ""
@@ -45,8 +45,8 @@ def import_lock(actor: str, label: str = "全局导入"):
             handle.seek(0)
             handle.truncate()
             handle.flush()
-            if fcntl is not None:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-            else:
+            if sys.platform == "win32":
                 handle.seek(0)
                 msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)

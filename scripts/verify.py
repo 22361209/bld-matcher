@@ -8,31 +8,15 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-TYPECHECK_PATHS = (
-    "app/platform",
-    "app/modules/admin",
-    "app/modules/business_sync",
-    "app/modules/contracts",
-    "app/modules/costing",
-    "app/modules/development",
-    "app/modules/inquiry/alias_web.py",
-    "app/modules/inquiry/download_web.py",
-    "app/modules/inquiry/excel",
-    "app/modules/inquiry/match_web.py",
-    "app/modules/inquiry/web_helpers.py",
-    "app/modules/materials",
-    "app/modules/tubes",
-    "app/modules/products/catalog_web.py",
-    "app/modules/products/catalog_import.py",
-    "app/modules/products/catalog_template.py",
-    "app/modules/products/api.py",
-    "app/modules/products/media_web.py",
-    "app/modules/products/records_web.py",
-    "app/modules/products/repository.py",
-    "app/modules/products/service.py",
-    "scripts/cleanup_runtime.py",
-    "scripts/runtime_probe.py",
-    "tools/costing_trial.py",
+TYPECHECK_PATHS = ("app", "scripts", "tools", "app.py", "wsgi.py")
+# Function-based pytest cases are not collected by unittest discovery.
+PYTEST_MODULES = (
+    "tests/test_customer_documents.py",
+    "tests/test_customer_products.py",
+    "tests/test_development_core.py",
+    "tests/test_development_files.py",
+    "tests/test_development_grid.py",
+    "tests/test_development_lookup.py",
 )
 
 
@@ -60,8 +44,7 @@ def main() -> int:
     run([sys.executable, "scripts/openapi_snapshot.py", "--check"])
     if not args.quick:
         run([sys.executable, "-m", "unittest", "discover", "-v"])
-        run([sys.executable, "-m", "pytest", "-q", "tests/test_development_core.py",
-             "tests/test_development_files.py", "tests/test_development_grid.py", "tests/test_development_lookup.py"])
+        run([sys.executable, "-m", "pytest", "-q", *PYTEST_MODULES])
     print("verification: ok")
     return 0
 

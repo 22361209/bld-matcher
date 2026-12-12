@@ -146,4 +146,14 @@ OpenClaw 内部 API 的询价导出固定写入 `outputs/openclaw/`，文件名�
 uv run python scripts/verify.py
 ```
 
-统一验收包括项目合同、依赖锁、Ruff、Python 语法和完整回归测试；GitHub CI 使用同一入口。
+本机和 GitHub CI 共用统一验收入口。检查包括项目合同、依赖锁、Ruff、Python 编译、路由与 OpenAPI 快照。Pyright 覆盖 `app/`、`scripts/`、`tools/`、`app.py` 和 `wsgi.py`。完整验证运行 unittest 及客户资料、客户商品和产品开发模块的 pytest 用例。使用支持 `node --test` 的 Node.js 运行浏览器逻辑测试，未安装 Node.js 时相关用例会标为跳过。
+
+### 生产 BOM 性能复测
+
+在项目根目录执行以下命令。脚本在临时目录生成测试数据库，不需要本机业务数据，也不会连接 5055。
+
+```bash
+uv run python -m scripts.benchmark_material_bom --assemblies 600 --rounds 9
+```
+
+默认样本包含 600 个母件、1,200 个共享冲压件、20 种板料和 3,600 条装配关系。每个视图预热一次，记录从读取物料到准备首屏数据的耗时中位数，材料明细还包含可见行的删除校验值。摘要覆盖首屏内容、记录总数、筛选选项和相关校验值。比较不同版本时应使用相同样本，在同一机器上先比对摘要再比较耗时。计时不含模板渲染、浏览器和网络。

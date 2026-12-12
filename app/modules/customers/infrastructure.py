@@ -1,23 +1,29 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING
 
 from .domain import CustomerQuoteSummary
+from .service import ContractCustomerReader as ContractReaderBase
+from .service import CustomerBusinessReader
+
+if TYPE_CHECKING:
+    from app.modules.quotes.domain import CustomerQuoteStats
+    from app.modules.quotes.service import QuoteService
 
 
-class QuoteCustomerReader:
-    def __init__(self, service_factory: Callable[[], Any] | None = None) -> None:
+class QuoteCustomerReader(CustomerBusinessReader):
+    def __init__(self, service_factory: Callable[[], QuoteService] | None = None) -> None:
         self.service_factory = service_factory
 
-    def _service(self):
+    def _service(self) -> QuoteService:
         if self.service_factory is not None:
             return self.service_factory()
         from app.modules.quotes.factory import get_quote_service
 
         return get_quote_service()
 
-    def quote_stats(self, customers: list[tuple[int, str]]) -> dict[int, dict[str, object]]:
+    def quote_stats(self, customers: list[tuple[int, str]]) -> dict[int, CustomerQuoteStats]:
         return self._service().customer_summaries(customers)
 
     def quote_history(self, customer_id: int, customer_name: str, *, limit: int = 50) -> list[CustomerQuoteSummary]:
@@ -42,7 +48,7 @@ class QuoteCustomerReader:
         return self._service().rename_customer_references(customer_id, old_name, new_name, transaction=transaction)
 
 
-class ContractCustomerReader:
+class ContractCustomerReader(ContractReaderBase):
     def documents(self, customer_id: int, customer_name: str, *, limit: int = 50) -> list[dict[str, object]]:
         from app.modules.contracts.factory import get_contract_service
 

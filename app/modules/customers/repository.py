@@ -137,8 +137,9 @@ def insert_customer(
         """,
         (name, sync_id, code, owner_username, now_text(), now_text()),
     )
-    customer = get_customer(connection, int(cursor.lastrowid))
-    assert customer is not None
+    customer = get_customer(connection, cursor.lastrowid) if cursor.lastrowid is not None else None
+    if customer is None:
+        raise RuntimeError("Created customer could not be reloaded.")
     return customer
 
 
@@ -304,8 +305,9 @@ def insert_contact(
         """,
         (customer_id, name, title, role, phone, email, wechat, int(is_primary), timestamp, timestamp),
     )
-    contact = get_contact(connection, customer_id, int(cursor.lastrowid))
-    assert contact is not None
+    contact = get_contact(connection, customer_id, cursor.lastrowid) if cursor.lastrowid is not None else None
+    if contact is None:
+        raise RuntimeError("Created contact could not be reloaded.")
     return contact
 
 

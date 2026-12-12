@@ -12,6 +12,7 @@ import tempfile
 import time
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
+from typing import TypedDict
 from urllib.parse import urlencode
 
 
@@ -69,7 +70,18 @@ def _percentile(samples: list[float], fraction: float) -> float:
     return ordered[index]
 
 
-def _measure(client, path: str, *, warmup: int, rounds: int) -> dict[str, object]:
+class PageMeasurement(TypedDict):
+    path: str
+    rounds: int
+    response_bytes: int
+    min_ms: float
+    max_ms: float
+    p50_ms: float
+    p95_ms: float
+    samples_ms: list[float]
+
+
+def _measure(client, path: str, *, warmup: int, rounds: int) -> PageMeasurement:
     for _ in range(warmup):
         response = client.get(path)
         response.get_data()

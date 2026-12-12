@@ -33,15 +33,30 @@ class MaterialBOM:
         self.source_aliases = defaultdict(list)
         for r in conn.execute("SELECT origin,relation FROM bom_source_aliases"):
             self.source_aliases[r["relation"]].append(r["origin"])
-        self.sources = {r["sync_id"]: dict(r) for r in conn.execute(
-            "SELECT id,sync_id,source_row,car,category,model,code,updated_at FROM material_items")}
+        # Index each source once in the same read snapshot as the parts. A source
+        # can refer to the same code in both columns and must only be counted once.
+        self.sources = {}
+        self._source_versions = defaultdict(list)
+        historical_child = {row[0] for row in conn.execute("SELECT code FROM tube_items")}
+        historical_models = set()
+        for source in conn.execute("SELECT id,sync_id,source_row,car,category,model,code,updated_at FROM material_items"):
+            self.sources[source["sync_id"]] = dict(source)
+            historical_child.add(source["code"])
+            historical_models.add(source["model"])
+            version = (source["id"], source["sync_id"], source["updated_at"])
+            for key in {str(source[field] or "").casefold() for field in ("code", "model")}:
+                self._source_versions[key].append(version)
         for row in conn.execute("SELECT * FROM bom_links ORDER BY parent,child"):
             link = dict(row)
             self.children[link["parent"]].append(link)
             self.parents[link["child"]].append(link)
         self.removed = []
+        self._removed_by_code = defaultdict(list)
         for row in conn.execute("SELECT * FROM bom_removed_links ORDER BY parent,child"):
-            self.removed.append(dict(row, removed=True))
+            removed = dict(row, removed=True)
+            self.removed.append(removed)
+            self._removed_by_code[row["parent"]].append(removed)
+            self._removed_by_code[row["child"]].append(removed)
         for p in self.parts.values():
             if p["kind"] == PLATE:
                 p["spec"] = exact_spec(p)
@@ -55,18 +70,13 @@ class MaterialBOM:
                 p["gross_weight"] = weights["gross_weight"] if weights else None
             gross_weight = p.get("gross_weight")
             p["gross_weight_display"] = format(float(gross_weight), ".4f") if isinstance(gross_weight, str) and gross_weight else "—"
-        referenced = set(self.children)
-        referenced.update(link["child"] for links in self.children.values() for link in links)
-        referenced.update(link[k] for link in self.removed for k in ("parent", "child"))
-        referenced.update(p["plate"] for p in self.parts.values() if p["plate"])
-        incoming = {link["child"] for links in self.children.values() for link in links}
+        plate_uses = Counter(p["plate"] for p in self.parts.values() if p["plate"])
+        incoming = set(self.parents) | set(plate_uses)
         incoming.update(link["child"] for link in self.removed)
-        incoming.update(p["plate"] for p in self.parts.values() if p["plate"])
-        historical = {r[0] for r in conn.execute("SELECT code FROM material_items WHERE code IS NOT NULL UNION SELECT model FROM material_items WHERE model IS NOT NULL")}
-        historical_child = {r[0] for r in conn.execute("SELECT code FROM material_items WHERE code IS NOT NULL UNION SELECT code FROM tube_items")}
-        historical.update(r[0] for r in conn.execute("SELECT code FROM tube_items"))
+        referenced = incoming | set(self.children) | set(self._removed_by_code)
+        historical = historical_child | historical_models
         for p in self.parts.values():
-            p["reference_count"] = len(self.parents[p["code"]]) + sum(other["plate"] == p["code"] for other in self.parts.values())
+            p["reference_count"] = len(self.parents[p["code"]]) + plate_uses[p["code"]]
             if p["kind"] == ASSEMBLY:
                 p["deletable"] = p["code"] not in incoming and p["code"] not in historical_child
             elif p["kind"] == PLATE:
@@ -78,9 +88,8 @@ class MaterialBOM:
         # Deletion cascades to links even when the part itself did not change.
         item = self.parts[code]
         links = [*self.children.get(code, ()), *self.parents.get(code, ())]
-        removed = [r for r in self.removed if code in (r["parent"], r["child"])]
-        historical = sorted((r["id"], r["sync_id"], r["updated_at"]) for r in self.sources.values()
-                            if any(str(r[key] or "").casefold() == code.casefold() for key in ("code", "model")))
+        removed = self._removed_by_code.get(code, [])
+        historical = sorted(self._source_versions.get(code.casefold(), ()))
         snapshot = [code, item["updated_at"], links, removed, historical]
         return sha256(json.dumps(snapshot, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 

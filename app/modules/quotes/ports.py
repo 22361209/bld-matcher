@@ -4,7 +4,16 @@ from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import ContextManager, Protocol, Self
 
-from .domain import DrawingFileReference, QuoteDraft, QuoteDrawingLink, QuoteFilters, QuoteRecord, QuoteStats
+from .domain import (
+    CustomerQuoteHistoryRow,
+    CustomerQuoteStats,
+    DrawingFileReference,
+    QuoteDraft,
+    QuoteDrawingLink,
+    QuoteFilters,
+    QuoteRecord,
+    QuoteStats,
+)
 
 
 class QuoteRepository(Protocol):
@@ -36,9 +45,11 @@ class QuoteRepository(Protocol):
 
     def list_by_quote_no(self, quote_no: str) -> list[QuoteRecord]: ...
 
-    def customer_summary(self, customer_id: int, customer_name: str) -> dict[str, object]: ...
+    def customer_summary(self, customer_id: int, customer_name: str) -> CustomerQuoteStats: ...
 
-    def customer_history(self, customer_id: int, customer_name: str, *, limit: int) -> list[dict[str, object]]: ...
+    def customer_summaries(self, customers: Sequence[tuple[int, str]]) -> dict[int, CustomerQuoteStats]: ...
+
+    def customer_history(self, customer_id: int, customer_name: str, *, limit: int) -> list[CustomerQuoteHistoryRow]: ...
 
     def customer_product_options(self, customer_id: int, customer_name: str) -> list[dict[str, str]]: ...
 
@@ -52,7 +63,8 @@ class QuoteRepository(Protocol):
 
 
 class QuoteUnitOfWork(Protocol):
-    repository: QuoteRepository
+    @property
+    def repository(self) -> QuoteRepository: ...
 
     def join(self, transaction: object) -> QuoteRepository: ...
 

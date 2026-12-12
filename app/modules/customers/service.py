@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
-from typing import Any
+from typing import TYPE_CHECKING, Any, TypedDict
 
 from app.platform.audit_store import log_event
 from app.platform.sync_identity import stable_sync_id
@@ -20,13 +20,25 @@ from .domain import (
     contacts_version,
 )
 
+if TYPE_CHECKING:
+    from app.modules.quotes.domain import CustomerQuoteStats
+
 
 ConnectionFactory = Callable[[], AbstractContextManager[Any]]
 OwnerValidator = Callable[[str], bool]
 
 
+class CustomerDetail(TypedDict):
+    customer: Customer
+    summary: CustomerSummary
+    contacts: list[CustomerContact]
+    contacts_version: str
+    quotes: list[CustomerQuoteSummary]
+    contracts: list[dict[str, object]]
+
+
 class CustomerBusinessReader:
-    def quote_stats(self, customers: list[tuple[int, str]]) -> dict[int, dict[str, object]]:
+    def quote_stats(self, customers: list[tuple[int, str]]) -> dict[int, CustomerQuoteStats]:
         return {}
 
     def quote_history(self, customer_id: int, customer_name: str, *, limit: int = 50) -> list[CustomerQuoteSummary]:
@@ -34,7 +46,6 @@ class CustomerBusinessReader:
 
     def rename_customer_references(self, customer_id: int, old_name: str, new_name: str, *, transaction: object) -> int:
         return 0
-
 
 
 class ContractCustomerReader:
@@ -50,6 +61,19 @@ def customer_sync_id(name: str) -> str:
 
 def _bounded_filter_text(value: object, *, limit: int) -> str:
     return " ".join(str(value or "").split())[:limit]
+
+
+def _customer_summary(
+    customer: Customer, primary: CustomerContact | None, stats: CustomerQuoteStats | None
+) -> CustomerSummary:
+    return CustomerSummary(
+        customer=customer,
+        primary_contact=primary,
+        quote_count=stats["quote_count"] if stats else 0,
+        quoted_product_count=stats["product_count"] if stats else 0,
+        latest_quote_date=stats["latest_quote_date"] if stats else "",
+        file_count=0,
+    )
 
 
 def _require_version(current: str, expected: str | None) -> None:
@@ -112,14 +136,7 @@ class CustomerService:
             contacts = repository.primary_contacts(connection, [customer.id for customer in customers])
         stats = self.business_reader.quote_stats([(customer.id, customer.name) for customer in customers])
         return [
-            CustomerSummary(
-                customer=customer,
-                primary_contact=contacts.get(customer.id),
-                quote_count=int(stats.get(customer.id, {}).get("quote_count", 0)),
-                quoted_product_count=int(stats.get(customer.id, {}).get("product_count", 0)),
-                latest_quote_date=str(stats.get(customer.id, {}).get("latest_quote_date", "")),
-                file_count=0,
-            )
+            _customer_summary(customer, contacts.get(customer.id), stats.get(customer.id))
             for customer in customers
         ]
 
@@ -144,19 +161,13 @@ class CustomerService:
             raise CustomerValidationError("customer.not_found", "客户不存在。")
         return customer
 
-    def detail(self, customer_id: int, *, include_business: bool = True) -> dict[str, object]:
+    def detail(self, customer_id: int, *, include_business: bool = True) -> CustomerDetail:
         customer = self.get(customer_id)
         with self.connection_factory() as connection:
             contacts = repository.list_contacts(connection, customer_id)
-        stats = self.business_reader.quote_stats([(customer.id, customer.name)]).get(customer.id, {})
-        summary = CustomerSummary(
-            customer=customer,
-            primary_contact=next((contact for contact in contacts if contact.is_primary), None),
-            quote_count=int(stats.get("quote_count", 0)),
-            quoted_product_count=int(stats.get("product_count", 0)),
-            latest_quote_date=str(stats.get("latest_quote_date", "")),
-            file_count=0,
-        )
+        stats = self.business_reader.quote_stats([(customer.id, customer.name)]).get(customer.id)
+        primary = next((contact for contact in contacts if contact.is_primary), None)
+        summary = _customer_summary(customer, primary, stats)
         return {
             "customer": customer,
             "summary": summary,

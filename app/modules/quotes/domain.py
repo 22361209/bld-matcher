@@ -5,6 +5,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
+from typing import TypedDict
 
 
 QUOTE_CURRENCIES = frozenset({"CNY", "USD", "EUR"})
@@ -33,6 +34,21 @@ class QuoteValidationError(ValueError):
         self.code = code
         self.message = message
         self.field = field
+
+
+class CustomerQuoteStats(TypedDict):
+    quote_count: int
+    product_count: int
+    latest_quote_date: str
+
+
+class CustomerQuoteHistoryRow(TypedDict):
+    quote_no: str
+    quote_date: str
+    line_count: int
+    product_count: int
+    currency: str
+    quoted_by: str
 
 
 @dataclass(frozen=True, slots=True)

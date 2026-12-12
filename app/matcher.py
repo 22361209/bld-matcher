@@ -246,13 +246,12 @@ class ProductCatalog:
         unique_rows = self._unique_rows(rows)
         if len(unique_rows) < 2:
             return None
-        parsed = [variant_base(row.get("BLD NO.")) for row in unique_rows]
-        if not all(parsed):
-            return None
-        bases = {base for base, _ in parsed if base}
-        if len(bases) != 1:
-            return None
-        base = bases.pop()
+        base = None
+        for row in unique_rows:
+            variant = variant_base(row.get("BLD NO."))
+            if variant is None or (base is not None and variant[0] != base):
+                return None
+            base = variant[0]
         if base not in self._variant_groups:
             return None
         return default_variant(unique_rows)
@@ -264,6 +263,8 @@ class ProductCatalog:
             if "目录说明" in workbook.sheetnames and workbook["目录说明"]["B2"].value == "zh":
                 raise ValueError("中文展示目录不能作为英文主数据导入，请使用产品目录导入模板。")
             worksheet = workbook.active
+            if worksheet is None:
+                raise ValueError("产品目录缺少可读取的工作表。")
             raw_rows = list(worksheet.iter_rows(values_only=True))
             header_index, headers = find_catalog_header_row(raw_rows)
 

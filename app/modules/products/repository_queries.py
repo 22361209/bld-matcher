@@ -72,11 +72,9 @@ def _add_option_count(
     if current is not None and source_rank is not None and source_ranks is not None:
         current_rank = source_ranks.get(key)
         use_candidate = current_rank is None or source_rank < current_rank
-    buckets[key] = ProductFilterOption(
-        value=value if use_candidate else current.value,
-        label=label if use_candidate else current.label,
-        count=(current.count if current else 0) + 1,
-    )
+    if current is not None and not use_candidate:
+        value, label = current.value, current.label
+    buckets[key] = ProductFilterOption(value=value, label=label, count=(current.count if current else 0) + 1)
     if source_rank is not None and source_ranks is not None and use_candidate:
         source_ranks[key] = source_rank
 

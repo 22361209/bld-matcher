@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
+from dataclasses import dataclass
 from pathlib import Path
 
 from openpyxl import load_workbook
@@ -146,6 +148,101 @@ def summary_row(
     return row
 
 
+@dataclass(frozen=True, slots=True)
+class _SheetLayout:
+    sheet_number: int
+    first_data_row: int
+    columns: dict[str, int]
+    match_columns: list[int]
+    skip_headers: bool = True
+
+
+def _empty_summary() -> dict:
+    return {"total": 0, "matched": 0, "unmatched": 0, "rows": []}
+
+
+def _append_rows(
+    summary: dict,
+    catalog: ProductCatalog,
+    rows: Iterable[tuple],
+    layout: _SheetLayout,
+    *,
+    price_mode: str,
+    customer_code_column: int | None = None,
+    adjustments: dict[str, InquiryAdjustment] | None = None,
+    source: SourceSheetColumns | None = None,
+) -> set[str]:
+    consumed_adjustment_keys: set[str] = set()
+    columns = layout.columns
+    for row_index, values in enumerate(rows, start=layout.first_data_row):
+        inquiry_name = _cell_from_values(values, columns["name"]) if "name" in columns else ""
+        customer_product_code = (
+            _customer_code_text(_cell_from_values(values, customer_code_column + 1))
+            if customer_code_column is not None
+            else ""
+        )
+        match_values = _row_match_values(values, layout.match_columns)
+        if layout.skip_headers and _selected_match_row_is_header(match_values):
+            continue
+        inquiry_oe = _combined_match_text(match_values)
+        inquiry_desc = _cell_from_values(values, columns["description"]) if "description" in columns else ""
+        if not str(inquiry_name or "").strip() and not str(inquiry_oe or "").strip():
+            continue
+
+        adjustment_key = workbook_row_adjustment_key(layout.sheet_number, row_index)
+        adjustment = (adjustments or {}).get(adjustment_key)
+        inquiry_oe, match, tax_price_override, adjustment_note = match_inquiry_row(
+            catalog, inquiry_name, inquiry_oe, inquiry_desc, adjustment, price_mode=price_mode,
+        )
+        if adjustment and adjustment.query:
+            match_values = []
+        if adjustment is not None:
+            consumed_adjustment_keys.add(adjustment_key)
+        summary["total"] += 1
+        if match:
+            summary["matched"] += 1
+            row_summary = annotate_row_summary_with_match_columns(
+                summary_row(
+                    row_index,
+                    inquiry_oe,
+                    inquiry_name,
+                    match,
+                    customer_product_code,
+                    variant_option_rows=catalog.variant_options_for(match.bld_no),
+                ),
+                match_values,
+                match,
+            )
+            row_summary["adjustment_key"] = adjustment_key
+            if tax_price_override is not None:
+                row_summary["price_cny"] = float(tax_price_override)
+            if adjustment_note:
+                row_summary["match_note"] = (
+                    f"{row_summary['match_note']}；{adjustment_note}"
+                    if row_summary.get("match_note")
+                    else adjustment_note
+                )
+        else:
+            summary["unmatched"] += 1
+            row_summary = summary_row(
+                row_index, inquiry_oe, inquiry_name, None, customer_product_code,
+                cleared=bool(adjustment and adjustment.clear_match),
+            )
+            row_summary["adjustment_key"] = adjustment_key
+        if source is not None:
+            source.attach_row(row_summary, values)
+        summary["rows"].append(row_summary)
+    return consumed_adjustment_keys
+
+
+def analyze_number_rows(numbers: list[str], catalog: ProductCatalog, *, price_mode: str) -> dict:
+    """Use the same OE column and physical row numbers as write_numbers_workbook."""
+    summary = _empty_summary()
+    layout = _SheetLayout(sheet_number=1, first_data_row=2, columns={"oe": 1}, match_columns=[1])
+    _append_rows(summary, catalog, ((number,) for number in numbers), layout, price_mode=price_mode)
+    return summary
+
+
 def analyze_xlsx_with_bld(
     inquiry_path: Path,
     catalog: ProductCatalog,
@@ -159,7 +256,7 @@ def analyze_xlsx_with_bld(
 ) -> dict:
     workbook = load_workbook(inquiry_path, read_only=True, data_only=True)
     try:
-        summary = {"total": 0, "matched": 0, "unmatched": 0, "rows": []}
+        summary = _empty_summary()
         if include_source_columns:
             summary["source_sheets"] = []
         consumed_adjustment_keys: set[str] = set()
@@ -195,64 +292,13 @@ def analyze_xlsx_with_bld(
                 )
             first_data_row = header_row + 1
             rows = sheet.iter_rows(min_row=first_data_row, values_only=True)
-            for row_index, values in enumerate(rows, start=first_data_row):
-                inquiry_name = _cell_from_values(values, columns["name"]) if "name" in columns else ""
-                customer_product_code = (
-                    _customer_code_text(_cell_from_values(values, customer_code_column + 1))
-                    if customer_code_column is not None
-                    else ""
-                )
-                match_values = _row_match_values(values, selected_match_columns)
-                if override != 0 and _selected_match_row_is_header(match_values):
-                    continue
-                inquiry_oe = _combined_match_text(match_values)
-                inquiry_desc = _cell_from_values(values, columns["description"]) if "description" in columns else ""
-                if not str(inquiry_name or "").strip() and not str(inquiry_oe or "").strip():
-                    continue
-
-                adjustment_key = workbook_row_adjustment_key(sheet_number, row_index)
-                adjustment = (adjustments or {}).get(adjustment_key)
-                inquiry_oe, match, tax_price_override, adjustment_note = match_inquiry_row(
-                    catalog, inquiry_name, inquiry_oe, inquiry_desc, adjustment, price_mode=price_mode,
-                )
-                if adjustment and adjustment.query:
-                    match_values = []
-                if adjustment is not None:
-                    consumed_adjustment_keys.add(adjustment_key)
-                summary["total"] += 1
-                if match:
-                    summary["matched"] += 1
-                    row_summary = annotate_row_summary_with_match_columns(
-                        summary_row(
-                            row_index,
-                            inquiry_oe,
-                            inquiry_name,
-                            match,
-                            customer_product_code,
-                            variant_option_rows=catalog.variant_options_for(match.bld_no),
-                        ),
-                        match_values,
-                        match,
-                    )
-                    row_summary["adjustment_key"] = adjustment_key
-                    if tax_price_override is not None:
-                        row_summary["price_cny"] = float(tax_price_override)
-                    if adjustment_note:
-                        row_summary["match_note"] = (
-                            f"{row_summary['match_note']}；{adjustment_note}"
-                            if row_summary.get("match_note")
-                            else adjustment_note
-                        )
-                else:
-                    summary["unmatched"] += 1
-                    row_summary = summary_row(
-                        row_index, inquiry_oe, inquiry_name, None, customer_product_code,
-                        cleared=bool(adjustment and adjustment.clear_match),
-                    )
-                    row_summary["adjustment_key"] = adjustment_key
-                if source is not None:
-                    source.attach_row(row_summary, values)
-                summary["rows"].append(row_summary)
+            layout = _SheetLayout(
+                sheet_number, first_data_row, columns, selected_match_columns, skip_headers=override != 0,
+            )
+            consumed_adjustment_keys.update(_append_rows(
+                summary, catalog, rows, layout, price_mode=price_mode, customer_code_column=customer_code_column,
+                adjustments=adjustments, source=source,
+            ))
             if source is not None:
                 source.append_to(summary["source_sheets"])
 

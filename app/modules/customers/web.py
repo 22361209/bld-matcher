@@ -88,7 +88,7 @@ def register(app) -> None:
         summaries = [
             replace(
                 summary,
-                file_count=document_summaries.get(summary.customer.id).group_count
+                file_count=document_summaries[summary.customer.id].group_count
                 if summary.customer.id in document_summaries
                 else 0,
             )

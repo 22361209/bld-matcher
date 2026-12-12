@@ -20,7 +20,8 @@ class InquiryRepository(Protocol):
 
 
 class InquiryUnitOfWork(Protocol):
-    repository: InquiryRepository
+    @property
+    def repository(self) -> InquiryRepository: ...
 
     def __enter__(self) -> Self: ...
 
