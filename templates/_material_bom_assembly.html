@@ -1,54 +1,99 @@
+{% set assembly_links = children[detail.code] if detail else [] %}
+{% set structure_revision = ([detail.updated_at] + assembly_links|map(attribute='updated_at')|list)|max if detail else '' %}
 {% macro assembly_child_row(link=none) %}
 {% set child = parts[link.child] if link else none %}
 <tr data-bom-child-row>
-  <td class="bom-sequence-cell"><span class="bom-row-number" data-bom-row-number></span><span class="bom-row-controls"><button type="button" data-bom-add-row aria-label="在此行下增加一行">＋</button><button type="button" data-bom-remove-row aria-label="删除此行">−</button></span></td>
-  <td><div class="bom-child-code-input"><input name="child_code" value="{{ link.child if link else '' }}" list="bom-child-codes" autocomplete="off" data-bom-child-code aria-label="子件编码"><button class="link-button" type="button" data-bom-new-child{% if link %} hidden{% endif %}>新建</button></div></td>
-  <td><input name="child_name" value="{{ child.name if child else '' }}" readonly tabindex="-1" data-bom-child-name aria-label="子件名称"></td>
-  <td><input name="child_kind" value="{{ child.kind if child else '' }}" readonly tabindex="-1" data-bom-child-kind aria-label="子件类型"></td>
-  <td><input name="child_qty" type="number" step="any" min="0.000001" value="{{ '%g'|format(link.qty) if link else '1' }}" data-bom-child-qty aria-label="装配用量"></td>
-  <td class="bom-child-hidden-fields">
-    <input type="hidden" name="new_name" data-bom-new-name><input type="hidden" name="new_kind" data-bom-new-kind>
-    <input type="hidden" name="new_spec" data-bom-new-spec><input type="hidden" name="new_pieces" data-bom-new-pieces>
-    <input type="hidden" name="new_net_weight" data-bom-new-net-weight>
+  <td class="bom-sequence-cell">
+    <span data-bom-row-number></span>
+    <input type="hidden" name="child_code" value="{{ link.child if link else '' }}">
+    {% for field in ('new_name','new_kind','new_spec','new_pieces','new_net_weight') %}
+    <input type="hidden" name="{{ field }}">
+    {% endfor %}
   </td>
+  <td class="bom-part-code" data-bom-cell="code">{{ link.child if link else '' }}</td>
+  <td><span data-bom-cell="name">{{ child.name if child else '' }}</span>
+    {% if link and not link.active %}<span class="bom-note">停用</span>{% endif %}
+    {% if not link %}<span class="bom-note" data-bom-fresh hidden>新建</span>{% endif %}
+  </td>
+  <td class="bom-kind" data-bom-cell="kind">{{ child.kind if child else '' }}</td>
+  <td class="bom-spec" data-bom-cell="spec">{{ child.spec or '—' if child else '' }}</td>
+  <td class="bom-number bom-weight" data-bom-cell="weight">{{ child.net_weight or '—' if child else '' }}</td>
+  <td class="bom-qty"><input name="child_qty" type="number" step="any" min="0.000001" required
+      value="{{ (link.qty|string).removesuffix('.0') if link else 1 }}" aria-label="{{ link.child if link else '子件' }} 装配用量"></td>
+  <td class="bom-row-action"><button type="button" data-bom-remove-row aria-label="移除 {{ link.child if link else '子件' }}">×</button></td>
 </tr>
 {% endmacro %}
-{% set assembly_links = children[detail.code] if detail else [] %}
-{% set structure_revision = ([detail.updated_at] + assembly_links|map(attribute='updated_at')|list)|max if detail else '' %}
-<form method="post" action="{{ url_for('save_material_bom') }}" data-bom-assembly-form data-enter-navigation data-submit-wait data-submit-wait-text="正在保存母件及子件…">
-  {{ csrf_field() }}<input type="hidden" name="action" value="assembly_save"><input type="hidden" name="mode" value="assembly"><input type="hidden" name="source_view" value="tree">
-  {% if detail %}<input type="hidden" name="revision" value="{{ detail.updated_at }}"><input type="hidden" name="structure_revision" value="{{ structure_revision }}">{% endif %}
-  <div class="bom-form bom-assembly-master">
-    <label>母件编码<input name="code" required maxlength="120" value="{{ detail.code if detail else '' }}" {% if detail %}readonly{% endif %}></label>
-    <label>母件名称<input name="name" required value="{{ detail.name if detail else '' }}"></label>
-    <label>母件型号<input name="model" maxlength="120" value="{{ detail.model if detail else '' }}"></label>
-    <label>母件净重（kg）<input name="net_weight" type="number" step="any" min="0.000001" value="{{ detail.net_weight or '' if detail else '' }}"></label>
+<form method="post" action="{{ url_for('save_material_bom') }}" data-bom-assembly-form autocomplete="off">
+  {{ csrf_field() }}
+  <input type="hidden" name="action" value="assembly_save">
+  <input type="hidden" name="mode" value="assembly">
+  <input type="hidden" name="source_view" value="tree">
+  {% if detail %}
+  <input type="hidden" name="revision" value="{{ detail.updated_at }}">
+  <input type="hidden" name="structure_revision" value="{{ structure_revision }}">
+  {% endif %}
+  <header class="bom-toolbar bom-editor-heading">
+    <a href="{{ url_for('material_items',view=view,q=q,status=status,page=page,**filter_query) }}" data-bom-back>← 生产 BOM</a>
+    <h2>{{ '编辑母件及子件' if detail else '新增母件' }}</h2>
+    {% if not detail %}<span class="bom-note">草稿</span>{% endif %}
+    <button class="linear-button primary" type="submit" disabled {% if detail %}data-confirm="保存 {{ detail.code }} 的母件资料和子件清单？已从清单删除的现有关系将转为可恢复的已移除记录。"{% endif %}>保存母件及子件</button>
+  </header>
+  <div class="bom-form bom-assembly-master sheet-fields">
+    <label><span>母件编码 <b>*</b></span><input name="code" required maxlength="120" value="{{ detail.code if detail else '' }}" {% if detail %}readonly{% endif %}></label>
+    <label><span>母件名称 <b>*</b></span><input name="name" required value="{{ detail.name if detail else '' }}"></label>
+    <label>母件型号<input name="model" maxlength="120" value="{{ detail.model or '' if detail else '' }}"></label>
+    <label>母件净重 (kg)<input name="net_weight" type="number" step="any" min="0.000001" value="{{ detail.net_weight or '' if detail else '' }}"></label>
   </div>
-  <div class="bom-assembly-grid"><table class="data-table bom-assembly-table">
-    <colgroup><col class="bom-sequence-column"><col class="bom-child-code-column"><col><col class="bom-child-kind-column"><col class="bom-quantity-column"></colgroup>
-    <thead><tr><th>序号</th><th>子件编码</th><th>名称</th><th>类型</th><th class="bom-number">用量</th></tr></thead>
-    <tbody data-bom-child-rows>
-      {% for link in assembly_links %}{{ assembly_child_row(link) }}{% endfor %}
-      {% for unused in range([8 - assembly_links|length, 0]|max) %}{{ assembly_child_row() }}{% endfor %}
-    </tbody>
-  </table></div>
-  <div class="bom-toolbar bom-assembly-actions"><button class="linear-button primary" type="submit" {% if detail %}data-confirm="保存 {{ detail.code }} 的母件资料和子件清单？已从清单删除的现有关系将转为可恢复的已移除记录。"{% endif %}>保存母件及子件</button></div>
+  <div class="bom-toolbar bom-list-heading">
+    <h3>子件清单</h3><span data-bom-count aria-live="polite"></span>
+    <span class="bom-total">装配用量合计　<strong data-bom-total></strong> 件</span>
+  </div>
+  <div class="bom-assembly-grid">
+    <table class="data-table bom-assembly-table" aria-label="子件清单">
+      <colgroup><col class="bom-sequence-column"><col class="bom-child-code-column"><col><col class="bom-kind"><col class="bom-spec"><col class="bom-weight"><col class="bom-quantity-column"><col class="bom-row-action"></colgroup>
+      <thead><tr><th class="bom-sequence-cell">序号</th><th>子件编码</th><th>名称</th><th class="bom-kind">类型</th><th class="bom-spec">规格 (mm)</th><th class="bom-number bom-weight">净重 (kg)</th><th class="bom-qty">用量</th><th class="bom-row-action"><span class="data-grid-visually-hidden">移除</span></th></tr></thead>
+      <tbody data-bom-child-rows>{% for link in assembly_links %}{{ assembly_child_row(link) }}{% endfor %}</tbody>
+    </table>
+  </div>
+  <noscript>请启用 JavaScript 后录入子件及保存。</noscript>
 </form>
-<datalist id="bom-child-codes">
-  {% for p in parts.values() if p.kind!='板料' and (not detail or p.code!=detail.code) %}<option value="{{ p.code }}" data-name="{{ p.name }}" data-kind="{{ p.kind }}">{{ p.name }} · {{ p.kind }}</option>{% endfor %}
-  {% for t in tubes if t.code not in parts %}<option value="{{ t.code }}" data-name="{{ t.tube_type }}" data-kind="焊接管" data-reference="1">{{ t.tube_type }} · {{ t.spec_text }}</option>{% endfor %}
-</datalist>
 <template data-bom-child-template>{{ assembly_child_row() }}</template>
-<dialog class="dialog-panel bom-new-child-dialog" data-bom-child-dialog aria-labelledby="bom-new-child-title">
-  <div class="dialog-header"><h2 id="bom-new-child-title">新建子件并加入清单</h2><button class="dialog-close" type="button" data-bom-close-child aria-label="关闭">×</button></div>
-  <div class="bom-form">
-    <label>子件编码<input data-bom-new-field="code" readonly></label>
-    <label>物料类型<select data-bom-new-field="kind">{% for kind in kinds %}<option value="{{ kind }}">{{ kind }}</option>{% endfor %}</select></label>
-    <label>物料名称<input data-bom-new-field="name" required></label>
-    <label data-bom-new-stamp>板料规格（厚 × 宽 × 长，mm）<input data-bom-new-field="spec" placeholder="3.5×416×126"></label>
-    <label data-bom-new-stamp>下料只数（只/条）<input data-bom-new-field="pieces" type="number" step="any" min="0.000001"></label>
-    <label data-bom-new-stamp>单件净重（kg）<input data-bom-new-field="net_weight" type="number" step="any" min="0.000001"></label>
+<datalist id="bom-child-codes">
+  {% for p in parts.values() if p.kind!='板料' %}
+  <option value="{{ p.code }}" data-name="{{ p.name }}" data-kind="{{ p.kind }}" data-spec="{{ p.spec or '' }}" data-weight="{{ p.net_weight or '' }}"></option>
+  {% endfor %}
+  {% for t in tubes %}
+  <option value="{{ t.code }}" data-name="{{ t.tube_type or '焊接管' }}" data-kind="焊接管" data-spec="{{ t.spec_text or '' }}" data-reference="1"></option>
+  {% endfor %}
+</datalist>
+<div data-bom-picker>
+  <div class="bom-entry">
+    <span class="bom-sequence-cell" data-bom-next></span>
+    <input type="search" data-bom-find-child data-search-shortcut aria-keyshortcuts="Shift+f" autocomplete="off"
+           aria-label="搜索已有子件" placeholder="输入编码、名称或规格，回车加入"
+           role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="bom-matches">
+    <span class="bom-keys">↑ ↓ 选择　↵ 加入</span>
+    <button class="link-button" type="button" data-bom-new-child>＋ 新建子件</button>
   </div>
-  <p class="bom-dialog-error" data-bom-child-error role="alert"></p>
-  <div class="form-actions"><button class="linear-button subtle" type="button" data-bom-close-child>取消</button><button class="linear-button primary" type="button" data-bom-confirm-child>加入清单</button></div>
-</dialog>
+  <div class="bom-matches" id="bom-matches" role="listbox" aria-label="可用子件"></div>
+  <div class="bom-picker-status" data-bom-status role="status"></div>
+  <button class="link-button bom-more" data-bom-more type="button" hidden>显示更多</button>
+</div>
+<form class="bom-inline-create" data-bom-create-child hidden autocomplete="off">
+  <div role="alert" class="bom-note" data-bom-pending></div>
+  <h3>新建子件</h3>
+  <div class="bom-form">
+    <label>子件编码<input name="code" required maxlength="120"></label>
+    <label>物料类型<select name="kind"><option>冲压件</option><option>焊接件</option></select></label>
+    <label class="bom-new-name">子件名称<input name="name" required></label>
+    <label>装配用量<input name="qty" type="number" step="any" min="0.000001" required value="1"></label>
+    <label data-bom-new-stamp>板料规格 (mm)<input name="spec" placeholder="厚 × 宽 × 长" required></label>
+    <label data-bom-new-stamp>下料只数 (只/条)<input name="pieces" type="number" step="any" min="0.000001" required></label>
+    <label data-bom-new-stamp>单件净重 (kg)<input name="weight" type="number" step="any" min="0.000001" placeholder="选填"></label>
+  </div>
+  <div class="bom-toolbar bom-create-actions">
+    <span>管件请在管件资料中登记后搜索引用。</span>
+    <button class="linear-button subtle" type="button" data-bom-close-child>取消</button>
+    <button class="linear-button primary" type="submit">加入清单</button>
+  </div>
+</form>

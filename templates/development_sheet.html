@@ -41,7 +41,7 @@
     <input type="hidden" name="expected_version" value="{{ expected_version if expected_version is not none else '' }}">
     <input type="hidden" name="rows" value="{{ sheet.rows|tojson|forceescape }}">
     <div class="workspace-command">
-      <fieldset class="development-sheet-fields"{% if not can_edit %} disabled{% endif %}>
+      <fieldset class="development-sheet-fields sheet-fields"{% if not can_edit %} disabled{% endif %}>
         <legend class="data-grid-visually-hidden">核心编码与开发状态</legend>
         <label>核心编码<input name="core_code" value="{{ sheet.core_code }}" placeholder="例如 8461" maxlength="200" autocomplete="off" required></label>
         <label><span id="development-sheet-status-label">开发状态</span><select name="status" aria-labelledby="development-sheet-status-label">{{ options(status_choices.items(), worksheet_status) }}</select></label>
@@ -60,7 +60,7 @@
       {% set columns = [('number','序号'),('name','零件名称'),('code','产品编码'),('material','材质'),('mode','借用 / 开发'),('borrowed_code','借用编码'),('note','备注'),('developer','由谁开发'),('start_date','开始日期'),('due_date','预计完成日期')] %}
       <div class="data-grid" data-resizable-grid data-grid-key="development-sheet">
         <div class="data-table-scroll" data-grid-scroll tabindex="0" aria-label="零件开发明细，可横向滚动">
-          <table class="data-table data-grid-table development-sheet-table" aria-label="零件开发明细" data-grid-table data-column-storage-scope="{{ g.user.id }}">
+          <table class="data-table data-grid-table development-sheet-table sheet-cells" aria-label="零件开发明细" data-grid-table data-column-storage-scope="{{ g.user.id }}">
             <colgroup>{% for key, title in columns %}<col data-col="{{ key }}">{% endfor %}</colgroup>
             <thead><tr>{% for key, title in columns %}<th scope="col" data-col="{{ key }}"><span data-grid-static-column-label>{{ title }}</span></th>{% endfor %}</tr></thead>
             <tbody data-sheet-body>{% for part in sheet.rows %}{{ part_row(part, loop.index) }}{% endfor %}</tbody>

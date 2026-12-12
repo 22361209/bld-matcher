@@ -4,23 +4,25 @@
 .bom-tabs {display:flex;align-items:center;gap:2px;flex-wrap:wrap}
 .bom-tabs a {display:flex;align-items:center;gap:6px;min-height:34px;padding:6px 12px;border-radius:5px;color:var(--linear-muted);font-size:13px;font-weight:700;text-decoration:none}
 .bom-tabs a[aria-current] {background:var(--linear-subtle);color:var(--linear-accent)}
-.bom-count {display:inline-grid;min-width:20px;height:20px;place-items:center;padding:0 5px;border-radius:10px;background:#e7edf2;font-size:11px}
+.bom-count {display:inline-grid;min-width:20px;height:20px;place-items:center;padding:0 5px;border-radius:10px;background:var(--linear-subtle);font-size:11px}
 .bom-data-section {min-width:0}
 .workspace-command .bom-search {display:grid;grid-template-columns:minmax(240px,320px) 96px auto;align-items:center;justify-content:start;gap:8px}
 .bom-search label {min-width:0}
+.bom-search .search-input-wrap input {width:100%;min-width:0;box-sizing:border-box}
 .bom-search select {min-width:96px;height:34px}
 .bom-data-section .data-table-scroll {max-height:calc(100vh - 245px)}
-.bom-tree-table {min-width:1180px}
+
 .bom-library-table {min-width:1200px}
 .bom-review-table {min-width:1050px}
 .bom-data-section .data-table td,.bom-review-table td {padding-top:5px;padding-bottom:5px;line-height:20px;vertical-align:middle}
-.bom-parent-row td {background:#f1f5f7;font-weight:600}
 .bom-component-row td {background:var(--linear-surface)}
-.bom-code-cell {min-width:210px}
+
 .bom-identity {display:flex;align-items:center;gap:5px;min-width:0}
-.bom-depth-1 {margin-left:18px}.bom-depth-2 {margin-left:36px}.bom-depth-3 {margin-left:54px}.bom-depth-4 {margin-left:72px}
+.bom-depth-1 {--bom-indent:18px}
+.bom-depth-2 {--bom-indent:36px}
+.bom-depth-3 {--bom-indent:54px}
+.bom-depth-4 {--bom-indent:72px}
 .bom-toggle,.bom-toggle-placeholder {display:inline-grid;flex:0 0 22px;width:22px;height:22px;place-items:center}
-.bom-toggle {padding:0;border:1px solid var(--linear-line);border-radius:3px;background:var(--linear-surface);color:var(--linear-accent);font:700 15px/1 monospace;cursor:pointer}
 .bom-toggle:hover,.bom-toggle:focus-visible {background:var(--linear-subtle)}
 .bom-code {font-weight:700;overflow-wrap:anywhere}
 .bom-library-table .bom-code {white-space:nowrap}
@@ -53,26 +55,313 @@
 .bom-child-table .bom-number {text-align:right}
 .bom-remove-form {margin-top:16px;padding-top:12px;border-top:1px solid var(--linear-line)}
 .bom-tube-reference {align-self:end;padding-bottom:9px;color:var(--linear-muted)}
-.bom-assembly-master {grid-template-columns:minmax(0,1.15fr) minmax(0,1.3fr) minmax(0,1fr) minmax(0,.75fr);margin-bottom:14px}
-.bom-assembly-grid {overflow-x:auto;border:1px solid var(--linear-line);border-radius:5px}
-.bom-assembly-table {width:100%;min-width:600px;table-layout:fixed}
-.bom-assembly-table th,.bom-assembly-table td {padding:4px 6px;vertical-align:middle}
-.bom-assembly-table input {box-sizing:border-box;width:100%;min-width:0;max-width:100%;height:30px;padding:4px 6px;font-size:13px}
-.bom-assembly-table input[readonly] {background:var(--linear-subtle);color:var(--linear-muted)}
-.bom-sequence-column {width:52px}
-.bom-child-code-column {width:30%}
-.bom-child-kind-column {width:110px}
-.bom-quantity-column {width:88px}
-.bom-child-code-input {display:flex;align-items:center;gap:5px;min-width:0}
-.bom-child-code-input input {flex:1 1 0;width:0}
-.bom-child-code-input .link-button {flex:0 0 auto;white-space:nowrap}
-.bom-child-hidden-fields {display:none}
-.bom-sequence-cell {padding-right:4px;padding-left:4px;text-align:center;white-space:nowrap}
-.bom-row-controls {display:none;align-items:center;justify-content:center;gap:3px}
-.bom-row-controls button {width:20px;height:22px;padding:0;border:1px solid var(--linear-line);border-radius:3px;background:var(--linear-surface);color:var(--linear-accent);cursor:pointer}
-.bom-sequence-cell:hover .bom-row-number,.bom-sequence-cell:focus-within .bom-row-number {display:none}
-.bom-sequence-cell:hover .bom-row-controls,.bom-sequence-cell:focus-within .bom-row-controls {display:inline-flex}
-.bom-assembly-actions {justify-content:flex-end;margin-top:12px}
-.bom-new-child-dialog {width:min(680px,calc(100vw - 32px))}
-.bom-dialog-error {min-height:20px;margin:8px 0 0;color:var(--linear-danger);font-size:13px}
 @media(max-width:760px){.bom-workspace{padding:6px}.bom-command-bar{align-items:flex-start}.bom-command-bar,.bom-command-bar .command-actions{gap:6px}.bom-tabs a{padding:6px 8px}.bom-form{grid-template-columns:1fr}.bom-panel{padding:10px}.bom-data-section .data-table-scroll{max-height:calc(100vh - 285px)}}
+
+/* A continuous sheet below the shared navigation. */
+.bom-sheet {
+  padding: 0;
+  background: var(--linear-surface);
+  min-width: 0;
+}
+.bom-sheet .workspace-command,
+.bom-sheet .bom-panel,
+.bom-sheet .bom-data-section,
+.bom-sheet .data-grid {
+  max-width: none;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.bom-sheet .bom-command-bar {
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--linear-line);
+  margin: 0;
+}
+.bom-sheet .bom-tabs a {
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+  font-weight: 500;
+}
+.bom-sheet .bom-tabs a[aria-current] {
+  background: transparent;
+  border-color: currentColor;
+  color: var(--linear-accent);
+  font-weight: 650;
+}
+.bom-sheet .workspace-command {
+  padding: 10px 16px;
+  margin: 0;
+  border-bottom: 1px solid var(--linear-line);
+  background: var(--linear-surface);
+}
+.bom-sheet .bom-data-section .data-table-scroll {max-height:calc(100dvh - 242px)}
+.bom-sheet .bom-tree-table {min-width:1120px;width:100%}
+.bom-tree-code {width:18%}
+.bom-sheet .bom-identity {gap:3px}
+.bom-sheet .bom-toggle {min-height:22px}
+.bom-sheet a:not(.linear-button) {text-decoration:none}
+.bom-sheet a:not(.linear-button):hover {text-decoration:underline}
+.bom-sheet .bom-editor-heading .linear-button,
+.bom-sheet .bom-create-actions .linear-button {font-size:13px}
+.bom-sheet .bom-panel {overflow-x:auto}
+.bom-sheet .bom-facts dd {min-width:0;overflow-wrap:anywhere}
+.bom-tree-kind {width:82px}
+.bom-tree-qty {width:64px}
+.bom-tree-grade {width:82px}
+.bom-tree-weight {width:88px}
+.bom-tree-state {width:100px}
+.bom-tree-actions {width:138px}
+.bom-sheet .data-table th,
+.bom-sheet .data-table td {
+  padding: 5px 12px;
+  height: 40px;
+  text-align: left;
+  vertical-align: middle;
+  font-size: 13px;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--linear-line);
+}
+.bom-sheet .data-table th {
+  background: var(--linear-subtle);
+  color: var(--linear-muted);
+  font-weight: 550;
+  font-size: 12px;
+  height: 34px;
+}
+.bom-sheet .data-table .bom-number {text-align:right}
+.bom-sheet .bom-tree-table .bom-parent-row td {
+  background: var(--linear-accent-soft);
+  font-weight: 600;
+}
+.bom-sheet .data-table tr:hover td {background:var(--precision-hover)}
+.bom-sheet .bom-part-code,
+.bom-sheet .bom-code,
+.bom-matches [role=option] span:first-child {
+  font: 500 13px/1.5 ui-monospace, Menlo, Consolas, monospace;
+  letter-spacing: -.2px;
+}
+.bom-sheet .bom-component-row a.bom-code {color:var(--linear-text)}
+.bom-sheet .bom-component-row a.bom-code:hover {color:var(--linear-accent)}
+.bom-component-row .bom-code-cell {position:relative}
+.bom-component-row .bom-identity {margin-left:var(--bom-indent)}
+.bom-component-row .bom-code-cell::before,
+.bom-component-row .bom-code-cell::after {
+  content: "";
+  position: absolute;
+  left: calc(var(--bom-indent) + 5px);
+  top: 0;
+  height: 50%;
+  width: 15px;
+  border-left: 1px solid var(--linear-line-strong);
+  pointer-events: none;
+}
+.bom-component-row .bom-code-cell::before {border-bottom:1px solid var(--linear-line-strong)}
+.bom-component-row .bom-code-cell::after {top:50%}
+.bom-component-row .bom-last::after {display:none}
+.bom-toggle {
+  padding: 0;
+  background: transparent;
+  color: var(--linear-accent);
+  border: 0;
+  cursor: pointer;
+}
+.bom-toggle::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+}
+.bom-toggle[aria-expanded=true]::after {transform:translateY(-2px) rotate(45deg)}
+.bom-sheet .bom-tree-table .linear-status {
+  display:inline-flex;
+  gap:4px;
+  align-items:center;
+  vertical-align:middle;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 12px;
+}
+.bom-sheet .bom-tree-table .linear-status::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 1px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.bom-sheet .bom-tree-table .linear-status.active {color:var(--precision-success)}
+.bom-sheet .bom-tree-table .linear-status.inactive {color:var(--linear-muted)}
+.bom-sheet .bom-actions>a {margin-right:8px;font-size:12px}
+.bom-sheet .bom-actions>a:last-child {margin-right:0}
+
+/* Assembly entry and selection share a single table edge. */
+.bom-editor-heading,
+.bom-list-heading,
+.bom-inline-create {
+  padding: 13px 20px;
+  font-size: 13px;
+  border-bottom: 1px solid var(--linear-line);
+}
+.bom-editor-heading h2 {font-size:18px;margin:0;font-weight:650}
+.bom-editor-heading a::after {content:"›";margin-left:12px;color:var(--linear-muted)}
+.bom-editor-heading button {margin-left:auto}
+.bom-note {color:var(--precision-signal);font-size:12px;font-weight:500}
+.bom-assembly-master {
+  grid-template-columns:minmax(0,1.15fr) minmax(0,1.3fr) minmax(0,1fr) minmax(0,.75fr);
+  padding: 16px 20px 18px;
+  border-bottom: 1px solid var(--linear-line);
+  gap: 20px;
+}
+.bom-assembly-master b {color:var(--precision-signal)}
+.bom-assembly-master label,
+.bom-inline-create label,
+.bom-list-heading,
+.bom-create-actions {color:var(--linear-muted);font-size:12px;font-weight:400}
+.bom-assembly-master input:focus {padding-left:6px}
+.bom-list-heading h3,
+.bom-inline-create h3 {font-size:15px;color:var(--linear-text);margin:0}
+.bom-total {margin-left:auto}
+.bom-assembly-grid {overflow:auto;max-height:46vh}
+.bom-assembly-table {width:100%;min-width:600px;table-layout:fixed}
+.bom-assembly-table :is(td,th):not(:last-child) {border-right:1px solid var(--linear-line)}
+.bom-sequence-column {width:52px}
+.bom-child-code-column {width:21%}
+.bom-assembly-table .bom-kind {width:13%}
+.bom-assembly-table .bom-spec {width:21%}
+.bom-assembly-table .bom-weight {width:110px}
+.bom-quantity-column {width:88px}
+.bom-assembly-table .bom-row-action {width:42px;text-align:center;padding:0}
+.bom-sheet .bom-assembly-table .bom-sequence-cell,
+.bom-sheet .bom-assembly-table .bom-qty {text-align:center;padding-inline:4px}
+.bom-sheet .bom-assembly-table .bom-row-action {text-align:center;padding:0}
+.bom-sheet .bom-assembly-table td {height:42px;padding-block:4px}
+.bom-sheet .bom-sequence-cell,
+.bom-assembly-table td.bom-kind,
+.bom-assembly-table td.bom-spec {color:var(--linear-muted)}
+.bom-assembly-table .bom-qty input {
+  appearance: textfield;
+  width: 64px;
+  box-sizing: border-box;
+  max-width: 100%;
+  min-height: 28px;
+  padding: 3px;
+  color: var(--linear-accent);
+  font-size: 14px;
+  font-weight: 600;
+  border: 0;
+  border-bottom: 1px solid var(--linear-line-strong);
+  border-radius: 0;
+  background: transparent;
+  text-align: center;
+}
+.bom-qty input::-webkit-inner-spin-button {appearance:none}
+.bom-row-action button {
+  width: 32px;
+  height: 30px;
+  min-height: 30px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--linear-muted);
+  font: 18px/1 sans-serif;
+  cursor: pointer;
+}
+.bom-row-action button:hover {color:var(--precision-danger);background:#fff2f1}
+.bom-sheet [hidden] {display:none}
+.bom-entry {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px 8px 0;
+  background: var(--linear-accent-soft);
+  border-left: 3px solid var(--linear-accent);
+  font-size: 13px;
+}
+.bom-entry .bom-sequence-cell {width:49px;text-align:center;color:var(--linear-accent)}
+.bom-entry input {
+  flex: 1;
+  max-width: 560px;
+  min-width: 0;
+  height: 34px;
+  padding: 5px 10px;
+  font-size: 13px;
+  border: 1px solid var(--linear-accent);
+  background: white;
+  border-radius: 3px;
+}
+.bom-entry button {color:var(--linear-accent);white-space:nowrap}
+.bom-keys {color:var(--linear-muted);font-size:12px;margin-left:auto}
+.bom-matches {
+  max-height: 240px;
+  overflow-y: auto;
+  margin: 0 16px;
+}
+.bom-matches [role=option] {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 1fr 1.3fr .8fr 1.4fr 68px;
+  gap: 12px;
+  min-height: 39px;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--linear-line);
+  cursor: pointer;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.bom-matches [aria-selected=true] {background:var(--linear-accent-soft)}
+.bom-matches [role=option]:hover {background:#e3efff}
+.bom-matches span:nth-child(3),
+.bom-matches span:nth-child(4) {color:var(--linear-muted)}
+.bom-matches span:last-child {text-align:right;color:var(--linear-accent);font-size:12px}
+.bom-picker-status:not(:empty),
+.bom-more.link-button {padding:12px 20px;font-size:13px}
+.bom-picker-status {color:var(--linear-muted)}
+.bom-inline-create h3 {margin-bottom:14px;color:var(--linear-accent)}
+.bom-inline-create .bom-form {grid-template-columns:repeat(4,minmax(0,1fr))}
+.bom-new-name {grid-column:span 2}
+.bom-create-actions {margin-top:16px}
+.bom-create-actions span {margin-right:auto}
+@media(max-width:920px){
+  .bom-assembly-table .bom-weight {display:none}
+  .bom-sheet .bom-assembly-table .bom-spec {width:23%}
+  .bom-sheet .bom-assembly-table :is(td,th) {padding-inline:5px}
+}
+@media(max-width:760px){
+  .bom-sheet .bom-command-bar,.bom-sheet .workspace-command {padding:8px}
+  .bom-sheet .bom-data-section .data-table-scroll {max-height:calc(100dvh - 322px)}
+  .bom-sheet .workspace-command .bom-search {grid-template-columns:minmax(0,1fr) 90px auto;gap:5px;width:100%}
+  .bom-sheet .bom-search select {min-width:0;width:100%}
+  .bom-sheet .bom-search {min-width:0}
+  .bom-sheet .bom-tree-code {width:164px}
+  .bom-assembly-master,.bom-inline-create .bom-form {grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+  .bom-assembly-master,.bom-editor-heading,.bom-list-heading,.bom-inline-create {padding:12px}
+  .bom-editor-heading {gap:6px}
+  .bom-editor-heading h2 {font-size:15px}
+  .bom-editor-heading .bom-note,.bom-keys,.bom-assembly-table .bom-spec {display:none}
+  .bom-sheet .bom-assembly-table {min-width:0}
+  .bom-assembly-table .bom-child-code-column {width:26%}
+  .bom-assembly-table .bom-kind {width:16%}
+  .bom-entry {gap:6px;padding-right:8px}
+  .bom-entry input {width:0}
+  .bom-entry button {margin-left:auto}
+  .bom-matches {margin:0 6px}
+  .bom-matches [role=option] {grid-template-columns:1fr 1fr .65fr 46px;gap:5px;padding-inline:4px}
+  .bom-matches span:nth-child(4) {display:none}
+}
+@media(max-width:530px){
+  .bom-assembly-table .bom-kind,.bom-sheet .bom-sequence-cell,.bom-sequence-column {display:none}
+  .bom-assembly-table .bom-child-code-column {width:33%}
+  .bom-quantity-column {width:58px}
+  .bom-entry {padding-left:6px}
+  .bom-assembly-master input,.bom-inline-create input {min-width:0}
+  .bom-create-actions span {width:100%}
+  .bom-matches [role=option] {grid-template-columns:1fr 1fr 46px}
+  .bom-matches span:nth-child(3) {display:none}
+  .bom-assembly-grid {max-height:38vh}
+}

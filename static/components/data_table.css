@@ -38,7 +38,7 @@
   padding: 8px 6px;
   border: 0;
   border-bottom: 1px solid var(--linear-line);
-  color: #26303d;
+  color: var(--linear-text);
   font-size: 13px;
   line-height: 1.35;
   text-align: left;
@@ -49,8 +49,8 @@
   position: sticky;
   top: 0;
   z-index: 1;
-  background: #eef3f8;
-  color: #53647a;
+  background: var(--linear-subtle);
+  color: var(--linear-muted);
   font-size: 12px;
   font-weight: 700;
 }
@@ -60,11 +60,11 @@
 }
 
 .data-table tbody tr:nth-child(even) {
-  background: #fbfcfe;
+  background: var(--linear-surface);
 }
 
 .data-table tbody tr:hover {
-  background: #f2f7fb;
+  background: var(--precision-hover);
 }
 
 .app-surface .sticky-actions {
@@ -73,11 +73,11 @@
 }
 
 .app-surface th.sticky-actions {
-  background: #eef3f8;
+  background: var(--linear-subtle);
 }
 
 .app-surface tbody tr:hover .sticky-actions {
-  background: #f2f7fb;
+  background: var(--precision-hover);
 }
 
 .data-table.log-table {
@@ -92,17 +92,36 @@
   font-weight: 700;
 }
 
-.data-table a,
+.data-table a:where(:not(.linear-button, .danger-link)),
 .data-table .link-button {
   color: var(--linear-accent);
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 600;
+  text-decoration: none;
   transition: color 120ms ease, text-decoration-color 120ms ease;
 }
 
-.data-table a:hover,
+.data-table a:where(:not(.linear-button, .danger-link)):hover,
 .data-table .link-button:hover {
   color: var(--linear-accent-hover);
+  text-decoration: underline;
+}
+
+.data-table .link-button.danger-link {
+  color: var(--linear-danger);
+}
+
+/* Embedded single-value fields sit on the grid until the cell gains focus. */
+.sheet-cells td > :is(input, select):not(:focus, :disabled, [readonly], [type="checkbox"], [type="radio"]),
+.sheet-cells td > div > input[type="number"]:not(:focus, :disabled, [readonly]) {
+  border-color: transparent;
+  border-bottom-color: var(--linear-line-strong);
+  border-radius: 0;
+  background: transparent;
+}
+
+.data-table.sheet-cells tbody tr:focus-within {
+  background: var(--linear-accent-soft);
 }
 
 .linear-status {

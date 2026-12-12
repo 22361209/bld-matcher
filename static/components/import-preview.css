@@ -38,8 +38,8 @@
 }
 
 .import-preview-summary-item:hover {
-  border-color: #aeb9c5;
-  background: #f7fafc;
+  border-color: var(--linear-line-strong);
+  background: var(--precision-hover);
 }
 
 .import-preview-summary-item strong {
@@ -133,7 +133,7 @@
 
 .import-preview-dataset-tools .import-preview-search:focus-visible {
   outline: 0;
-  border-color: #8fb6dc;
+  border-color: var(--linear-accent);
   box-shadow: 0 0 0 3px var(--linear-focus);
 }
 
@@ -206,7 +206,7 @@
   padding: 4px 8px;
   border: 1px solid var(--linear-line-strong);
   border-radius: 6px;
-  background: #f8fafc;
+  background: var(--linear-subtle);
   color: var(--linear-accent);
   font-size: 12px;
   font-weight: 700;

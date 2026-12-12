@@ -38,7 +38,7 @@
 
 .data-grid-column-label:hover,
 .data-grid-column-label:focus-visible {
-  background: #dce9f5;
+  background: var(--linear-accent-soft);
   color: var(--linear-accent);
   filter: none;
 }
@@ -70,7 +70,7 @@
   border: 0;
   border-radius: 4px;
   background: transparent;
-  color: #718096;
+  color: var(--linear-muted);
 }
 
 .data-grid-filter-trigger span {
@@ -84,7 +84,7 @@
 .data-grid-filter-trigger:hover,
 .data-grid-filter-trigger:focus-visible,
 .data-grid-filter-trigger.active {
-  background: #dce9f5;
+  background: var(--linear-accent-soft);
   color: var(--linear-accent);
   filter: none;
 }
@@ -159,7 +159,7 @@
   max-height: min(460px, calc(100vh - 24px));
   padding: 12px;
   overflow: hidden;
-  border: 1px solid #b9c8d8;
+  border: 1px solid var(--linear-line-strong);
   border-radius: 10px;
   background: var(--linear-surface);
   color: var(--linear-text);
@@ -250,7 +250,7 @@
   align-items: start;
   gap: 8px;
   padding: 7px 8px;
-  border-bottom: 1px solid #e8edf3;
+  border-bottom: 1px solid var(--linear-line);
   color: var(--linear-text);
   cursor: pointer;
 }

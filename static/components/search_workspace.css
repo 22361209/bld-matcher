@@ -10,7 +10,7 @@
 
 .search-hero h1 {
   margin: 0;
-  color: #1d2734;
+  color: var(--linear-text);
   font-size: clamp(40px, 7vw, 72px);
   font-weight: 800;
   letter-spacing: 0;
@@ -46,13 +46,14 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 28px;
-  padding: 4px 10px;
-  border: 1px solid var(--linear-line);
-  border-radius: 999px;
+  padding: 0 6px;
   color: var(--linear-muted);
   font-size: 12px;
-  background: rgba(255, 255, 255, 0.64);
+}
+
+.compact-metrics span + span {
+  padding-left: 16px;
+  border-left: 1px solid var(--linear-line-strong);
 }
 
 .compact-metrics strong {
@@ -114,7 +115,7 @@
 .search-command-row input:not(.file-picker-input) {
   height: 44px;
   border-color: var(--linear-line-strong);
-  border-radius: 6px;
+  border-radius: 4px;
   background: var(--linear-surface);
   box-shadow: none;
 }
@@ -148,7 +149,7 @@
   padding: 0 12px;
   border-right-color: var(--linear-line-strong);
   border-radius: 0;
-  background: #f8fafc;
+  background: var(--linear-subtle);
   cursor: pointer;
 }
 
@@ -173,8 +174,13 @@
   height: 44px;
   overflow: hidden;
   border: 1px solid var(--linear-line-strong);
-  border-radius: 6px;
+  border-radius: 4px;
   background: var(--linear-surface);
+}
+
+.embedded-input-control:focus-within {
+  border-color: var(--linear-accent);
+  box-shadow: 0 0 0 3px var(--linear-focus);
 }
 
 .embedded-input-control input {

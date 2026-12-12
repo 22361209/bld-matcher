@@ -3,8 +3,8 @@
   --app-font-sans: "HarmonyOS Sans SC", sans-serif;
   color-scheme: light;
   font-family: var(--app-font-sans);
-  color: #19202a;
-  background: #f5f7fa;
+  color: var(--linear-text);
+  background: var(--linear-bg);
   scrollbar-gutter: stable;
 }
 .col-width-46 { width: 46px; }
@@ -42,7 +42,7 @@
 
 body {
   margin: 0;
-  background: #f5f7fa;
+  background: var(--linear-bg);
 }
 
 body.modal-open {
@@ -78,7 +78,7 @@ body.modal-open {
   gap: 16px;
   padding: 10px 0 18px;
   margin-bottom: 6px;
-  border-bottom: 1px solid #dfe5ec;
+  border-bottom: 1px solid var(--linear-line);
 }
 
 .nav-links {
@@ -136,7 +136,7 @@ body.modal-open {
 }
 
 .nav-links a.active {
-  background: #225d91;
+  background: var(--linear-accent);
   color: #ffffff;
 }
 
@@ -196,14 +196,14 @@ h2 {
 
 .panel {
   background: #ffffff;
-  border: 1px solid #dfe5ec;
+  border: 1px solid var(--linear-line);
   border-radius: 8px;
   padding: 20px;
   margin-bottom: 16px;
 }
 
 .primary {
-  border-color: #8fb6dc;
+  border-color: var(--linear-accent);
 }
 
 .summary-panel,
@@ -270,7 +270,7 @@ select {
 
 .user-badge {
   align-self: center;
-  color: #53647a;
+  color: var(--linear-muted);
   font-weight: 700;
 }
 
@@ -339,7 +339,7 @@ select {
 .admin-menu-panel a:hover,
 .admin-menu-panel a.active {
   background: #edf2f7;
-  color: #225d91;
+  color: var(--linear-accent);
 }
 
 button,
@@ -351,7 +351,7 @@ button,
   border-radius: 6px;
   padding: 10px 14px;
   min-height: 40px;
-  background: #225d91;
+  background: var(--linear-accent);
   color: #ffffff;
   font-weight: 700;
   text-decoration: none;
@@ -391,7 +391,7 @@ button:hover,
   align-items: end;
   gap: 14px;
   background: #ffffff;
-  border: 1px solid #dfe5ec;
+  border: 1px solid var(--linear-line);
   border-radius: 8px;
   padding: 14px;
   margin-bottom: 16px;
@@ -471,7 +471,7 @@ button:hover,
   width: min(520px, calc(100vw - 32px));
   padding: 12px;
   background: #ffffff;
-  border: 1px solid #dfe5ec;
+  border: 1px solid var(--linear-line);
   border-radius: 8px;
   box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
 }
@@ -520,7 +520,7 @@ button:hover,
 }
 
 .status-menu-option.selected {
-  background: #225d91;
+  background: var(--linear-accent);
   color: #ffffff;
 }
 
@@ -645,7 +645,7 @@ th {
   z-index: 3;
   background: #eef3f8;
   font-size: 13px;
-  color: #53647a;
+  color: var(--linear-muted);
   user-select: none;
   letter-spacing: 0;
 }
@@ -700,7 +700,7 @@ tbody tr:hover .sticky-actions {
 }
 
 th:hover .resize-handle::after {
-  background: #225d91;
+  background: var(--linear-accent);
 }
 
 textarea {
@@ -751,7 +751,7 @@ textarea {
 }
 
 .status-button.selected {
-  background: #225d91;
+  background: var(--linear-accent);
   color: #ffffff;
 }
 
@@ -766,8 +766,8 @@ textarea {
   padding: 0 10px;
   border-left: 1px solid var(--linear-line-strong);
   border-radius: 0;
-  background: #f8fafc;
-  color: #3d4d5f;
+  background: var(--linear-subtle);
+  color: var(--precision-ink-soft);
   font-size: 12px;
   font-weight: 700;
 }
@@ -838,7 +838,7 @@ textarea {
   padding: 0;
   background: #ffffff;
   border-radius: 8px;
-  border: 1px solid #b8c5d2;
+  border: 1px solid var(--linear-line-strong);
   box-shadow: 0 26px 72px rgba(15, 23, 42, 0.34), 0 0 0 1px rgba(255, 255, 255, 0.68) inset;
 }
 
@@ -850,7 +850,7 @@ textarea {
 .download-modal-panel .modal-heading {
   padding: 22px 58px 14px 22px;
   margin-bottom: 0;
-  border-bottom: 1px solid #dfe5ec;
+  border-bottom: 1px solid var(--linear-line);
 }
 
 .modal-heading h2 {
@@ -879,11 +879,11 @@ textarea {
 .download-options-form input {
   width: 100%;
   height: 42px;
-  border: 1px solid #aeb9c5;
+  border: 1px solid var(--linear-line-strong);
   border-radius: 6px;
   padding: 8px 12px;
   background: #ffffff;
-  color: #1d2734;
+  color: var(--linear-text);
   font-size: 14px;
   font-weight: 700;
 }
@@ -891,8 +891,8 @@ textarea {
 .download-options-form select:focus-visible,
 .download-options-form input:focus-visible {
   outline: 0;
-  border-color: #8fb6dc;
-  box-shadow: 0 0 0 3px rgba(34, 93, 145, 0.22);
+  border-color: var(--linear-accent);
+  box-shadow: 0 0 0 3px var(--linear-focus);
 }
 
 .download-modal-actions {
@@ -901,7 +901,7 @@ textarea {
   gap: 10px;
   margin-top: 4px;
   padding-top: 16px;
-  border-top: 1px solid #dfe5ec;
+  border-top: 1px solid var(--linear-line);
 }
 
 .download-confirm-button,
@@ -918,27 +918,27 @@ textarea {
 }
 
 .download-confirm-button {
-  border: 1px solid #225d91;
-  background: #225d91;
+  border: 1px solid var(--linear-accent);
+  background: var(--linear-accent);
   color: #ffffff;
 }
 
 .download-confirm-button:hover,
 .download-confirm-button:focus-visible {
-  border-color: #1f4f78;
-  background: #1f4f78;
+  border-color: var(--linear-accent-hover);
+  background: var(--linear-accent-hover);
 }
 
 .download-cancel-button {
-  border: 1px solid #d6dee7;
-  background: #f8fbfd;
-  color: #3d4d5f;
+  border: 1px solid var(--linear-line);
+  background: var(--linear-subtle);
+  color: var(--precision-ink-soft);
 }
 
 .download-cancel-button:hover,
 .download-cancel-button:focus-visible {
-  border-color: #aeb9c5;
-  background: #f2f7fb;
+  border-color: var(--linear-line-strong);
+  background: var(--precision-hover);
 }
 
 .modal-actions {
@@ -1098,7 +1098,7 @@ textarea {
 }
 
 .image-modal-caption {
-  color: #53647a;
+  color: var(--linear-muted);
   font-size: 13px;
   text-align: center;
 }
@@ -1170,7 +1170,7 @@ textarea {
   min-height: 0;
   padding: 0;
   background: transparent;
-  color: #2f5f83;
+  color: var(--linear-accent);
   font: inherit;
   font-weight: 700;
   text-decoration: none;
@@ -1192,13 +1192,13 @@ textarea {
 }
 
 .files a {
-  color: #2f5f83;
+  color: var(--linear-accent);
   font-weight: 600;
   text-decoration: none;
 }
 
 .files a:hover {
-  color: #1f4f78;
+  color: var(--linear-accent-hover);
   text-decoration: underline;
 }
 

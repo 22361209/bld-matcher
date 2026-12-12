@@ -1,7 +1,6 @@
 <nav class="app-nav">
   <a class="nav-brand" href="{{ url_for('index') }}" aria-label="BLD 业务工作台首页">
-    <span class="nav-brand-mark">BLD</span>
-    <span class="nav-brand-copy"><strong>业务工作台</strong><small>AUTO PARTS OPERATIONS</small></span>
+    <img class="nav-brand-mark" src="{{ url_for('static', filename='bld-wordmark.svg', v=static_version('bld-wordmark.svg')) }}" width="100" height="32" alt="BLD">
   </a>
   <button class="mobile-workspace-trigger" type="button" aria-expanded="false" aria-controls="mobile-workspace-nav" data-mobile-workspace-trigger>BLD 工作台<span aria-hidden="true">⌄</span></button>
   <div class="nav-primary">
@@ -37,7 +36,7 @@
     <a class="nav-mobile-secondary {% if active_page == 'tubes' %}active{% endif %}" href="{{ url_for('tube_items') }}">管件资料</a>
     {% endif %}
     {% if can("generate_material_sheet") %}
-    <div class="nav-menu nav-mobile-secondary">
+    <div class="nav-menu nav-mobile-secondary"{% if can("manage_material_items") %} data-nav-link-menu{% endif %}>
       <a class="{% if active_page in ['materials', 'material_items'] %}active{% endif %}" href="{{ url_for('materials') }}">生产料单</a>
       {% if can("manage_material_items") %}
       <div class="nav-menu-panel">

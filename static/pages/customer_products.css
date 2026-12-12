@@ -59,8 +59,8 @@
   padding: 2px 7px;
   border: 1px solid var(--linear-line-strong);
   border-radius: 999px;
-  background: #e8f1f9;
-  color: #245b86;
+  background: var(--linear-accent-soft);
+  color: var(--linear-accent);
   font-size: 12px;
   font-weight: 800;
   white-space: nowrap;
@@ -73,17 +73,6 @@
 .customer-product-modal-panel {
   width: min(640px, calc(100vw - 48px));
   padding: 0;
-}
-
-/* 弹窗渲染在 .app-surface 之外（page_modals），需要就地补齐 --linear-* 变量 */
-.customer-product-modal-panel,
-.customer-drawing-modal-panel {
-  --linear-line: var(--precision-line);
-  --linear-line-strong: var(--precision-line-strong);
-  --linear-text: var(--precision-ink);
-  --linear-muted: var(--precision-muted);
-  --linear-accent: var(--precision-cobalt);
-  --linear-focus: rgba(32, 93, 132, 0.2);
 }
 
 .customer-product-form {

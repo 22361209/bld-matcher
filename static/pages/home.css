@@ -46,9 +46,7 @@ body[data-page="inquiry.home"] main.search-workspace .search-hero p {
   display: grid;
   gap: 10px;
   padding: 12px;
-  border: 1px solid var(--linear-line);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.74);
+  background: var(--linear-surface);
 }
 
 .quick-oe-heading {
@@ -84,7 +82,7 @@ body[data-page="inquiry.home"] main.search-workspace .search-hero p {
   min-height: 28px;
   padding: 0 10px;
   border: 1px solid var(--linear-line-strong);
-  border-radius: 6px;
+  border-radius: 4px;
   background: #ffffff;
   color: var(--linear-muted);
   font-size: 12px;
@@ -116,7 +114,6 @@ body[data-page="inquiry.home"] main.search-workspace .search-hero p {
 
 .quick-oe-grid {
   display: grid;
-  gap: 8px;
 }
 
 .quick-oe-card {
@@ -126,8 +123,7 @@ body[data-page="inquiry.home"] main.search-workspace .search-hero p {
   align-items: center;
   min-height: 74px;
   padding: 9px;
-  border: 1px solid var(--linear-line);
-  border-radius: 8px;
+  border-top: 1px solid var(--linear-line);
   background: var(--linear-surface);
 }
 
@@ -158,12 +154,12 @@ body[data-page="inquiry.home"] main.search-workspace .search-hero p {
   height: 44px;
   object-fit: contain;
   border: 1px solid var(--linear-line);
-  border-radius: 6px;
+  border-radius: 4px;
   background: #ffffff;
 }
 
 .quick-oe-image-placeholder {
-  background: #f8fafc;
+  background: var(--linear-subtle);
 }
 
 .quick-oe-content {
@@ -212,8 +208,8 @@ body[data-page="inquiry.home"] main.search-workspace .search-hero p {
 .quick-oe-meta span {
   padding: 2px 6px;
   border: 1px solid var(--linear-line);
-  border-radius: 999px;
-  background: #f8fafc;
+  border-radius: 3px;
+  background: var(--linear-subtle);
 }
 
 .quick-oe-models {
@@ -238,7 +234,7 @@ body[data-page="inquiry.home"] main.search-workspace .search-hero p {
   min-height: 34px;
   padding: 6px 10px;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: 4px;
   color: var(--linear-muted);
   font-size: 13px;
   font-weight: 700;
@@ -268,7 +264,7 @@ body[data-page="inquiry.home"] main.search-workspace .search-hero p {
 .inquiry-history-drawer > summary:hover,
 .inquiry-history-drawer > summary:focus-visible {
   border-color: var(--linear-line);
-  background: #f7fafc;
+  background: var(--precision-hover);
   color: var(--linear-text);
 }
 
@@ -286,9 +282,8 @@ body[data-page="inquiry.home"] main.search-workspace .search-hero p {
   width: 100%;
   margin-top: 10px;
   padding: 14px;
-  border: 1px solid var(--linear-line);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.72);
+  border-top: 1px solid var(--linear-line);
+  background: var(--linear-surface);
 }
 
 @media (max-width: 760px) {

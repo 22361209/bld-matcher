@@ -66,6 +66,7 @@ class MaterialDrawingsNavigationPermissionTest(unittest.TestCase):
         app.jinja_loader = FileSystemLoader(str(templates_dir))
         app.jinja_env.globals["can"] = lambda permission: permission in permissions
         app.jinja_env.globals["csrf_field"] = lambda: ""
+        app.jinja_env.globals["static_version"] = lambda filename: 0
         app.jinja_env.globals["ROLE_LABELS"] = {}
         app.add_url_rule("/", endpoint="index", view_func=lambda: "index")
         app.add_url_rule("/products", endpoint="products", view_func=lambda: "products")

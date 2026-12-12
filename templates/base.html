@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{% block page_title %}BLD 工作台{% endblock %}</title>
-    <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
+    <link rel="icon" href="{{ url_for('static', filename='favicon.svg', v=static_version('favicon.svg')) }}" type="image/svg+xml">
     <link rel="stylesheet" href="{{ url_for('static', filename='styles.css', v=static_version('styles.css')) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='components/harmonyos_sans_sc.css', v=static_version('components/harmonyos_sans_sc.css')) }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='components/workspace.css', v=static_version('components/workspace.css')) }}">
@@ -25,7 +25,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='components/command_controls.css', v=static_version('components/command_controls.css')) }}">
   </head>
   <body class="{% block body_class %}{% endblock %}" data-page="{% block page_id %}shared.page{% endblock %}" data-page-type="{% block page_type %}workbench{% endblock %}">
-    <main class="{% block page_class %}shell wide{% endblock %}">
+    <main class="{% block page_class %}shell wide app-surface{% endblock %}">
       {% block navigation %}
         {% if g.user %}{% include "_nav.html" %}{% endif %}
       {% endblock %}

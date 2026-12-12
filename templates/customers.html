@@ -40,7 +40,7 @@
         </div>
         <button class="dialog-close" type="button" data-close-customer-create-modal aria-label="关闭新增客户窗口">×</button>
       </div>
-      <form action="{{ url_for('save_customer') }}" method="post" class="customer-create-form">
+      <form action="{{ url_for('save_customer') }}" method="post" class="customer-create-form sheet-fields">
         {{ csrf_field() }}
         <label>
           <span>客户名称</span>
