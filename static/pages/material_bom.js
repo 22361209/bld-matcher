@@ -1,5 +1,5 @@
 import {setupDataGridControls} from "../components/data_grid_controls.js?v=20261105-1";
-import {setupAssemblyEditor} from "./material_bom_assembly.js?v=20261212-2";
+import {setupAssemblyEditor} from "./material_bom_assembly.js?v=20261212-5";
 
 export function bomTreeVisibility(rows, expanded) {
   const hidden = new Map();

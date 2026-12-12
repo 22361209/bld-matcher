@@ -84,9 +84,10 @@
     </div>
     <noscript><p class="message error">成本明细编辑需要启用浏览器 JavaScript。</p></noscript>
   </section>
-  <section class="data-section costing-summary-section">
+  <section class="data-section costing-summary-section" aria-label="成本汇总、废料抵减和含税售价">
     {% set auto_scrap = record.scrap_mode == 'auto' or (is_new and not copy_from) %}
     <input type="hidden" name="scrap_mode" value="{{ 'auto' if auto_scrap else 'legacy' }}">
+    <div class="costing-summary-heading"><strong>成本汇总</strong><span class="muted-text">元/件</span></div>
     <div class="costing-summary-grid costing-cost-totals" role="group" aria-label="成本汇总（元/件）">
       <div><span>明细汇总成本</span><strong data-costing-total="calculated_cost">—</strong><small data-costing-known></small></div>
       <label>人工核定成本 <input name="approved_cost" inputmode="decimal" type="number" min="0" step="any" {{ decimal_input(record.approved_cost|default(none)) }} placeholder="留空采用计算成本" {% if not can_edit %}readonly{% endif %}></label>
@@ -114,7 +115,7 @@
     </div>
     {% include '_costing_scrap_detail.html' %}
     <div class="costing-summary-heading"><strong>含税售价</strong><span class="muted-text">元/件</span></div>
-    <div class="costing-summary-grid">
+    <div class="costing-summary-grid costing-price-grid">
       <div><span>最低含税售价</span><strong data-costing-total="minimum_tax_price">{{ record.minimum_tax_price|default(none)|cost_money }}</strong></div>
       <label>建议含税单价（手动调整）<input name="suggested_tax_price_override" inputmode="decimal" type="number" min="0" step="any" {{ decimal_input(record.suggested_tax_price_override|default(none)) }} placeholder="留空自动采用最低售价" {% if not can_edit %}readonly{% endif %}><small>清空恢复自动。</small></label>
       <div><span>当前建议含税单价</span><strong data-costing-total="suggested_tax_price">{{ record.suggested_tax_price|default(none)|cost_money }}</strong><small data-costing-price-mode></small></div>

@@ -38,7 +38,8 @@ test("assembly lookup matches code first, then name and normalized specification
   assert.deepEqual(lookup("3.5 * 416"), ["KA-11"]);
   assert.deepEqual(lookup("416X126"), ["KA-11"]);
   assert.deepEqual(lookup("KA-1", ["ka-1"]), []);
-  assert.deepEqual(lookup("", ["hj-4"]), ["KA-11", "KA-1"]);
+  assert.deepEqual(lookup(""), []);
+  assert.deepEqual(lookup("  ", ["hj-4"]), []);
 });
 
 test("tube master references keep the existing BOM role and are not re-created", () => {

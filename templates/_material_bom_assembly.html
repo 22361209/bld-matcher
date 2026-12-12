@@ -4,7 +4,7 @@
 {% set child = parts[link.child] if link else none %}
 <tr data-bom-child-row>
   <td class="bom-sequence-cell">
-    <span data-bom-row-number></span>
+    <div class="bom-row-controls"><span data-bom-row-number></span></div>
     <input type="hidden" name="child_code" value="{{ link.child if link else '' }}">
     {% for field in ('new_name','new_kind','new_spec','new_pieces','new_net_weight') %}
     <input type="hidden" name="{{ field }}">
@@ -20,7 +20,7 @@
   <td class="bom-number bom-weight" data-bom-cell="weight">{{ child.net_weight or '—' if child else '' }}</td>
   <td class="bom-qty"><input name="child_qty" type="number" step="any" min="0.000001" required
       value="{{ (link.qty|string).removesuffix('.0') if link else 1 }}" aria-label="{{ link.child if link else '子件' }} 装配用量"></td>
-  <td class="bom-row-action"><button type="button" data-bom-remove-row aria-label="移除 {{ link.child if link else '子件' }}">×</button></td>
+  <td class="bom-row-action"><button type="button" data-bom-remove-row title="从清单移除这一行" aria-label="移除 {{ link.child if link else '子件' }}">×</button></td>
 </tr>
 {% endmacro %}
 <form method="post" action="{{ url_for('save_material_bom') }}" data-bom-assembly-form autocomplete="off">
@@ -52,7 +52,23 @@
     <table class="data-table bom-assembly-table" aria-label="子件清单">
       <colgroup><col class="bom-sequence-column"><col class="bom-child-code-column"><col><col class="bom-kind"><col class="bom-spec"><col class="bom-weight"><col class="bom-quantity-column"><col class="bom-row-action"></colgroup>
       <thead><tr><th class="bom-sequence-cell">序号</th><th>子件编码</th><th>名称</th><th class="bom-kind">类型</th><th class="bom-spec">规格 (mm)</th><th class="bom-number bom-weight">净重 (kg)</th><th class="bom-qty">用量</th><th class="bom-row-action"><span class="data-grid-visually-hidden">移除</span></th></tr></thead>
-      <tbody data-bom-child-rows>{% for link in assembly_links %}{{ assembly_child_row(link) }}{% endfor %}</tbody>
+      <tbody data-bom-child-rows>
+        {% for link in assembly_links %}{{ assembly_child_row(link) }}{% endfor %}
+        {% for index in range([1, 5 - assembly_links|length]|max) %}
+        <tr data-bom-entry-row>
+          <td class="bom-sequence-cell">
+            <div class="bom-row-controls"><span data-bom-row-number>{{ '%02d'|format(assembly_links|length + loop.index) }}</span></div>
+          </td>
+          <td colspan="7">
+            <div class="bom-entry">
+              <input type="search" data-bom-find-child data-search-shortcut aria-keyshortcuts="Shift+f" autocomplete="off"
+                     aria-label="搜索已有子件" placeholder="输入编码、名称或规格，回车加入"
+                     role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="bom-matches">
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
     </table>
   </div>
   <noscript>请启用 JavaScript 后录入子件及保存。</noscript>
@@ -66,18 +82,14 @@
   <option value="{{ t.code }}" data-name="{{ t.tube_type or '焊接管' }}" data-kind="焊接管" data-spec="{{ t.spec_text or '' }}" data-reference="1"></option>
   {% endfor %}
 </datalist>
-<div data-bom-picker>
-  <div class="bom-entry">
-    <span class="bom-sequence-cell" data-bom-next></span>
-    <input type="search" data-bom-find-child data-search-shortcut aria-keyshortcuts="Shift+f" autocomplete="off"
-           aria-label="搜索已有子件" placeholder="输入编码、名称或规格，回车加入"
-           role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="bom-matches">
-    <span class="bom-keys">↑ ↓ 选择　↵ 加入</span>
-    <button class="link-button" type="button" data-bom-new-child>＋ 新建子件</button>
+<div data-bom-tools hidden>
+  <span class="bom-keys">↑ ↓ 选择　↵ 加入并自动续行</span>
+  <button class="link-button" type="button" data-bom-new-child>＋ 新建子件</button>
+  <div data-bom-suggestions>
+    <div class="bom-matches" id="bom-matches" role="listbox" aria-label="可用子件" hidden></div>
+    <div class="bom-picker-status" data-bom-status role="status"></div>
+    <button class="link-button bom-more" data-bom-more type="button" hidden>显示更多</button>
   </div>
-  <div class="bom-matches" id="bom-matches" role="listbox" aria-label="可用子件"></div>
-  <div class="bom-picker-status" data-bom-status role="status"></div>
-  <button class="link-button bom-more" data-bom-more type="button" hidden>显示更多</button>
 </div>
 <form class="bom-inline-create" data-bom-create-child hidden autocomplete="off">
   <div role="alert" class="bom-note" data-bom-pending></div>

@@ -227,7 +227,7 @@
 .bom-list-heading h3,
 .bom-inline-create h3 {font-size:15px;color:var(--linear-text);margin:0}
 .bom-total {margin-left:auto}
-.bom-assembly-grid {overflow:auto;max-height:46vh}
+.bom-assembly-grid {overflow:auto;max-height:max(250px,46vh + 44px);scroll-padding-top:34px}
 .bom-assembly-table {width:100%;min-width:600px;table-layout:fixed}
 .bom-assembly-table :is(td,th):not(:last-child) {border-right:1px solid var(--linear-line)}
 .bom-sequence-column {width:52px}
@@ -237,7 +237,25 @@
 .bom-assembly-table .bom-weight {width:110px}
 .bom-quantity-column {width:88px}
 .bom-assembly-table .bom-row-action {width:42px;text-align:center;padding:0}
-.bom-sheet .bom-assembly-table .bom-sequence-cell,
+.bom-sheet .bom-assembly-table .bom-sequence-cell {text-align:center;padding-inline:1px}
+.bom-row-controls {
+  position:relative;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  min-height:32px;
+  font-variant-numeric:tabular-nums;
+}
+@media (hover:hover) and (pointer:fine) {
+  .bom-row-controls [data-bom-row-number] {position:absolute}
+  .bom-row-controls .row-action-button {opacity:0;pointer-events:none}
+  .bom-sequence-cell:is(:hover,:focus-within) .row-action-button {opacity:1;pointer-events:auto}
+  .bom-sequence-cell:is(:hover,:focus-within) [data-bom-row-number] {opacity:0}
+}
+@media (hover:none), (pointer:coarse) {
+  .bom-sequence-column {width:86px}
+  .bom-row-controls {gap:2px}
+}
 .bom-sheet .bom-assembly-table .bom-qty {text-align:center;padding-inline:4px}
 .bom-sheet .bom-assembly-table .bom-row-action {text-align:center;padding:0}
 .bom-sheet .bom-assembly-table td {height:42px;padding-block:4px}
@@ -274,16 +292,24 @@
 }
 .bom-row-action button:hover {color:var(--precision-danger);background:#fff2f1}
 .bom-sheet [hidden] {display:none}
+.bom-sheet .bom-assembly-table [data-bom-entry-row] td {
+  vertical-align:top;
+  padding-block:4px;
+}
+.bom-assembly-table [data-bom-entry-row]:has([data-bom-new-child]) {
+  background:var(--linear-accent-soft);
+}
+.bom-assembly-table [data-bom-entry-row]:last-child:has([data-bom-new-child]) {
+  position:sticky;
+  bottom:0;
+  box-shadow:0 -1px var(--linear-line);
+}
 .bom-entry {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 8px 16px 8px 0;
-  background: var(--linear-accent-soft);
-  border-left: 3px solid var(--linear-accent);
   font-size: 13px;
 }
-.bom-entry .bom-sequence-cell {width:49px;text-align:center;color:var(--linear-accent)}
 .bom-entry input {
   flex: 1;
   max-width: 560px;
@@ -295,10 +321,16 @@
   background: white;
   border-radius: 3px;
 }
+.bom-entry:not(:has([data-bom-new-child])) input {
+  border-color: transparent;
+  border-bottom-color: var(--linear-line-strong);
+  border-radius: 0;
+}
+.bom-entry:not(:has([data-bom-new-child])) input::placeholder {color:transparent}
 .bom-entry button {color:var(--linear-accent);white-space:nowrap}
 .bom-keys {color:var(--linear-muted);font-size:12px;margin-left:auto}
 .bom-matches {
-  max-height: 240px;
+  max-height: clamp(100px, 46vh - 140px, 240px);
   overflow-y: auto;
   margin: 0 16px;
 }
@@ -355,13 +387,16 @@
   .bom-matches span:nth-child(4) {display:none}
 }
 @media(max-width:530px){
-  .bom-assembly-table .bom-kind,.bom-sheet .bom-sequence-cell,.bom-sequence-column {display:none}
-  .bom-assembly-table .bom-child-code-column {width:33%}
+  .bom-assembly-table .bom-kind {display:none}
+  .bom-assembly-table .bom-child-code-column {width:27%}
   .bom-quantity-column {width:58px}
-  .bom-entry {padding-left:6px}
   .bom-assembly-master input,.bom-inline-create input {min-width:0}
   .bom-create-actions span {width:100%}
   .bom-matches [role=option] {grid-template-columns:1fr 1fr 46px}
   .bom-matches span:nth-child(3) {display:none}
-  .bom-assembly-grid {max-height:38vh}
+  .bom-assembly-grid {max-height:max(250px,38vh + 44px)}
+  .bom-matches {max-height:clamp(100px,38vh - 140px,240px)}
+}
+@media(max-width:370px){
+  .bom-assembly-table .bom-row-action {display:none}
 }

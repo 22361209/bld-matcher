@@ -1,3 +1,5 @@
+import {rowActionButton} from "../components/row_action_button.js";
+
 const key = value => value.trim().toLowerCase();
 const specKey = value => key(value).replace(/[\s×x*＊/／\\－—-]+/g, '×');
 const PAGE_SIZE = 6;
@@ -20,7 +22,7 @@ export function bomPartCatalog(options) {
 
 export function findBomParts(catalog, query, excluded) {
   const term = key(query);
-  if (term && excluded.has(term)) return [];
+  if (!term || excluded.has(term)) return [];
   const exact = catalog.get(term);
   if (exact) return [exact];
   const prefix = [];
@@ -28,8 +30,7 @@ export function findBomParts(catalog, query, excluded) {
   const dimensions = specKey(query);
   for (const [code, part] of catalog) {
     if (excluded.has(code)) continue;
-    if (!term && part.kind === '焊接件') other.push(part);
-    else if (code.startsWith(term)) prefix.push(part);
+    if (code.startsWith(term)) prefix.push(part);
     else if (code.includes(term) || key(part.name).includes(term) || specKey(part.spec).includes(dimensions)) {
       other.push(part);
     }
@@ -44,7 +45,7 @@ export function guardAssemblyExit(page, form, creator, save) {
   const listUrl = back.origin + back.pathname;
   const isDraft = !form.elements.namedItem('revision');
   // Preserve repeated child fields and partially entered numeric input.
-  const snapshot = () => JSON.stringify(Array.from(form.querySelectorAll('input'), input =>
+  const snapshot = () => JSON.stringify(Array.from(form.querySelectorAll('input[name]'), input =>
     [input.name, input.value, input.validity.badInput]));
   const initial = snapshot();
   const changed = () => !creator.hidden || snapshot() !== initial;
@@ -78,6 +79,19 @@ export function guardAssemblyExit(page, form, creator, save) {
   });
 }
 
+function numberRow(row, number, code) {
+  const controls = row.querySelector('.bom-row-controls');
+  const label = controls.querySelector('[data-bom-row-number]');
+  const value = String(number).padStart(2, '0');
+  if (label.textContent === value && controls.querySelector('button')) return;
+  label.textContent = value;
+  const insert = rowActionButton('+', `在第 ${number} 行下方插入一行`);
+  insert.dataset.bomInsertRow = '';
+  const remove = rowActionButton('−', `移除第 ${number} 行${code ? ' ' + code : ''}`);
+  remove.dataset.bomRemoveRow = '';
+  controls.replaceChildren(label, insert, remove);
+}
+
 export function setupAssemblyEditor(page) {
   const form = page.querySelector('[data-bom-assembly-form]');
   if (!form) return;
@@ -86,11 +100,25 @@ export function setupAssemblyEditor(page) {
   const save = form.querySelector('button[type="submit"]');
   const master = form.elements.namedItem('code');
   const catalog = bomPartCatalog(page.querySelectorAll('#bom-child-codes option'));
-  const picker = page.querySelector('[data-bom-picker]');
-  const search = picker.querySelector('[data-bom-find-child]');
-  const results = picker.querySelector('[role=listbox]');
-  const status = picker.querySelector('[data-bom-status]');
-  const more = picker.querySelector('[data-bom-more]');
+  const emptyRow = rows.querySelector('[data-bom-entry-row]').cloneNode(true);
+  // Match the visible columns so a wide entry cell cannot create extra tracks on mobile.
+  const header = rows.closest('table').tHead.rows[0];
+  function fitEntryCells() {
+    const span = Array.from(header.cells).filter(cell => cell.offsetWidth).length - 1;
+    if (span < 1 || span === emptyRow.cells[1].colSpan) return;
+    emptyRow.cells[1].colSpan = span;
+    for (const cell of rows.querySelectorAll('[data-bom-entry-row] td[colspan]')) cell.colSpan = span;
+  }
+  new ResizeObserver(fitEntryCells).observe(header);
+  fitEntryCells();
+  let search = rows.querySelector('[data-bom-find-child]');
+  const tools = page.querySelector('[data-bom-tools]');
+  const suggestions = tools.querySelector('[data-bom-suggestions]');
+  const keys = tools.querySelector('.bom-keys');
+  const newChild = tools.querySelector('[data-bom-new-child]');
+  const results = tools.querySelector('[role=listbox]');
+  const status = tools.querySelector('[data-bom-status]');
+  const more = tools.querySelector('[data-bom-more]');
   const creator = page.querySelector('[data-bom-create-child]');
   const field = name => creator.elements.namedItem(name);
   const selected = new Set();
@@ -129,6 +157,7 @@ export function setupAssemblyEditor(page) {
       fragment.append(option);
     }
     results.append(fragment);
+    results.hidden = !matches.length;
     more.hidden = matches.length <= limit;
     search.setAttribute('aria-expanded', String(matches.length > 0));
   }
@@ -146,8 +175,11 @@ export function setupAssemblyEditor(page) {
     let message = '';
     if (term && selected.has(term)) message = '该子件已在清单中，请直接修改用量。';
     else if (term && term === key(master.value)) message = '母件不能作为自己的子件。';
-    else if (!matches.length) message = term ? '没有匹配的子件，可选择「新建子件」。' : '暂无可选子件。';
+    else if (term && !matches.length) message = '没有匹配的子件，可选择「新建子件」。';
     status.textContent = message;
+    if (term && document.activeElement === search) {
+      search.closest('tr').scrollIntoView({block: 'nearest'});
+    }
   }
 
   function total() {
@@ -156,19 +188,33 @@ export function setupAssemblyEditor(page) {
     form.querySelector('[data-bom-total]').textContent = quantities.some(qty => !(qty > 0)) ? '—' : Number(sum.toFixed(6));
   }
 
-  function refresh() {
+  function activate(input) {
+    search.setAttribute('aria-expanded', 'false');
+    search.removeAttribute('aria-activedescendant');
+    search = input;
+    const entry = search.closest('.bom-entry');
+    entry.append(keys, newChild);
+    entry.after(suggestions);
+    filter();
+  }
+
+  function refresh(preferred) {
+    if (!rows.querySelector('[data-bom-entry-row]')) rows.append(emptyRow.cloneNode(true));
     selected.clear();
     Array.from(rows.rows).forEach((row, index) => {
-      const code = row.querySelector('[name=child_code]').value;
+      const code = row.querySelector('[name=child_code]')?.value;
+      numberRow(row, index + 1, code);
+      if (!code) {
+        row.querySelector('[data-bom-find-child]').setAttribute('aria-label', `第 ${index + 1} 行搜索已有子件`);
+        return;
+      }
       selected.add(key(code));
-      row.querySelector('[data-bom-row-number]').textContent = String(index + 1).padStart(2, '0');
       const part = catalog.get(key(code));
       if (part?.spec) row.querySelector('[data-bom-cell=spec]').textContent = part.spec;
     });
-    form.querySelector('[data-bom-count]').textContent = rows.rows.length + ' 种';
-    picker.querySelector('[data-bom-next]').textContent = String(rows.rows.length + 1).padStart(2, '0');
+    form.querySelector('[data-bom-count]').textContent = selected.size + ' 种';
     total();
-    filter();
+    activate(preferred || (rows.contains(search) ? search : rows.querySelector('[data-bom-find-child]')));
   }
 
   function invalid(input, message) {
@@ -179,7 +225,7 @@ export function setupAssemblyEditor(page) {
 
   function add(part) {
     if (!part) return;
-    if (rows.rows.length >= 500) {
+    if (selected.size >= 500) {
       invalid(creator.hidden ? search : field('code'), '子件清单最多 500 行。');
       return;
     }
@@ -202,19 +248,21 @@ export function setupAssemblyEditor(page) {
       }
       row.querySelector('[data-bom-fresh]').hidden = !part.fresh;
     }
-    rows.append(row);
     if (!creator.hidden) closeCreator();
-    search.value = '';
-    refresh();
-    const grid = rows.closest('.bom-assembly-grid');
-    grid.scrollTop = grid.scrollHeight;
-    search.focus();
+    search.closest('tr').replaceWith(row);
+    if (!row.nextElementSibling) rows.append(emptyRow.cloneNode(true));
+    const nextSearch = row.nextElementSibling.querySelector('[data-bom-find-child]');
+    refresh(nextSearch);
+    if (nextSearch) nextSearch.focus();
+    else row.querySelector('[name=child_qty]').select();
   }
 
-  search.addEventListener('input', filter);
+  rows.addEventListener('focusin', event => {
+    if (event.target.matches('[data-bom-find-child]') && event.target !== search) activate(event.target);
+  });
   master.addEventListener('input', filter);
-  search.addEventListener('keydown', event => {
-    if (event.isComposing || event.keyCode === 229) return;
+  rows.addEventListener('keydown', event => {
+    if (event.target !== search || event.isComposing || event.keyCode === 229) return;
     if (event.key === 'Enter') {
       event.preventDefault();
       if (event.repeat) return;
@@ -236,13 +284,25 @@ export function setupAssemblyEditor(page) {
     const option = event.target.closest('[role=option]');
     if (option) add(matches[Number(option.dataset.index)]);
   });
-  rows.addEventListener('input', total);
+  rows.addEventListener('input', event => {
+    if (event.target === search) filter();
+    else total();
+  });
   rows.addEventListener('click', event => {
-    const remove = event.target.closest('[data-bom-remove-row]');
-    if (!remove) return;
-    remove.closest('tr').remove();
-    refresh();
-    if (creator.hidden) search.focus();
+    const button = event.target.closest('[data-bom-insert-row], [data-bom-remove-row]');
+    if (!button) return;
+    const row = button.closest('tr');
+    if (button.hasAttribute('data-bom-insert-row')) {
+      const added = emptyRow.cloneNode(true);
+      row.after(added);
+      refresh(added.querySelector('[data-bom-find-child]'));
+      search.focus();
+    } else {
+      const next = row.nextElementSibling;
+      row.remove();
+      refresh(next?.querySelector('[data-bom-find-child]'));
+      (next?.querySelector('[name=child_qty]') || search).focus();
+    }
   });
 
   function showStampFields() {
@@ -254,7 +314,7 @@ export function setupAssemblyEditor(page) {
   }
 
   function openCreator() {
-    picker.hidden = true;
+    rows.inert = true;
     creator.hidden = false;
     field('code').value = matches.length ? '' : search.value.trim();
     showStampFields();
@@ -265,12 +325,12 @@ export function setupAssemblyEditor(page) {
     creator.reset();
     creator.querySelector('[data-bom-pending]').textContent = '';
     creator.hidden = true;
-    picker.hidden = false;
+    rows.inert = false;
     search.focus();
     search.select();
   }
 
-  picker.querySelector('[data-bom-new-child]').addEventListener('click', openCreator);
+  newChild.addEventListener('click', openCreator);
   creator.querySelector('[data-bom-close-child]').addEventListener('click', closeCreator);
   field('kind').addEventListener('change', showStampFields);
   creator.addEventListener('submit', event => {
@@ -293,14 +353,14 @@ export function setupAssemblyEditor(page) {
 
   // Keep keyboard saves on the same submitter as clicks, including the shared confirmation dialog.
   function navigate(event) {
-    if (event.isComposing || event.keyCode === 229 || event.key !== 'Enter' || !event.target.matches('input')) return;
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.key !== 'Enter' || !event.target.matches('input')) return;
     event.preventDefault();
     const targetForm = event.currentTarget;
     if (event.ctrlKey || event.metaKey) {
       targetForm.requestSubmit(targetForm.querySelector('button[type=submit]'));
       return;
     }
-    const inputs = Array.from(targetForm.querySelectorAll('input:not([type=hidden]):enabled'));
+    const inputs = Array.from(targetForm.querySelectorAll('input[name]:not([type=hidden]):enabled'));
     const next = inputs[inputs.indexOf(event.target) + 1];
     if (next) {
       next.focus();

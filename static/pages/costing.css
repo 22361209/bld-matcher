@@ -54,16 +54,46 @@
 .costing-issues summary, .costing-history summary { cursor: pointer; font-weight: 600; }
 .costing-issues ul { padding-left: 22px; line-height: 1.7; max-height: 240px; overflow: auto; }
 .costing-summary-section .form-actions { padding: 4px 12px 10px; flex-wrap: wrap; }
-.data-grid .costing-edit-table { width: 100%; min-width: 1000px; }
+@media (min-width: 1100px) {
+  [data-costing-form] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 348px;
+    align-items: start;
+    column-gap: 12px;
+  }
+  .costing-identity { grid-column: 1 / -1; }
+  .costing-page .costing-summary-section {
+    position: sticky;
+    top: calc(var(--revealed-nav-height) + 8px);
+    max-height: calc(100dvh - var(--revealed-nav-height) - 16px);
+    overflow: auto;
+    overflow-wrap: anywhere;
+  }
+  .costing-summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .costing-price-grid > div:last-child {
+    grid-column: 1 / -1;
+    grid-template-columns: 1fr 1fr;
+    align-items: center;
+    gap: 0 12px;
+    padding-top: 4px;
+    border-top: 1px solid var(--linear-line);
+  }
+  .costing-price-grid > div:last-child strong { color: var(--linear-accent); font-size: 17px; }
+  .costing-price-grid small { grid-column: 1 / -1; }
+  .costing-summary-section .form-actions { border-top: 1px solid var(--linear-line); padding-top: 10px; }
+  .costing-summary-section .form-actions .muted-text { font-size: 12px; }
+}
+.data-grid .costing-edit-table { width: 100%; min-width: 940px; }
 .costing-edit-table col[data-col="row"] { width: 56px; }
-.costing-edit-table col[data-col="category"] { width: 8%; }
-.costing-edit-table col[data-col="name"] { width: 13%; }
-.costing-edit-table col[data-col="product_code"], .costing-edit-table col[data-col="supplier"] { width: 11%; }
-.costing-edit-table col[data-col="material_attribute"] { width: 8%; }
+.costing-edit-table col[data-col="category"] { width: 7%; }
+.costing-edit-table col[data-col="name"] { width: 11%; }
+.costing-edit-table col[data-col="product_code"] { width: 10%; }
+.costing-edit-table col[data-col="supplier"], .costing-edit-table col[data-col="material_attribute"] { width: 9%; }
 .costing-edit-table col[data-col="mode"] { width: 10%; }
-.costing-edit-table col[data-col="price"], .costing-edit-table col[data-col="usage"] { width: 10%; }
-.costing-edit-table col[data-col="total"] { width: 7%; }
-.costing-edit-table col[data-col="details"] { width: 70px; }
+.costing-edit-table col[data-col="price"] { width: 12%; }
+.costing-edit-table col[data-col="usage"] { width: 10%; }
+.costing-edit-table col[data-col="total"] { width: 8%; }
+.costing-edit-table col[data-col="details"] { width: 60px; }
 .costing-edit-table td { vertical-align: middle; padding: 3px 6px; }
 .costing-edit-table td[data-col="row"] {
   position: sticky;
@@ -97,7 +127,7 @@
   box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%;
 }
 .costing-edit-table input, .costing-edit-table select {
-  height: 30px; padding: 3px 7px; border-radius: 4px; font: inherit;
+  height: 30px; padding: 3px; border-radius: 4px; font: inherit;
 }
 .costing-edit-table td[data-col="price"], .costing-edit-table td[data-col="usage"],
 .costing-edit-table td[data-col="total"], .costing-edit-table input[type="number"] {
@@ -105,7 +135,9 @@
 }
 .costing-edit-table [data-costing-row]:focus-within { background: var(--linear-accent-soft); }
 .costing-cell-unit { display: flex; gap: 4px; align-items: center; min-width: 0; }
-.costing-cell-unit > span { flex: none; width: 32px; color: var(--linear-muted); font-size: 11px; text-align: left; white-space: nowrap; }
+.costing-cell-unit input { appearance: textfield; }
+.costing-cell-unit input::-webkit-inner-spin-button { appearance: none; margin: 0; }
+.costing-cell-unit > span { flex: none; color: var(--linear-muted); font-size: 11px; white-space: nowrap; }
 .costing-line-total { overflow-wrap: anywhere; }
 .costing-edit-table .costing-details-toggle[data-issue-text]:not([data-issue-text=""]) { color: var(--precision-danger); }
 .costing-edit-table .costing-detail-row > td { background: var(--linear-subtle); }

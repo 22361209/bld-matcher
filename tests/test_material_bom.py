@@ -469,6 +469,7 @@ class MaterialBOMWebTests(WebAppTestBase):
         self.assertIn('data-bom-continue autofocus>继续编辑</button>', form)
         self.assertIn('data-bom-discard>放弃并返回</button>', form)
         self.assertIn("data-bom-child-rows", form)
+        self.assertEqual(form.count('<div class="bom-entry">'), 5)
         self.assertIn('aria-label="搜索已有子件"', form)
         self.assertIn("data-bom-create-child hidden", form)
         self.assertIn("data-bom-total", form)
@@ -498,6 +499,17 @@ class MaterialBOMWebTests(WebAppTestBase):
         self.assertIn('name="child_code" value="KA-FIRST"', editor)
         self.assertIn('data-bom-cell="spec">3.5×416×126', editor)
         self.assertIn('aria-label="KA-FIRST 装配用量"', editor)
+        self.assertEqual(editor.count('<div class="bom-entry">'), 4)
+        self.assertIn('aria-label="移除 KA-FIRST"', editor)
+        for page in (form, editor):
+            body = page.split('<tbody data-bom-child-rows>', 1)[1].split('</tbody>', 1)[0]
+            self.assertEqual(body.count('class="bom-row-controls"'), 5)
+            for entry in body.split('<tr data-bom-entry-row>')[1:]:
+                empty_row = entry.split('</tr>', 1)[0]
+                self.assertIn('data-bom-find-child', empty_row)
+                self.assertNotIn(' name=', empty_row)
+            self.assertIn('aria-expanded="false" aria-controls="bom-matches"', page)
+            self.assertIn('role="listbox" aria-label="可用子件" hidden', page)
         self.assertEqual(editor.split("<template data-bom-child-template>")[0].count("<tr data-bom-child-row>"), 1)
         invalid = self.client.post("/materials/bom/save", data=dict(
             action="assembly_save", mode="assembly", code="W-TUBE", name="管件母件",
