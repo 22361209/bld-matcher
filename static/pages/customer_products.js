@@ -323,54 +323,108 @@ if (typeof document !== "undefined" && document.body?.dataset.page === "customer
     }
   };
 
-  const refreshDrawingVersions = async (keepVersionNo = 0) => {
-    const response = await fetch(drawingState.versionsUrl, {
+  const clearDrawing = () => {
+    if (stage) stage.innerHTML = "";
+    if (caption) caption.textContent = "";
+    for (const control of [prevButton, nextButton, setCurrentButton, importButton, downloadLink]) {
+      if (control) control.hidden = true;
+    }
+    downloadLink?.removeAttribute("href");
+    if (revisionInput) revisionInput.value = "";
+    if (fileInput) fileInput.value = "";
+    setUploadStatus();
+    dragDepth = 0;
+    intake?.classList.remove("drag-over");
+  };
+
+  const setDrawingBusy = busy => {
+    for (const control of [prevButton, nextButton, setCurrentButton, browseButton, fileInput, revisionInput]) {
+      if (control) control.disabled = busy;
+    }
+    if (importButton) importButton.disabled = busy || !drawingState?.catalogHasDrawing;
+  };
+
+  // A completed write affects the original row, even if a different dialog is now open.
+  // Replace the entire row so its two badges, editable values and revision always agree.
+  const refreshProductRow = (state, html) => {
+    const template = document.createElement("template");
+    template.innerHTML = html;
+    const row = template.content.querySelector("[data-customer-product-row]");
+    const opener = row?.querySelector(`[data-open-drawing-modal][data-kind="${state.kind}"]`);
+    if (!opener || row.dataset.customerProductRow !== state.productId) {
+      throw new Error("商品行已变化，请刷新页面核对。");
+    }
+    state.row.replaceWith(row);
+    state.row = row;
+    state.opener = opener;
+  };
+
+  const refreshDrawingVersions = async (state, keepVersionNo = 0) => {
+    const afterWrite = keepVersionNo > 0;
+    // Only the read used to open the dialog can be abandoned. A successful
+    // write must still fetch the new revision for the product it changed.
+    const response = await fetch(state.versionsUrl + (afterWrite ? "?row=1" : ""), {
       credentials: "same-origin",
       headers: JSON_HEADERS,
+      signal: afterWrite ? undefined : state.controller.signal,
     });
     const payload = await response.json();
     if (!response.ok || !payload.ok) throw new Error(payload.error || "图纸版本读取失败，请稍后重试。");
-    drawingState.versions = payload.versions || [];
-    drawingState.catalogHasDrawing = Boolean(payload.catalog_has_drawing);
-    let index = keepVersionNo
-      ? drawingState.versions.findIndex((version) => version.version_no === keepVersionNo)
-      : drawingState.versions.findIndex((version) => version.is_current);
-    if (index < 0) index = 0;
-    drawingState.index = index;
+    if (String(payload.product_id) !== state.productId || payload.kind !== state.kind) {
+      throw new Error("商品或图纸位不符，请刷新页面核对。");
+    }
+    if (afterWrite && state.row?.isConnected) refreshProductRow(state, payload.row_html);
+    if (drawingState !== state) return;
+    state.bldNo = payload.bld_no;
+    state.versions = payload.versions || [];
+    state.catalogHasDrawing = Boolean(payload.catalog_has_drawing);
+    const index = state.versions.findIndex(version => afterWrite ? version.version_no === keepVersionNo : version.is_current);
+    state.index = Math.max(0, index);
+    state.loaded = true;
     renderDrawing();
     updateOpenerBadge();
   };
 
   const openDrawingModal = async (button) => {
-    drawingState = {
+    const row = button.closest("[data-customer-product-row]");
+    if (row?.inert) return;
+    drawingState?.controller.abort();
+    const state = {
       opener: button,
-      kind: button.dataset.kind || "bld",
+      row,
+      productId: button.dataset.productId,
+      kind: button.dataset.kind,
       kindLabel: button.dataset.kindLabel || "图纸",
       bldNo: button.dataset.bldNo || "",
       versionsUrl: button.dataset.versionsUrl,
       uploadUrl: button.dataset.uploadUrl,
       currentUrl: button.dataset.currentUrl,
       importUrl: button.dataset.importUrl || "",
-      catalogHasDrawing: button.dataset.catalogHasDrawing === "true",
+      catalogHasDrawing: false,
       versions: [],
       index: 0,
+      controller: new AbortController(),
+      loaded: false,
+      writing: false,
     };
-    setUploadStatus();
-    if (stage instanceof HTMLElement) stage.innerHTML = "";
-    if (caption instanceof HTMLElement) caption.textContent = "正在读取图纸版本…";
+    drawingState = state;
+    clearDrawing();
+    setDrawingBusy(true);
+    if (caption) caption.textContent = "正在读取图纸版本…";
     openModal(drawingModal);
     try {
-      await refreshDrawingVersions();
+      await refreshDrawingVersions(state);
+      if (drawingState === state) setDrawingBusy(false);
     } catch (error) {
-      if (caption instanceof HTMLElement) caption.textContent = error?.message || "图纸版本读取失败。";
+      if (drawingState === state && caption) caption.textContent = error?.message || "图纸版本读取失败。";
     }
   };
 
   const closeDrawingModal = () => {
-    closeModal(drawingModal);
-    if (stage instanceof HTMLElement) stage.innerHTML = "";
+    drawingState?.controller.abort();
     drawingState = null;
-    dragDepth = 0;
+    closeModal(drawingModal);
+    clearDrawing();
   };
 
   document.querySelectorAll("[data-close-customer-drawing-modal]").forEach((element) => {
@@ -388,49 +442,52 @@ if (typeof document !== "undefined" && document.body?.dataset.page === "customer
     renderDrawing();
   });
 
-  setCurrentButton?.addEventListener("click", async () => {
-    const version = drawingState?.versions[drawingState.index];
-    if (!version || !drawingState.currentUrl) return;
-    setCurrentButton.disabled = true;
+  const changeDrawing = async (state, url, body, progress, success) => {
+    if (!url || !state.loaded || state.writing || state !== drawingState) return;
+    state.writing = true;
+    if (state.row) state.row.inert = true;
+    setDrawingBusy(true);
+    setUploadStatus(progress);
+    let saved = false;
     try {
-      const body = new FormData();
-      body.append("version_no", String(version.version_no));
-      const response = await fetch(drawingState.currentUrl, {
-        method: "POST",
-        body,
-        credentials: "same-origin",
+      const response = await fetch(url, {
+        method: "POST", body, credentials: "same-origin",
         headers: { ...JSON_HEADERS, "X-CSRF-Token": csrfToken() },
       });
       const payload = await response.json();
-      if (!response.ok || !payload.ok) throw new Error(payload.error || "设置当前版本失败，请稍后重试。");
-      await refreshDrawingVersions(version.version_no);
-      setUploadStatus(`已切换为 V${version.version_no} 作为当前版本。`);
+      if (!response.ok || !payload.ok) throw new Error(payload.error || "保存失败，请稍后重试。");
+      saved = true;
+      await refreshDrawingVersions(state, payload.version_no);
+      if (state !== drawingState) return;
+      if (revisionInput) revisionInput.value = "";
+      const current = state.versions.find(version => version.is_current);
+      setUploadStatus(current?.version_no === payload.version_no
+        ? success(payload.version_no) : "图纸已变化，请核对当前版本。");
     } catch (error) {
-      setUploadStatus(error?.message || "设置结果不确定，请刷新页面确认。", true);
+      if (state !== drawingState) return;
+      setUploadStatus(saved ? "图纸已保存，读取新资料失败，请刷新页面核对。" : error?.message || "结果不确定，请刷新核对。", true);
     } finally {
-      setCurrentButton.disabled = false;
+      state.writing = false;
+      if (state.row) state.row.inert = false;
+      if (state === drawingState) setDrawingBusy(false);
     }
+  };
+
+  setCurrentButton?.addEventListener("click", () => {
+    const state = drawingState;
+    const version = state?.versions[state.index];
+    if (!version || version.is_current) return;
+    const body = new FormData();
+    body.append("version_no", String(version.version_no));
+    body.append("file_id", String(version.file_id));
+    return changeDrawing(state, state.currentUrl, body, "正在切换版本…", number => `已切换为 V${number} 作为当前版本。`);
   });
 
-  importButton?.addEventListener("click", async () => {
-    if (!drawingState?.importUrl) return;
-    importButton.disabled = true;
-    setUploadStatus("正在引入产品目录图纸…");
-    try {
-      const response = await fetch(drawingState.importUrl, {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { ...JSON_HEADERS, "X-CSRF-Token": csrfToken() },
-      });
-      const payload = await response.json();
-      if (!response.ok || !payload.ok) throw new Error(payload.error || "引入失败，请稍后重试。");
-      await refreshDrawingVersions(payload.version_no);
-      setUploadStatus(`产品目录图纸已引入为 V${payload.version_no}，并设为当前版本。`);
-    } catch (error) {
-      setUploadStatus(error?.message || "引入结果不确定，请刷新页面确认。", true);
-    } finally {
-      importButton.disabled = !drawingState?.catalogHasDrawing;
-    }
+  importButton?.addEventListener("click", () => {
+    const state = drawingState;
+    if (!state?.catalogHasDrawing) return;
+    return changeDrawing(state, state.importUrl, null, "正在引入产品目录图纸…",
+      number => `产品目录图纸已引入为 V${number}，并设为当前版本。`);
   });
 
   const uploadDrawingFile = async (file) => {
@@ -447,22 +504,8 @@ if (typeof document !== "undefined" && document.body?.dataset.page === "customer
     body.append("files", file);
     const revision = revisionInput instanceof HTMLInputElement ? revisionInput.value.trim() : "";
     if (revision) body.append("revision_label", revision);
-    setUploadStatus(`正在上传 ${file.name}…`);
-    try {
-      const response = await fetch(drawingState.uploadUrl, {
-        method: "POST",
-        body,
-        credentials: "same-origin",
-        headers: { ...JSON_HEADERS, "X-CSRF-Token": csrfToken() },
-      });
-      const payload = await response.json();
-      if (!response.ok || !payload.ok) throw new Error(payload.error || "上传失败，请稍后重试。");
-      if (revisionInput instanceof HTMLInputElement) revisionInput.value = "";
-      await refreshDrawingVersions(payload.version_no);
-      setUploadStatus(`已上传 V${payload.version_no}，并设为当前版本。`);
-    } catch (error) {
-      setUploadStatus(error?.message || "上传结果不确定，请刷新页面确认。", true);
-    }
+    await changeDrawing(drawingState, drawingState.uploadUrl, body, `正在上传 ${file.name}…`,
+      number => `已上传 V${number}，并设为当前版本。`);
   };
 
   if (intake instanceof HTMLElement && fileInput instanceof HTMLInputElement) {

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from datetime import date, datetime
 import json
+import math
 import re
 from pathlib import Path
 
@@ -27,11 +29,12 @@ def _norm_header(value: object) -> str:
 
 
 def _parse_price(value: object) -> float | None:
-    text = compact_text(value).replace("¥", "").replace("￥", "").replace(",", "")
-    if not text:
+    text = re.sub(r"^[¥￥]\s*", "", compact_text(value))
+    if not text or ("," in text and not re.fullmatch(r"[+-]?\d{1,3}(?:,\d{3})+(?:\.\d*)?(?:[eE][+-]?\d+)?", text)):
         return None
     try:
-        return round(float(text), 4)
+        amount = float(text.replace(",", ""))
+        return amount if math.isfinite(amount) else None
     except ValueError:
         return None
 
@@ -47,7 +50,18 @@ def _read_rows(path: Path) -> list[list[object]]:
     if path.suffix.lower() == ".xls":
         book = xlrd.open_workbook(str(path), ignore_workbook_corruption=True)
         sheet = book.sheet_by_index(0)
-        return [[sheet.cell_value(r, c) for c in range(sheet.ncols)] for r in range(sheet.nrows)]
+
+        def value(row: int, column: int) -> object:
+            cell = sheet.cell(row, column)
+            if cell.ctype == xlrd.XL_CELL_ERROR:
+                return "#ERROR!"
+            if cell.ctype == xlrd.XL_CELL_BOOLEAN:
+                return bool(cell.value)
+            if cell.ctype == xlrd.XL_CELL_DATE:
+                return xlrd.xldate_as_datetime(float(cell.value), book.datemode)
+            return cell.value
+
+        return [[value(r, c) for c in range(sheet.ncols)] for r in range(sheet.nrows)]
     raise ValueError("报价记录导入仅支持 .xls 或 .xlsx。")
 
 
@@ -92,7 +106,7 @@ def parse_quote_import_file(path: Path, *, customer_name: str, currency: str) ->
         bld_no = compact_text(_cell(row, columns, "bld_no"))
         tax_price = _parse_price(_cell(row, columns, "tax_price"))
         net_price = _parse_price(_cell(row, columns, "net_price"))
-        if not bld_no and tax_price is None and net_price is None:
+        if not any(compact_text(cell) for cell in row):
             continue
 
         errors = []
@@ -100,6 +114,12 @@ def parse_quote_import_file(path: Path, *, customer_name: str, currency: str) ->
             errors.append("BLD号不能为空")
         if tax_price is None and net_price is None:
             errors.append("含税单价或不含税单价至少填写一个")
+        raw_date = _cell(row, columns, "quote_date")
+        if isinstance(raw_date, datetime):
+            raw_date = raw_date.date()
+        for field, price in (("tax_price", tax_price), ("net_price", net_price)):
+            if compact_text(_cell(row, columns, field)) and price is None:
+                errors.append("单价必须是有效数字")
         data = {
             "customer_name": customer_name,
             "bld_no": bld_no,
@@ -107,7 +127,7 @@ def parse_quote_import_file(path: Path, *, customer_name: str, currency: str) ->
             "tax_price": tax_price,
             "net_price": net_price,
             "currency": currency,
-            "quote_date": compact_text(_cell(row, columns, "quote_date")),
+            "quote_date": raw_date.isoformat() if isinstance(raw_date, date) else compact_text(raw_date),
             "source_type": "excel",
             "remark": compact_text(_cell(row, columns, "remark")),
         }

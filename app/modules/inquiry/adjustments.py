@@ -105,7 +105,7 @@ def apply_adjustment(
         conflict_candidates = tuple(
             part.strip() for part in match.bld_no.split(" / ") if normalize_code(part)
         )
-    if normalize_code(adjustment.expected_bld_no) != normalize_code(match.bld_no):
+    if adjustment.expected_bld_no.upper() != match.bld_no.upper():
         raise ValueError("查询结果已变化，请重新查询后再调整产品或单价。")
 
     if adjustment.clear_match:
@@ -113,15 +113,15 @@ def apply_adjustment(
     adjusted_match = match
     note = ""
     if adjustment.target_bld_no:
-        if conflict_candidates and normalize_code(adjustment.target_bld_no) not in {
-            normalize_code(candidate) for candidate in conflict_candidates
+        if conflict_candidates and adjustment.target_bld_no.upper() not in {
+            candidate.upper() for candidate in conflict_candidates
         }:
             raise ValueError("只能在本行命中的候选 BLD 中选择实际产品。")
-        target = catalog.by_bld.get(normalize_code(adjustment.target_bld_no))
+        target = catalog.bld_row(adjustment.target_bld_no)
         if target is None:
             raise ValueError(f"指定产品 {adjustment.target_bld_no} 不存在或已停用。")
         target_bld_no = compact_text(target.get("BLD NO."))
-        if normalize_code(target_bld_no) != normalize_code(match.bld_no):
+        if target_bld_no.upper() != match.bld_no.upper():
             adjusted_match = CatalogMatch(
                 target_bld_no,
                 match.score,

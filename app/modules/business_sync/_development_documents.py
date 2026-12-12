@@ -54,6 +54,7 @@ def validate_documents(aggregate: dict, connection: sqlite3.Connection | None = 
         if row.get("kind") not in {"drawing", "process"} or type(row.get("archived")) is not int or row["archived"] not in {0, 1}:
             raise ValueError("开发文档类型或归档状态无效。")
     revisions = indexes["revisions"]
+    revision_numbers = set()
     for row in revisions.values():
         name, extension, content_type = upload_metadata(str(row.get("original_name", "")), str(row.get("content_type", "")))
         if (name, extension, content_type) != (row.get("original_name"), row.get("extension"), row.get("content_type")):
@@ -63,6 +64,14 @@ def validate_documents(aggregate: dict, connection: sqlite3.Connection | None = 
         revision_path(row)
         if row["document_id"] not in documents:
             raise ValueError("开发修订缺少所属文档。")
+        key = row["document_id"], row["revision_no"]
+        if key in revision_numbers or (connection is not None and connection.execute(
+            "SELECT 1 FROM development_document_revisions WHERE document_id=? AND revision_no=? AND id<>?",
+            (*key, row["id"]),
+        ).fetchone()):
+            number = documents[row["document_id"]]["number"]
+            raise ValueError(f"文档 {number} 的修订号 {row['revision_no']} 对应不同修订，请核对两端版本后再导入。")
+        revision_numbers.add(key)
     targets = {"project": {project_id}}
     for kind, key in (("branch", "branches"), ("task", "tasks"), ("operation", "operations")):
         targets[kind] = {row["id"] for row in aggregate[key]}
@@ -83,7 +92,13 @@ def import_documents(connection: sqlite3.Connection, aggregate: dict) -> None:
             names = list(row)
             placeholders = ",".join("?" for _ in names)
             if key == "revisions":
-                connection.execute(f"INSERT OR IGNORE INTO {table} ({','.join(names)}) VALUES ({placeholders})", list(row.values()))
+                connection.execute(
+                    f"INSERT INTO {table} ({','.join(names)}) VALUES ({placeholders}) ON CONFLICT(id) DO NOTHING",
+                    list(row.values()),
+                )
+                saved = connection.execute(f"SELECT * FROM {table} WHERE id=?", (row["id"],)).fetchone()
+                if saved is None or dict(saved) != row:
+                    raise ValueError("开发修订未完整写入，已取消导入。")
             else:
                 assignments = ",".join(f"{name}=excluded.{name}" for name in names if name != "id")
                 connection.execute(

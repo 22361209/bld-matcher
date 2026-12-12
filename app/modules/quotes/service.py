@@ -641,12 +641,15 @@ class QuoteService:
             if row.get("status") != "valid":
                 continue
             bld_no = str(row.get("bld_no") or "").strip()
-            if self.product_catalog.exists(bld_no):
+            try:
+                self._validate_product(bld_no)
+                draft = build_quote_draft(row, actor="preview")
+                row.update(tax_price=draft.tax_price, net_price=draft.net_price, quote_date=draft.quote_date)
+            except QuoteValidationError as exc:
+                row["status"] = "invalid"
+                row["error"] = str(exc)
+            else:
                 continue
-            row["status"] = "invalid"
-            row["error"] = "；".join(
-                part for part in (str(row.get("error") or ""), f"产品目录中不存在 BLD 号 {bld_no}") if part
-            )
             preview["counts"]["valid"] -= 1
             preview["counts"]["invalid"] += 1
         return preview

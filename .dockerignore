@@ -16,6 +16,7 @@ __pycache__/
 .ruff_cache/
 .mypy_cache/
 .playwright-cli/
+design-proposals/bom-ui/
 .venv/
 venv/
 logs/

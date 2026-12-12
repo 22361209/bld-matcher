@@ -267,6 +267,29 @@ class TestDevelopmentWebAcceptance(WebAppTestBase):
         self.assertNotIn(str(self.root), text)
         self.assertNotIn("Traceback", text)
 
+    def test_large_chinese_worksheet_respects_json_limit_and_reports_save_result(self):
+        from app.modules.development.worksheet import ROW_DEFAULTS
+
+        self.login()
+        rows = [{**ROW_DEFAULTS, "name": "左侧安装支架", "note": "请复核材质和工序确认日期" * 10}] * 430
+        raw = json.dumps(rows, ensure_ascii=False, separators=(",", ":"))
+        form = {"core_code": "QA-430", "status": "in_progress", "rows": raw}
+        response = self.client.post("/development/worksheets", data=form)
+        self.assertRegex(response.location, r"^/development/[^/]+$")
+        project_id = response.location.rsplit("/", 1)[-1]
+        self.assertEqual(self.service().detail(project_id)["worksheet"]["rows"], rows)
+        headers = {"Accept": "application/json"}
+        url = f"/development/{project_id}/worksheet"
+        form["expected_version"] = "1"
+        response = self.client.post(url, data=form, headers=headers)
+        self.assertEqual(response.get_json(), {"ok": True, "url": f"/development/{project_id}"})
+        stale = self.client.post(url, data=form, headers=headers)
+        self.assertEqual(stale.status_code, 409)
+        self.assertIn("刷新", stale.get_json()["error"])
+        too_large = self.client.post(url, data={**form, "rows": "图" * 420000}, headers=headers)
+        self.assertEqual(too_large.status_code, 413)
+        self.assertIn("开发表", too_large.get_json()["error"])
+
     def test_worksheet_rejects_unreadable_rows_without_offering_an_empty_replacement(self):
         from app.modules.development.worksheet import default_worksheet
 

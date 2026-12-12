@@ -10,7 +10,9 @@ from zipfile import ZipFile
 
 from openpyxl import Workbook
 
+from app.modules.costing.domain import calculate_cost
 from app.modules.costing.import_values import FormulaUnavailable, WorkbookValues
+from app.modules.costing.scrap_detail import scrap_detail
 from app.modules.costing.workbook_import import WorkbookImportError, parse_cost_workbook
 
 
@@ -76,6 +78,35 @@ class CostingImportTests(unittest.TestCase):
     def parse(self, book: Workbook, cache=None) -> dict:
         write_fixture(self.path, book, cache)
         return parse_cost_workbook(self.path)
+
+    def test_cached_model_keys_keep_cost_items_and_pivot_together(self):
+        book = arm_book()
+        add_arm(book, 8, "主板", 40)
+        add_arm(book, 9, "衬套", 10, code="=A8")
+        add_pivot(book, "=摆臂成本核算!A8", 50, 50)
+        for missing, coordinate in (({}, "摆臂成本核算!A9"), ({"摆臂成本核算": {"A9": "#REF!"}}, "摆臂成本核算!A9"),
+                                    ({"摆臂成本核算": {"A9": "K1001B"}}, "透视表!A4")):
+            with self.subTest(coordinate=coordinate), self.assertRaisesRegex(WorkbookImportError, coordinate):
+                self.parse(book, missing)
+        parsed = self.parse(book, {"摆臂成本核算": {"A9": "K1001B"}, "透视表": {"A4": "K1001B"}})
+        record, = parsed["records"]
+        self.assertEqual((record["code"], record["approved_cost"]), ("K1001B", "50"))
+        self.assertEqual(record["items"][1]["source_info"]["raw"]["A"], "=A8")
+        self.assertEqual(scrap_detail(record["source_info"])["model"], "K1001B")
+        self.assertEqual(calculate_cost(record)["minimum_tax_price"], "68.75")
+
+    def test_unresolved_pivot_amount_is_not_treated_as_an_empty_override(self):
+        book = arm_book()
+        add_arm(book, 8, "主板", 40)
+        add_pivot(book, "K1001B", 40, "=ROUND(B4*1.5,2)", credit="=ROUND(B4*0.05,2)")
+        for saved, coordinate in (({}, "C4"), ({"C4": 60}, "F4"), ({"C4": 60, "F4": "#VALUE!"}, "F4")):
+            with self.subTest(saved=saved), self.assertRaisesRegex(WorkbookImportError, "透视表!" + coordinate):
+                self.parse(book, {"透视表": saved})
+        record, = self.parse(book, {"透视表": {"C4": 60, "F4": 2}})["records"]
+        self.assertEqual(calculate_cost(record)["minimum_tax_price"], "79.75")
+        book["透视表"]["C4"] = "=B4*1.5"
+        with self.assertRaisesRegex(WorkbookImportError, "透视表!C4"):
+            self.parse(book, {"透视表": {"C4": "#N/A", "F4": 2}})
 
     def test_mixed_costs_preserve_approved_value_and_quantity_meaning(self):
         book = arm_book()

@@ -14,6 +14,10 @@ LEGACY_MATERIALS = ("冲压", "铸铁", "锻打", "铸铝", "锻铝")
 WORKSHEET_STATUSES = {"not_started": "未开始", "in_progress": "已开始", "completed": "已完成"}
 MAX_WORKSHEET_ROWS = 500
 MAX_WORKSHEET_ROW_NOTE_LENGTH = 160
+MAX_ROWS_JSON_CHARS = 256_000
+# A Unicode character can occupy 4 UTF-8 bytes, each escaped as %XX on POST.
+# Allow header fields, notes, CSRF and separators in addition to the JSON field.
+MAX_WORKSHEET_FORM_BYTES = (MAX_ROWS_JSON_CHARS + 4000 + 200) * 12 + 8192
 DEFAULT_PARTS = (
     ("主体", ""), ("小衬套", "NR"), ("大衬套", "NR"), ("球头", ""),
     ("球壳", "45号钢"), ("球销", "40Cr"), ("球座", ""), ("防尘罩", "CR"),

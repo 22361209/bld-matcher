@@ -3,11 +3,12 @@ from __future__ import annotations
 import tempfile
 from datetime import datetime
 from pathlib import Path
+from uuid import uuid4
 
 from openpyxl import Workbook
 
 from app.excel_io import generate_excel_with_bld, preview_inquiry_columns, sanitize_inquiry_workbook_if_needed
-from app.helpers import clean_original_filename, safe_upload_name, unique_prefixed_path
+from app.helpers import clean_original_filename, safe_upload_name
 from app.matcher import ProductCatalog
 from app.product_status import (
     format_product_status,
@@ -61,7 +62,7 @@ class WorkbookInquiryEngine:
         self.internal_upload_dir.mkdir(parents=True, exist_ok=True)
         safe_name = safe_upload_name(filename)
         timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        return unique_prefixed_path(self.internal_upload_dir, f"{prefix}-{timestamp}-{safe_name}")
+        return self.internal_upload_dir / f"{prefix}-{timestamp}-{uuid4().hex}-{safe_name}"
 
     def resolve_source_path(self, raw_path: object) -> Path:
         if not raw_path:
@@ -87,8 +88,7 @@ class WorkbookInquiryEngine:
         name = clean_original_filename(str(source_name or ""), fallback_suffix="")
         stem = Path(name).stem.strip() or fallback
         filename = f"re{datetime.now().strftime('%y%m%d')}_{stem}{suffix}"
-        self.internal_output_dir.mkdir(parents=True, exist_ok=True)
-        return unique_prefixed_path(self.internal_output_dir, filename)
+        return self.internal_output_dir / filename
 
     def write_numbers_workbook(self, numbers: list[str], path: Path) -> Path:
         workbook = Workbook()

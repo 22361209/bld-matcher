@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from decimal import Decimal, DecimalException, InvalidOperation, ROUND_HALF_UP, localcontext
 
 
@@ -131,6 +132,8 @@ def _parse_decimal(
     text = "" if value is None else str(value).strip()
     if not text:
         raise ValueError(f"{label}不能为空。")
+    if "," in text and not re.fullmatch(r"[+-]?[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]*)?(?:[eE][+-]?[0-9]+)?", text):
+        raise ValueError(f"{label}的逗号只能用于千分位，小数请用英文句点，例如 1,234.56。")
     try:
         number = Decimal(text.replace(",", ""))
     except (InvalidOperation, AttributeError) as exc:

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 
-from flask import abort, flash, jsonify, redirect, request, url_for
+from flask import abort, flash, jsonify, redirect, render_template, request, url_for
 
 from app.modules.customer_products.domain import CustomerProductValidationError
 from app.modules.customer_products.factory import get_customer_product_service
@@ -21,7 +21,11 @@ def _detail_url(customer_id: int) -> str:
 def _failed(action: str, customer_id: int, exc: Exception):
     if isinstance(exc, CustomerProductValidationError):
         message = f"{action}失败：{exc.message}"
-        status = {"customer_drawing.restore_incomplete": 500, "customer_product.conflict": 409}.get(exc.code, 400)
+        status = {
+            "customer_drawing.restore_incomplete": 500,
+            "customer_product.conflict": 409,
+            "customer_drawing.version_conflict": 409,
+        }.get(exc.code, 400)
     else:
         logger.exception(
             "Customer product operation failed",
@@ -158,6 +162,7 @@ def register(app) -> None:
                 kind,
                 version_text,
                 actor=actor_name(),
+                expected_file_id=request.form.get("file_id", "").strip(),
             )
         except Exception as exc:
             return _failed("设置当前图纸版本", customer_id, exc)
@@ -234,9 +239,16 @@ def register(app) -> None:
                         ),
                     }
                 )
+        row = {}
+        if request.args.get("row") == "1":
+            row["row_html"] = render_template(
+                "_customer_product_row.html", customer={"id": customer_id}, product=product, drawing_kinds=service.kinds()
+            )
         response = jsonify(
             {
                 "ok": True,
+                "product_id": product.id,
+                **row,
                 "kind": kind,
                 "kind_label": slot.kind_label if slot is not None else kind_labels[kind],
                 "bld_no": product.bld_no,

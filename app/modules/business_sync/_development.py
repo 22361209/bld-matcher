@@ -50,14 +50,29 @@ def aggregate_status(local: dict | None, incoming: dict) -> str:
     return "unchanged"
 
 
+def _missing_revisions(local: dict | None, incoming: dict, snapshot: dict[str, str]) -> list[dict]:
+    if local is None:
+        return []
+    known = {row["id"] for row in local["revisions"]}
+    return [row for row in incoming["revisions"]
+            if row["id"] in known and snapshot[row["storage_path"]] == "missing"]
+
+
 def preview_aggregates(connection: sqlite3.Connection, incoming: list[dict], root: Path | None) -> dict:
     local = {row["id"]: row for row in export_aggregates(connection)}
-    counts = dict(new=0, updated=0, conflict=0, unchanged=0, ignored_inactive=0)
-    rows, conflicts = [], []
+    # Check revision IDs and metadata before consulting any package paths.
     for aggregate in incoming:
         validate_aggregate(aggregate, connection)
         _validate_local_ids(connection, aggregate)
-        status = aggregate_status(local.get(aggregate["id"]), aggregate)
+    snapshot = file_snapshot(root, [*local.values(), *incoming])
+    counts = dict(new=0, updated=0, conflict=0, unchanged=0, ignored_inactive=0)
+    rows, conflicts = [], []
+    for aggregate in incoming:
+        before = local.get(aggregate["id"])
+        status = aggregate_status(before, aggregate)
+        missing = _missing_revisions(before, aggregate, snapshot)
+        if missing:
+            status = "conflict"
         counts[status] += 1
         if status == "unchanged":
             continue
@@ -68,9 +83,10 @@ def preview_aggregates(connection: sqlite3.Connection, incoming: list[dict], roo
         if status == "conflict":
             before = local[aggregate["id"]]
             fields = aggregate_fields(before, aggregate)
+            fields.extend({"label": f"修订文件 {item['original_name']} · {item['label']}",
+                           "before": "文件缺失", "after": "补齐同一修订文件", "changed": True} for item in missing)
             conflicts.append({**row, "fields": fields, "all_fields": fields})
     # Also inspect incoming destinations, including unreferenced on-disk collisions.
-    snapshot = file_snapshot(root, [*local.values(), *incoming])
     for aggregate in incoming:
         for row in aggregate["revisions"]:
             actual = snapshot[row["storage_path"]]
@@ -114,8 +130,18 @@ def apply_aggregates(connection: sqlite3.Connection, package_path: Path, incomin
     expected = dict(baseline)
     counts = dict(new=0, updated=0, conflict=0, unchanged=0, ignored_inactive=0)
     accepted = []
+    repairs = []
     for aggregate in incoming:
-        status = aggregate_status(local.get(aggregate["id"]), aggregate)
+        before = local.get(aggregate["id"])
+        status = aggregate_status(before, aggregate)
+        if status == "unchanged" and (missing := _missing_revisions(before, aggregate, baseline)):
+            if aggregate["id"] in selected:
+                repairs.append({"revisions": missing})
+                expected.update({row["storage_path"]: row["sha256"] for row in missing})
+                counts["updated"] += 1
+            else:
+                counts["conflict"] += 1
+            continue
         if status == "conflict" and aggregate["id"] in selected:
             status = "updated"
         counts[status] += 1
@@ -131,7 +157,7 @@ def apply_aggregates(connection: sqlite3.Connection, package_path: Path, incomin
     for aggregate in export_aggregates(connection):
         if aggregate["id"] in accepted_ids:
             validate_aggregate(aggregate, connection)
-    copy_accepted_files(package_path, root, accepted, changes)
+    copy_accepted_files(package_path, root, [*accepted, *repairs], changes)
     for table in ("development_projects", "development_worksheets", "development_branches", "development_tasks",
                   "development_components", "development_operations", "development_documents",
                   "development_document_revisions", "development_document_links"):

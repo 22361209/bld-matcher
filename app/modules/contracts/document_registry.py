@@ -1,6 +1,11 @@
 from __future__ import annotations
 
+import re
+from collections.abc import Sequence
 from pathlib import Path, PurePosixPath
+
+
+CONTRACT_FOLDERS = {"采购合同", "销售合同"}
 
 
 class ContractDocumentRegistry:
@@ -62,3 +67,24 @@ class ContractDocumentRegistry:
         if root not in path.parents or not path.is_file():
             return None
         return path, self.payload(document)
+
+    def history_path(self, name: str, *, allowed_roots: Sequence[Path] | None) -> Path | None:
+        """Check the same output scope as the history list, including pre-account legacy PDFs for admins."""
+        if self.document_root is None or "\x00" in name or "\\" in name:
+            return None
+        relative = PurePosixPath(name)
+        parts = relative.parts
+        if relative.is_absolute() or ".." in parts or relative.suffix.lower() != ".pdf":
+            return None
+        root = self.document_root.resolve()
+        if parts[0] in CONTRACT_FOLDERS:
+            if allowed_roots is not None:
+                return None
+        elif len(parts) < 3 or not re.fullmatch(r"u[0-9]+-.+", parts[0]) or parts[1] not in CONTRACT_FOLDERS:
+            return None
+        elif allowed_roots is not None and not any(root / parts[0] == directory.resolve() for directory in allowed_roots):
+            return None
+        path = root / relative
+        if not path.is_file() or path.resolve() != path:
+            return None
+        return path

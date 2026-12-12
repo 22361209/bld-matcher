@@ -7,6 +7,7 @@ import unittest
 from contextlib import contextmanager
 from decimal import Decimal
 from pathlib import Path
+from unittest.mock import patch
 
 from werkzeug.datastructures import MultiDict
 
@@ -14,7 +15,7 @@ from app.database import connect
 from app.modules.contracts.repository import SQLiteContractUnitOfWork
 from app.modules.contracts.infrastructure import QuoteSelectionTokenAdapter
 from app.modules.contracts.quote_contract_source import QuoteContractSource
-from app.modules.contracts.sales_pdf import _sales_currency_text
+from app.modules.contracts.sales_pdf import _sales_currency_text, generate_sales_contract_pdf
 from app.modules.contracts.service import ContractService
 from app.modules.quotes.domain import QuoteValidationError
 from app.modules.quotes.repository import SQLiteQuoteUnitOfWork
@@ -365,6 +366,51 @@ class QuoteToSalesContractTest(unittest.TestCase):
         self.assertEqual(snapshot_row["original_unit_price"], "1.23445")
         self.assertEqual(snapshot_row["unit_price"], "1.2345")
         self.assertEqual(self.quote_service.records_by_quote_no(record.quote_no)[0].tax_price, 1.23445)
+
+    def test_price_note_follows_verified_source_and_mixed_rows_identify_their_basis(self) -> None:
+        records, _, quote_no = self.quote_service.create_many(
+            [
+                self._quote(bld_no="BEL-1", currency="CNY", net_price="100"),
+                self._quote(bld_no="BEL-2", currency="CNY", tax_price="113"),
+            ], actor="tester",
+        )
+        service, pdf, root = self._contract_service()
+        for selected, basis in ((records[:1], "不含税价"), (records[1:], "含税价"), (records, "各明细")):
+            with self.subTest(basis=basis):
+                draft = service.quote_contract_source.build_draft(
+                    source_quote_no=quote_no, quote_ids=[record.id for record in selected], language="zh-CN",
+                )
+                form = self._source_form(selected, quote_no, service.quote_contract_source.sign_selection(draft))
+                form["price_note"] = "   "
+                service.generate("sales", form, output_root=root, actor="tester")
+                self.assertIn(basis, pdf.contract["price_note"])
+                self.assertIn("CNY", pdf.contract["price_note"])
+                if len(selected) == 2:
+                    self.assertEqual(pdf.contract["total_amount"], Decimal("539"))
+                    with patch("app.modules.contracts.sales_pdf.SimpleDocTemplate.build") as build:
+                        generate_sales_contract_pdf(pdf.contract, root / "test.pdf")
+                        table = next(t for t in build.call_args.args[0] if getattr(t, "_ncols", 0) == 11)
+                        prices = [row[7].getPlainText() for row in table._cellvalues[1:-1]]
+                        self.assertIn("不含税", prices[0])
+                        self.assertIn("含税", prices[1])
+                        self.assertNotIn("不含税", prices[1])
+                form["price_note"] = "双方另行确认运费"
+                service.generate("sales", form, output_root=root, actor="tester")
+                self.assertEqual(pdf.contract["price_note"], form["price_note"])
+
+    def test_manual_contract_only_fills_missing_catalog_fields(self) -> None:
+        service, pdf, root = self._contract_service()
+        for kind in ("purchase", "sales"):
+            form = MultiDict({
+                "contract_no": "C-1", "supplier_name": "Customer A",
+                "product_code[]": ["K1", "K2"], "unit_price[]": ["10", "20"], "quantity[]": ["1", "1"],
+                "oe_no[]": ["OE-2", ""], "product_name[]": ["定制右件", ""], "models[]": ["新款", ""],
+            })
+            service.generate(kind, form, output_root=root, actor="tester")
+            first, second = pdf.contract["items"]
+            self.assertEqual((first["oe_no"], first["product_name"], first["models"]), ("OE-2", "定制右件", "新款"))
+            self.assertEqual((second["oe_no"], second["product_name"], second["models"]),
+                             ("OE-K2", "Control Arm", "Test Car"))
 
     def test_successful_generation_records_quote_link_and_failed_pdf_does_not(self) -> None:
         records, quote_no = self._quote_batch()

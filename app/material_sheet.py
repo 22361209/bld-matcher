@@ -4,6 +4,7 @@ import re
 from collections import defaultdict
 from contextlib import closing
 from datetime import datetime
+from math import isfinite
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +13,8 @@ from openpyxl.cell.cell import MergedCell
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
+
+from app.output_files import publish_workbook, staged_workbook
 
 
 PLAN_HEADERS = ["型号", "车型", "计划数/只", "L", "R", "冲压完成时间", "备注"]
@@ -64,12 +67,15 @@ def normalize_model(value: object) -> str:
 def to_number(value: object, field_name: str, row_number: int, *, sheet: str = "生产计划") -> float:
     if value in (None, ""):
         raise ValueError(f"{sheet}第 {row_number} 行缺少 {field_name}")
-    if not isinstance(value, (int, float, str)):
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
         raise ValueError(f"{sheet}第 {row_number} 行的 {field_name} 不是数字：{value}")
     try:
-        return float(value)
-    except ValueError as exc:
+        result = float(value)
+    except (ValueError, OverflowError) as exc:
         raise ValueError(f"{sheet}第 {row_number} 行的 {field_name} 不是数字：{value}") from exc
+    if not isfinite(result):
+        raise ValueError(f"{sheet}第 {row_number} 行的 {field_name} 必须是有限数字。")
+    return result
 
 
 def clean_sheet_title(value: object) -> str:
@@ -192,11 +198,18 @@ def read_plan(path: Path) -> tuple[str, list[dict[str, Any]]]:
                 raise ValueError(f"生产计划缺少必需列：{required}")
 
         plans: list[dict[str, Any]] = []
-        for row in range(header_row + 1, ws.max_row + 1):
-            model = normalize_model(ws.cell(row, header_map["型号"]).value)
-            if not model:
-                continue
-            qty = to_number(ws.cell(row, header_map["计划数/只"]).value, "计划数/只", row)
+        for row in _plan_data_rows(path, ws, header_row):
+            identifier = ws.cell(row, header_map["型号"])
+            model = normalize_model(identifier.value)
+            if not model or identifier.data_type == "e" or isinstance(identifier.value, bool):
+                raise ValueError(f"{ws.title}!{identifier.coordinate} 型号为空或结果无效，请核对，公式需重算并保存。")
+            quantity = ws.cell(row, header_map["计划数/只"])
+            try:
+                qty = to_number(quantity.value, "计划数/只", row)
+            except ValueError as exc:
+                raise ValueError(f"{exc}（{ws.title}!{quantity.coordinate}），请核对，公式需重算并保存。") from exc
+            if qty < 0:
+                raise ValueError(f"{ws.title}!{quantity.coordinate} 计划数/只不能为负数。")
             plans.append(
                 {
                     "model": model,
@@ -215,6 +228,15 @@ def read_plan(path: Path) -> tuple[str, list[dict[str, Any]]]:
         return clean_sheet_title(title), plans
     finally:
         wb.close()
+
+
+def _plan_data_rows(path: Path, sheet: Worksheet, header_row: int) -> list[int]:
+    # A formula with no cached result looks identical to an empty cell in the data-only view.
+    with closing(load_workbook(path, read_only=True, data_only=False)) as raw:
+        rows = raw[sheet.title].iter_rows(min_row=header_row + 1, max_row=sheet.max_row,
+                                          max_col=sheet.max_column, values_only=True)
+        return [i for i, cells in enumerate(rows, header_row + 1)
+                if any(value is not None and str(value).strip() for value in cells)]
 
 
 def read_materials(path: Path) -> dict[str, list[dict[str, Any]]]:
@@ -430,6 +452,8 @@ def write_output(
     total_qty = sum(item["qty"] for item in detail)
     total_weight = sum(item["total_weight"] for item in detail)
     total_bars = sum(item["bar_qty"] for item in detail)
+    if not all(map(isfinite, (total_qty, total_weight, total_bars))) or any(not isfinite(r["qty"]) for r in components or []):
+        raise ValueError("料单数量或重量超出计算范围，请核对计划数量和材料资料。")
 
     wb = Workbook()
     ws_total = _active_worksheet(wb)
@@ -550,20 +574,6 @@ def write_output(
     }
 
 
-def unique_output_path(output_dir: Path, title: str, filename_prefix: str = "") -> Path:
-    filename = f"{filename_prefix}{safe_filename_part(title)}料单.xlsx"
-    candidate = output_dir / filename
-    if not candidate.exists():
-        return candidate
-    stem = Path(filename).stem
-    counter = 2
-    while True:
-        candidate = output_dir / f"{stem}_{counter}.xlsx"
-        if not candidate.exists():
-            return candidate
-        counter += 1
-
-
 def generate_material_sheet(materials_path: Path, plan_path: Path, output_dir: Path) -> tuple[Path, dict[str, Any]]:
     if not materials_path.exists():
         raise ValueError("还没有材料数据文件，请先上传冲压料单.xlsx。")
@@ -596,6 +606,8 @@ def generate_material_sheet_from_rows(
     ]
     if not detail and not components:
         raise ValueError("没有生成任何料单明细，请检查型号是否和材料数据 A 列一致。")
-    output_path = unique_output_path(output_dir, title, filename_prefix=filename_prefix)
-    summary = write_output(output_path, title, plans, detail, missing, components)
-    return output_path, summary
+    destination = output_dir / f"{filename_prefix}{safe_filename_part(title)}料单.xlsx"
+    with staged_workbook(destination) as temporary:
+        assert temporary is not None
+        summary = write_output(temporary, title, plans, detail, missing, components)
+        return publish_workbook(temporary, destination), summary

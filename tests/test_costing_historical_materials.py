@@ -29,6 +29,17 @@ def record(code="K8057LB", **fields):
 
 
 class HistoricalMaterialPlanTest(unittest.TestCase):
+    def test_shared_bom_master_is_filled_once_and_conflicting_weights_are_reviewed_together(self):
+        rows = [material(master="KA8057"), material(master="KA8057", model="8058", id=6, sync_id="other")]
+        second = reference(code="8058", source_info={"row": 100, "raw": {"E": "0.950"}})
+        updates, matches, reviews = plan_materials([reference(), second], rows)
+        self.assertEqual((updates, len(matches), reviews), ({5: "0.95"}, 2, []))
+        other = reference(code="8058", net_weight="1.1", source_info={"row": 100, "raw": {"E": "1.1"}})
+        updates, matches, reviews = plan_materials([reference(), other], rows)
+        self.assertEqual((updates, matches), ({}, {}))
+        self.assertEqual({row["source_row"] for row in reviews}, {99, 100})
+        self.assertTrue(all("净重不一致" in row["reason"] for row in reviews))
+
     def test_theory_changes_do_not_replace_real_net_measurements(self):
         ref = reference()
         row = material(length=1120)

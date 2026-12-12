@@ -193,6 +193,20 @@ export const setupInquiryAdjustments = (root) => {
     return false;
   };
 
+  // Carry the currently displayed catalog price through manual rematches and paired price updates.
+  root.querySelectorAll("[data-inquiry-download-form], [data-inquiry-drawings]").forEach((form) => {
+    form.addEventListener("formdata", ({ formData }) => {
+      const expected = JSON.parse(formData.get("preview_rows") || "{}");
+      rows().forEach(({ dataset }) => {
+        const entry = expected[dataset.adjustmentKey];
+        if (!entry || dataset.adjustmentKey !== dataset.sourceKey) return;
+        entry[0] = dataset.defaultBld || "";
+        entry[1] = dataset.catalogPrice === "" ? null : Number(dataset.catalogPrice);
+      });
+      formData.set("preview_rows", JSON.stringify(expected));
+    });
+  });
+
   root.querySelectorAll("[data-inquiry-drawings]").forEach((form) => {
     form.addEventListener("submit", (event) => {
       if (!validateAll()) event.preventDefault();

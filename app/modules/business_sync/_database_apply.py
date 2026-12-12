@@ -12,7 +12,9 @@ from app.modules.customers.service import customer_sync_id
 from app.modules.materials.tube_references import bom_tube_references, validate_tube_import
 from app.modules.products.option_values import register_product_option_values
 from app.modules.quotes.service import ensure_drawing_customer
+from app.modules.tubes.bom_catalog import normalize_imported_borrows
 from app.platform.audit_store import log_event
+from app.product_media import check_discovered_image_ownership, product_image_deletion_paths
 
 from ._authorization import SyncAccess, SyncPermissionError
 from ._comparison import (
@@ -24,14 +26,18 @@ from ._comparison import (
     package_digest,
     incoming_status,
     legacy_material_matches,
+    local_media_state,
     normalized_incoming,
     state_token,
     syncable_incoming_rows,
     unresolved_customers,
 )
-from ._date_changes import Selection, apply_deletions
+from ._date_changes import Selection, apply_deletions, check_product_identities, local_deletions
+from ._media_transaction import archive_media_files
 from ._package_archive import Manifest, PackageReader, Payload
 from ._package_snapshot import prepared_package
+from ._product_drawings import archive_deleted_drawings, check_imported_drawings, deletion_paths
+from ._product_image_transfer import PRODUCT_IMAGE_SLOTS_FIELD, product_image_entries
 from ._quote_numbers import plan_quote_numbers, reserve_imported_numbers
 from ._schema import DATASETS, LOCAL_MEDIA_COLUMNS, MEDIA_DATASETS
 from ._development import apply_aggregates, verify_applied_files
@@ -195,6 +201,7 @@ def _apply_package(
     selected_deletions: Selection,
     permitted_deletions: Collection[str],
     content: tuple[Manifest, Payload],
+    media_dirs: dict[str, Path | None],
     normalized_incoming_fn: IncomingNormalizer = normalized_incoming,
     media_copy_fn: MediaCopy,
     media_restore_fn: MediaRestore,
@@ -235,9 +242,12 @@ def _apply_package(
         if "materials" in payload:
             material_sources.update(r[0] for r in connection.execute(
                 "SELECT origin FROM bom_links WHERE origin IS NOT NULL UNION SELECT origin FROM bom_source_aliases UNION SELECT origin FROM bom_removed_sources"))
-        if state_token(connection, package_path, tuple(payload), material_sources=material_sources,
+        deletions = local_deletions(connection, payload) if date_changes else {}
+        if state_token(connection, package_path, tuple(payload), material_sources=material_sources, deletions=deletions,
+                       media_state=local_media_state(connection, manifest, media_dirs),
                        development_file_dir=development_file_dir, development_rows=payload.get("development", [])) != expected_token:
             raise ValueError("预览后数据包或本机数据已变化，请重新上传预览。")
+        check_product_identities(connection, payload, date_changes)
         plan_quote_numbers(
             connection, payload.get("quotes", []), cast(dict, manifest.get("quote_batch_peers", {})),
             legacy_v1=manifest["version"] == 1,
@@ -265,6 +275,10 @@ def _apply_package(
         renamed: dict[int, str] = {}
         new_names: set[str] = set()
         imported_numbers: set[str] = set()
+        imported_tubes: set[str] = set()
+        imported_products: set[str] = set()
+        new_products: set[str] = set()
+        kept_deleted_products: set[str] = set()
         previous_tubes = bom_tube_references(connection) if payload.get("tubes") else {}
         for key, incoming_rows in payload.items():
             if key == "costing":
@@ -303,6 +317,7 @@ def _apply_package(
                     record_columns,
                     material_matches,
                     bom_matches,
+                    deletions.get(key, {}).get(str(incoming[identity])),
                 )
                 selected_conflict = (
                     row_status == "conflict"
@@ -314,10 +329,12 @@ def _apply_package(
                     row_status = "updated"
                 counts[row_status] += 1
                 if row_status in {"unchanged", "conflict"}:
+                    if key == "products" and local_row is None:
+                        kept_deleted_products.add(str(incoming[identity]))
                     continue
                 if access is not None:
                     denied = access.row_denial(
-                        key, new=row_status == "new",
+                        key, new=local_row is None,
                         identity_changed=key == "customers" and changes_customer_identity(local_row, incoming),
                     )
                     if denied:
@@ -356,7 +373,12 @@ def _apply_package(
                     f"ON CONFLICT({identity}) DO UPDATE SET {updates}",
                     _write_values(key, write_columns, incoming, local_row),
                 )
+                if key == "tubes":
+                    imported_tubes.add(str(incoming[identity]))
                 if key == "products":
+                    imported_products.add(str(incoming[identity]))
+                    if local_row is None:
+                        new_products.add(str(incoming[identity]))
                     register_product_option_values(
                         connection,
                         series=str(incoming.get("series") or ""),
@@ -382,10 +404,19 @@ def _apply_package(
             material_counts = result.get("materials", {})
             if material_counts.get("new") or material_counts.get("updated"):
                 migrate_rows(connection)
+        if imported_tubes:
+            normalize_imported_borrows(connection, imported_tubes)
         if previous_tubes:
             validate_tube_import(connection, previous_tubes)
+        check_imported_drawings(connection, imported_products)
         if structured_product_images:
+            if kept_deleted_products:
+                slots = [entry for entry in product_image_entries(manifest) if entry["bld_no"] not in kept_deleted_products]
+                manifest = {**manifest, "media": {**cast(dict, manifest["media"]), PRODUCT_IMAGE_SLOTS_FIELD: slots}}
             product_image_apply_fn(connection, package_path, manifest, media_backup_root, media_changes)
+        image_root = media_dirs.get("product_images")
+        if image_root and new_products:
+            check_discovered_image_ownership(connection, new_products, image_root)
         if deactivate_local_only and "products" in payload:
             syncable_products, _ignored_inactive = syncable_incoming_rows("products", payload["products"])
             incoming_bld = {str(row["bld_no"]) for row in syncable_products}
@@ -407,9 +438,17 @@ def _apply_package(
         _normalize_quote_customer_links(
             connection, imported_quotes=imported_quotes, renamed=renamed, new_names=new_names,
         )
+        drawing_root = media_dirs.get("drawings")
+        deleting = selected_deletions.get("products", set())
+        pdfs = deletion_paths(connection, deleting) if drawing_root else set()
+        images = product_image_deletion_paths(connection, deleting, image_root) if image_root else set()
         for key, count in apply_deletions(connection, database_path, date_changes["deletions"] if date_changes else [],
                                           selected_deletions, permitted_deletions, actor).items():
             result[key]["deleted"] = count
+        if drawing_root and pdfs:
+            archive_deleted_drawings(connection, pdfs, drawing_root, media_backup_root, media_changes)
+        if image_root and images:
+            archive_media_files(images, image_root, media_backup_root / "product_images", media_changes)
         log_event(
             connection,
             "导入业务数据包",

@@ -209,7 +209,7 @@ class SQLiteQuoteRepository:
             self.connection.execute(
                 """
                 SELECT * FROM quote_records
-                WHERE customer_name = ? AND COALESCE(NULLIF(bld_no, ''), product_model) = ?
+                WHERE customer_name = ? COLLATE NOCASE AND COALESCE(NULLIF(bld_no, ''), product_model) = ? COLLATE NOCASE
                 ORDER BY quote_date DESC, id DESC
                 LIMIT 1
                 """,

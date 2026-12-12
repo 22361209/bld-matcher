@@ -51,6 +51,7 @@ tools/icon_build/
 
 # Temporary UI mockups not part of the application baseline
 tmp_login_mockup/
+/design-proposals/bom-ui/
 
 # Local Playwright CLI scratch output
 .playwright-cli/

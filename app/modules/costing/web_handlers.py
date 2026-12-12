@@ -169,6 +169,8 @@ def update(record_id: str):
     if type(version) is not int or version < 1:
         raise CostingValidationError("请提供当前成本单版本。", "version")
     record = service().update(record_id, data, expected_version=version, actor=actor())
+    if record.get("peer_missing_weight"):
+        flash(f"对侧 {record['peer_code']} 的共用件缺少重量，请打开对侧重新取重或核对后手填。", "warning")
     return jsonify(ok=True, record=record, url=url_for(costing_endpoint() + ".edit", record_id=record["id"]))
 
 
@@ -185,8 +187,11 @@ def preview_import():
 
 def apply_import():
     raw = request.get_json(silent=True) if request.is_json else request.form
+    if request.is_json and not isinstance(raw, dict):
+        raise CostingValidationError("请提交有效的导入预览凭证。")
     token = raw.get("preview_token", "") if raw else ""
-    result = imports().apply(token, owner=import_owner(), actor=actor())
+    selected = raw.get("replace_references", []) if request.is_json and raw else request.form.getlist("replace_references")
+    result = imports().apply(token, owner=import_owner(), actor=actor(), replace_references=selected)
     if wants_json_response() or request.is_json:
         return jsonify(ok=True, **result)
     flash(f"已导入 {result['imported']} 个型号。", "success")

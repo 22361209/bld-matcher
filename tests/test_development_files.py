@@ -179,6 +179,20 @@ def test_snapshot_is_stable_after_legacy_file_replacement(development, tmp_path)
                               actor="owner", expected_version=4)
 
 
+def test_task_document_changes_keep_unrelated_branch_confirmation(development):
+    files, core, database, project_id, _, task_id = development
+    state = core.add_branch(project_id, {"code": "K8461RA"}, expected_version=3, actor="owner")
+    other_id = next(row["id"] for row in state["branches"] if row["code"] == "K8461RA")
+    with sqlite3.connect(database) as connection:
+        connection.execute("UPDATE development_branches SET confirmed_by='owner',actual_date='2026-10-02'")
+    first = files.upload(project_id, metadata(task_id), upload(), actor="owner", expected_version=4)
+    files.adopt(project_id, first["id"], target_type="task", target_id=task_id, actor="owner", expected_version=5)
+    files.archive(project_id, first["document_id"], actor="owner", expected_version=6)
+    with sqlite3.connect(database) as connection:
+        assert dict(connection.execute("SELECT id,confirmed_by FROM development_branches"))[other_id] == "owner"
+        assert dict(connection.execute("SELECT id,actual_date FROM development_branches"))[other_id] == "2026-10-02"
+
+
 def test_unadopted_revision_does_not_clear_confirmation_but_adoption_does(development):
     files, _, database, project_id, branch_id, task_id = development
     first = files.upload(project_id, metadata(task_id), upload(), actor="owner", expected_version=3)

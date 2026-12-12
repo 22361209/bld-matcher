@@ -35,6 +35,38 @@ class AdminEditRevisionsTest(WebAppTestBase):
         self.assertEqual(response.status_code, 409)
         self.assertIn("未保存", response.get_json()["error"])
 
+    def test_rename_keeps_owner_and_old_outputs_isolated_by_user_id(self):
+        from app.modules.customers.factory import get_customer_service
+
+        customers = get_customer_service()
+        role = self.admin.save_role({"name": "合同及询价"}, ["view_contracts", "generate_contract", "generate_match"], actor="007")
+        data = {"username": "sales01", "role": role, "active": "1", "password": "temporary-pw"}
+        uid = self.admin.save_user(data, actor="007")
+        customer = customers.create("示例客户", actor="007")
+        customers.update_owner(customer.id, "sales01", actor="007")
+
+        def login(name):
+            client = self.web.app.test_client()
+            client.post("/login", data={"username": name, "password": "temporary-pw"})
+            return client
+
+        with login("sales01").post("/purchase-contracts/generate", data={
+            "contract_no": "CG-OWNER", "supplier_name": "Fixture",
+            "product_code[]": "K1111", "quantity[]": "1", "unit_price[]": "3.50",
+        }) as pdf:
+            self.assertEqual(pdf.content_type, "application/pdf")
+        self.admin.save_user({**data, "id": uid, "username": "sales02", "password": "",
+                              "revision": self.admin.access_page(editing_user_id=uid).editing_user["revision"]}, actor="007")
+        self.admin.save_user(data, actor="007")
+        self.assertEqual(customers.get(customer.id).owner_username, "sales02")
+        old, new = login("sales01"), login("sales02")
+        self.assertIn("CG-OWNERFixture", new.get("/contracts?contract_q=CG-OWNER").text)
+        self.assertNotIn("CG-OWNERFixture", old.get("/contracts?contract_q=CG-OWNER").text)
+        path = f"/download/u{uid}-sales01/采购合同/Fixture/CG-OWNERFixture.pdf"
+        with new.get(path) as reply:
+            self.assertEqual(reply.content_type, "application/pdf")
+        self.assertNotEqual(old.get(path).status_code, 200)
+
     def test_disabled_account_is_not_reactivated_by_an_old_identity_form(self):
         self.create_user()
         stale = self.edit_revision(self.user_edit)

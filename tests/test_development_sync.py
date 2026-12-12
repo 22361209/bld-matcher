@@ -332,6 +332,40 @@ class DevelopmentSyncTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "变化"):
             self.dst.apply(package, backup_path=self.root / "stale.sqlite3", actor="test", expected_token=token, selected_conflicts={})
 
+    def test_independent_revision_numbers_cannot_silently_drop_an_unadopted_revision(self):
+        from app.modules.development.document_service import DevelopmentDocumentService
+        from app.modules.development.file_store import DevelopmentFileStore
+        from werkzeug.datastructures import FileStorage
+
+        self.apply(self.package())
+        for database, root, label in ((self.source, self.source_files, "source-B"),
+                                     (self.target, self.target_files, "local-B")):
+            files = DevelopmentDocumentService(lambda: SQLiteDevelopmentUnitOfWork(database), DevelopmentFileStore(root))
+            file = FileStorage(io.BytesIO(PDF.replace(b"drawing", label.encode())), filename="B.pdf", content_type="application/pdf")
+            revision = files.upload(self.ids["project"], {
+                "document_id": self.ids["document"], "label": label, "change_note": "独立修订",
+            }, file, actor="test", expected_version=1)
+            self.assertEqual(revision["revision_no"], 2)
+        with self.assertRaisesRegex(ValueError, "修订号.*2"):
+            self.dst.preview(self.package())
+        self.assertEqual(len(list(self.target_files.rglob("*.pdf"))), 2)
+
+    def test_repair_missing_local_revision_is_explicit_and_does_not_edit_project(self):
+        package = self.package()
+        self.apply(package)
+        path = self.target_files / self.relative
+        path.unlink()
+        info = self.dst.preview(package)["summary"]["development"]
+        self.assertEqual(info["counts"]["conflict"], 1)
+        self.assertIn("缺失", info["conflicts"][0]["fields"][0]["before"])
+        self.assertEqual(self.apply(package)["development"]["conflict"], 1)
+        self.assertFalse(path.exists())
+        self.assertEqual(self.apply(package, selected=True)["development"]["updated"], 1)
+        self.assertEqual(path.read_bytes(), PDF)
+        with connect(self.target) as connection:
+            self.assertEqual(connection.execute("SELECT version FROM development_projects").fetchone()[0], 1)
+        self.assertEqual(self.apply(package)["development"]["unchanged"], 1)
+
     def test_same_revision_changed_metadata_is_rejected_even_when_confirmed(self):
         package = self.package()
         self.apply(package)

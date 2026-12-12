@@ -33,6 +33,12 @@ class ProductRepositoryContext:
     def backup_database(self, target_path: Path) -> None:
         raise NotImplementedError
 
+    def begin_media_write(self) -> None:
+        raise NotImplementedError
+
+    def delete_drawing(self, product_id: int, *, actor: str) -> ProductRecord:
+        raise NotImplementedError
+
     def save_image(self, product_id: int, file: object, *, slot: int, actor: str) -> ProductRecord:
         raise NotImplementedError
 

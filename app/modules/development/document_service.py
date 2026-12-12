@@ -100,9 +100,9 @@ class DevelopmentDocumentService:
                 }, actor=actor)
                 # Existing documents deliberately retain every target's selected old revision.
                 if not document_id and (data.get("target_type") or data.get("target_id")):
-                    repository.adopt(project_id, revision_id, target_type=str(data.get("target_type") or ""),
-                                     target_id=str(data.get("target_id") or ""), actor=actor)
-                    work.repository.invalidate_confirmations(project_id)
+                    link = repository.adopt(project_id, revision_id, target_type=str(data.get("target_type") or ""),
+                                            target_id=str(data.get("target_id") or ""), actor=actor)
+                    work.repository.invalidate_for_target(project_id, link["target_type"], link["target_id"])
                 repository.audit("development.document.upload", project_id, f"{document['id']}:{revision_id}:{prepared.sha256}", actor=actor)
                 self.storage.promote(prepared)
                 work.commit()
@@ -121,7 +121,7 @@ class DevelopmentDocumentService:
             revision = repository.revision(project_id, revision_id)
             self._verified_payload(revision)
             link = repository.adopt(project_id, revision_id, target_type=target_type, target_id=target_id, actor=actor)
-            work.repository.invalidate_confirmations(project_id)
+            work.repository.invalidate_for_target(project_id, target_type, target_id)
             repository.audit("development.document.adopt", project_id, f"{target_type}:{target_id}:{revision_id}", actor=actor)
             work.commit()
             return link
@@ -169,7 +169,7 @@ class DevelopmentDocumentService:
             work.repository.claim_project(project_id, expected_version)
             repository = work.documents
             repository.archive(project_id, document_id)
-            work.repository.invalidate_confirmations(project_id)
+            work.repository.invalidate_for_target(project_id, "document", document_id)
             repository.audit("development.document.archive", project_id, document_id, actor=actor)
             work.commit()
 

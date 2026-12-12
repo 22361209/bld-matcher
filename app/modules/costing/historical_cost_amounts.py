@@ -6,6 +6,7 @@ from decimal import Decimal, InvalidOperation, localcontext
 
 from .domain import MODE_INPUTS, CostingValidationError, calculate_cost
 from .historical_materials import material_match_key
+from .import_values import saved_key
 from .pair_codes import mirror_code, mirror_part_code
 from .weight_cost import weight_snapshot
 
@@ -39,7 +40,7 @@ def _original(record):
     pivot = record.get("source_info", {}).get("pivot") or {}
     if not isinstance(pivot, dict) or not isinstance(pivot.get("raw"), dict):
         return ""
-    return str(pivot.get("raw", {}).get("A") or "").strip().upper()
+    return saved_key(pivot, "A").upper()
 
 
 def _history(record, revisions):

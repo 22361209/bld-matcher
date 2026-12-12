@@ -73,6 +73,10 @@
                   <input type="hidden" name="upload_path" value="{{ upload_path }}">
                   <input type="hidden" name="original_filename" value="{{ original_filename }}">
                   {{ workbook_selection_fields() }}
+                  <input type="hidden" name="preview_rows" value='{{ summary.preview_rows|default({})|tojson }}'>
+                  {% if customer_code_column is defined and customer_code_column is not none %}
+                    <input type="hidden" name="customer_code_column" value="{{ customer_code_column }}">
+                  {% endif %}
                   <button class="linear-button subtle" type="submit">下载图纸包</button>
                 </form>
               {% endif %}
@@ -102,6 +106,10 @@
                   <input type="hidden" name="upload_path" value="{{ upload_path }}">
                   <input type="hidden" name="original_filename" value="{{ original_filename }}">
                   {{ workbook_selection_fields() }}
+                  <input type="hidden" name="preview_rows" value='{{ summary.preview_rows|default({})|tojson }}'>
+                  {% if customer_code_column is defined and customer_code_column is not none %}
+                    <input type="hidden" name="customer_code_column" value="{{ customer_code_column }}">
+                  {% endif %}
                   <button class="linear-button subtle" type="submit">下载图纸包</button>
                 </form>
               {% endif %}
@@ -194,6 +202,7 @@
             <input type="hidden" name="upload_path" value="{{ upload_path }}">
             <input type="hidden" name="original_filename" value="{{ original_filename }}">
             <input type="hidden" name="output_name" value="{{ output_name }}">
+            <input type="hidden" name="preview_rows" value='{{ summary.preview_rows|default({})|tojson }}'>
             <input type="hidden" name="inquiry_adjustments" value="{}" data-inquiry-adjustments-field>
             {{ workbook_selection_fields() }}
             {% if customer_code_column is defined and customer_code_column is not none %}

@@ -11,6 +11,7 @@ from openpyxl.styles.colors import COLOR_INDEX
 
 from app.modules.materials.weights import costing_material, validated_net_weight
 
+from .import_values import saved_key
 from .pair_codes import code_side, mirror_code, mirror_part_code
 from .values import CostingValidationError, number
 
@@ -70,7 +71,7 @@ def material_code_evidence(records: list[dict]) -> dict[tuple[str, str], set[str
             raw = info.get("raw") or {}
             key = material_match_key(model, item.get("name"))
             if (item.get("mode") != "weight" or info.get("sheet") != "摆臂成本核算" or not raw.get("A")
-                    or _normalized(raw["A"]) not in original_codes or key not in ref_keys
+                    or _normalized(saved_key(info, "A")) not in original_codes or key not in ref_keys
                     or key[1] != _normalized(raw.get("E"))):
                 continue
             original_part = raw.get("G")
@@ -145,6 +146,7 @@ def plan_materials(
 
     updates: dict[int, str] = {}
     matches: dict[tuple[str, str], dict] = {}
+    shared = defaultdict(list)
     reviews = []
     for key, source_rows in references.items():
         candidates = by_key[key]
@@ -168,6 +170,8 @@ def plan_materials(
             matched, reason = _match_row(key, source_rows[0], material, bool(codes))
             if matched is not None:
                 matches[key] = matched
+                if material.get("master"):
+                    shared[material["master"]].append(key)
                 if material.get("net_weight") in (None, ""):
                     updates[material["id"]] = matched["net_weight"]
                 continue
@@ -176,4 +180,15 @@ def plan_materials(
                 "code": key[0], "part": key[1], "source_row": (ref.get("source_info") or {}).get("row"),
                 "reason": reason, "codes": [row.get("code") for row in candidates],
             })
+    for code, keys in shared.items():
+        # A single master may appear under several assemblies, each with an original row ID.
+        # Keep all sheets' costing evidence, but write the master only once if they agree.
+        conflict = len({matches[key]["net_weight"] for key in keys}) > 1
+        excluded = keys if conflict else keys[1:]
+        for key in excluded:
+            updates.pop(matches[key]["id"], None)
+            if conflict:
+                del matches[key]
+                reviews.append({"code": key[0], "part": key[1], "source_row": references[key][0]["source_info"]["row"],
+                                "reason": f"共享冲压件 {code} 的原表净重不一致，请核对。", "codes": [code]})
     return updates, matches, reviews

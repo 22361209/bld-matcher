@@ -5,6 +5,7 @@ import json
 import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 from app.modules.costing.business_sync import costing_state, current_stamping_source_ids
@@ -13,7 +14,11 @@ from app.modules.materials.weights import validated_net_weight
 from app.modules.products.brand_normalization import canonicalize_brands
 from app.modules.products.catalog_language import catalog_values
 from app.platform.sync_identity import material_match_key, quote_match_key
+from app.product_media import product_image_deletion_paths
 
+from ._media_transaction import archive_media_state, media_digests
+from ._product_drawings import deletion_paths
+from ._product_image_transfer import product_image_state
 from ._schema import COMPARISON_EXCLUDED_COLUMNS, DATASETS, FIELD_LABELS, LOCAL_MEDIA_COLUMNS, MEDIA_DIRECTORIES
 from ._tube_weights import normalize_synced_tube
 
@@ -106,9 +111,29 @@ def package_digest(package_path: Path) -> str:
     return digest.hexdigest()
 
 
+def local_media_state(connection: sqlite3.Connection, manifest: dict[str, object],
+                      media_dirs: dict[str, Path | None]) -> dict[str, dict[str, str | None]]:
+    media = media_summary(manifest)
+    destinations = {key: directory for key, directory in media_dirs.items() if directory and media.get(key)}
+    state = {}
+    version = manifest["version"]
+    if isinstance(version, int) and version >= 4 and "product_images" in destinations:
+        state["image_slots"] = product_image_state(connection, manifest, destinations.pop("product_images"))
+    state.update(archive_media_state(manifest, destinations))
+    changes = manifest.get("date_changes")
+    if isinstance(changes, dict):
+        codes = {row["identity"] for row in changes["deletions"] if row["dataset"] == "products"}
+        if codes and (root := media_dirs.get("drawings")):
+            state["deleted_drawings"] = media_digests(root, deletion_paths(connection, codes))
+        if codes and (images := media_dirs.get("product_images")):
+            state["deleted_images"] = media_digests(images, product_image_deletion_paths(connection, codes, images))
+    return state
+
+
 def state_token(connection: sqlite3.Connection, package_path: Path, datasets: tuple[str, ...], *, material_sources: set[str],
+                deletions: dict[str, dict[str, str]], media_state: dict[str, dict[str, str | None]],
                 development_file_dir: Path | None = None, development_rows: list[dict] | None = None) -> str:
-    state: dict[str, object] = {}
+    state: dict[str, object] = {"deletions": deletions, "media": media_state}
     if "quotes" in datasets:
         # Quotes-only imports still depend on the local customer chosen in preview.
         state["quote_customers"] = [list(row) for row in connection.execute(
@@ -207,6 +232,7 @@ def incoming_status(
     record_columns: list[str],
     material_matches: MaterialIdentityMatches | None,
     bom_matches: dict[str, sqlite3.Row],
+    deleted_at: str | None = None,
 ) -> tuple[str, sqlite3.Row | None, bool]:
     identity = DATASETS[key][1]
     local_row = local.get(str(incoming[identity]))
@@ -217,6 +243,9 @@ def incoming_status(
         incoming.setdefault("status", local_row["status"] if local_row is not None else "active")
     if key == "products":
         incoming.update(catalog_values(incoming, dict(local_row) if local_row else {}))
+    if local_row is None and deleted_at:
+        if datetime.fromisoformat(deleted_at) >= datetime.fromisoformat(str(incoming["change_at"])):
+            return "conflict", None, False
     if key == "tubes":
         normalize_synced_tube(incoming, dict(local_row) if local_row is not None else None)
     bom_match = bom_matches.get(str(incoming[identity]))

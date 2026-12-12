@@ -210,24 +210,30 @@ class MaterialBOM:
                     model=link.get("parent", ""), car=source.get("car", ""), category=source.get("category", ""),
                     source_row=source.get("source_row", 0))
 
+    def _costing_stamps(self, code=None):
+        for p in self.parts.values():
+            if p["kind"] != STAMP or p["code"] in self.invalid_plates:
+                continue
+            if code is not None and p["code"].casefold() != code.casefold():
+                continue
+            links = self.parents.get(p["code"], [])
+            active = [link for link in links if link["active"]]
+            if active or not links:
+                yield p, active
+
     def active_stamps(self):
         for r in self.legacy:
             if r["active"]:
                 yield r
-        for links in self.children.values():
+        for p, links in self._costing_stamps():
+            if not links:
+                yield dict(self.stamp_row(p), id=None, active=1, master=p["code"], aliases=[])
             for link in links:
-                p = self.parts[link["child"]]
-                if link["active"] and p["kind"] == STAMP and p["code"] not in self.invalid_plates:
-                    yield dict(self.stamp_row(p, link), id=self.sources.get(link["origin"], {}).get("id"),
-                               master=p["code"], aliases=self.source_aliases[link["sync_id"]])
+                yield dict(self.stamp_row(p, link), id=self.sources.get(link["origin"], {}).get("id"),
+                           active=link["active"], master=p["code"], aliases=self.source_aliases[link["sync_id"]])
 
     def costing(self, code):
-        rows = []
-        for p in self.parts.values():
-            if p["kind"] == STAMP and p["code"].casefold() == code.casefold() and p["code"] not in self.invalid_plates:
-                active = [r for r in self.parents[p["code"]] if r["active"]]
-                if active or not self.parents[p["code"]]:
-                    rows.append(self.stamp_row(p, active[0] if active else None))
+        rows = [self.stamp_row(p, links[0] if links else None) for p, links in self._costing_stamps(code)]
         rows.extend(r for r in self.legacy if r["active"] and str(r["code"]).casefold() == code.casefold())
         return [c for r in rows if (c := costing_material(r))]
 

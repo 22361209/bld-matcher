@@ -52,6 +52,9 @@ class SQLiteCustomerDocumentRepository:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self.connection = connection
 
+    def begin_write(self) -> None:
+        self.connection.execute("BEGIN IMMEDIATE")
+
     def customer_identity(self, customer_id: int) -> CustomerIdentity | None:
         row = self.connection.execute(
             "SELECT id, name, sync_id FROM customers WHERE id = ?",

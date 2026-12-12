@@ -11,6 +11,7 @@ from .domain import (
     calculate_cost, displayed_cost, reference_snapshot, text,
 )
 from .grid import COLUMN_FILTER_FIELDS, column_filter_options, matches_columns, normalize_column_filters
+from .import_references import reference_digest
 from .line_code_maintenance import plan_line_codes
 from .pair_codes import mirror_code
 from .pairing import establish_pair, mirror_item_name, update_peer_rows
@@ -102,6 +103,9 @@ class CostingService:
             result.update(peer_code=peer["code"], peer_version=peer["version"],
                           peer_has_manual_price=any(peer.get(key) not in (None, "") for key in
                                                     ("approved_cost", "suggested_tax_price_override")))
+            if any(row.get("pair_kind") == "shared" and row.get("mode") == "weight" and row.get("weight") is None
+                   for row in peer["items"]):
+                result["peer_missing_weight"] = True
         return result
 
     @staticmethod
@@ -273,7 +277,8 @@ class CostingService:
         with self._uow(False) as uow:
             return uow.repository.references()
 
-    def import_records(self, records: list[dict], *, actor: str, references: dict | None = None) -> dict:
+    def import_records(self, records: list[dict], *, actor: str, references: dict | None = None,
+                       expected_references: str | None = None) -> dict:
         actor = self._actor(actor)
         if not isinstance(records, list) or not records or len(records) > 5000:
             raise CostingValidationError("一次导入需要 1 至 5000 张成本单。")
@@ -283,8 +288,11 @@ class CostingService:
             raise CostingConflict("导入数据中存在重复型号，请先核对。")
         normalized_references = reference_snapshot(references) if references is not None else None
         with self._uow(True) as uow:
-            if normalized_references is not None:
-                uow.repository.save_references(normalized_references)
+            existing = uow.repository.references()
+            if expected_references is not None and reference_digest(existing) != expected_references:
+                raise CostingConflict("成本参考资料已变更，请重新预览本次导入。")
+            if normalized_references:
+                uow.repository.save_references(reference_snapshot({**existing, **normalized_references}))
             for record in prepared:
                 if uow.repository.find_code(record["code"]) is not None:
                     raise CostingConflict(f"型号 {record['code']} 已有成本单，本次导入未写入任何数据。")

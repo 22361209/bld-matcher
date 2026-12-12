@@ -174,6 +174,23 @@ class CostingTrialTest(unittest.TestCase):
                                     headers={"X-CSRF-Token": token, "Accept": "application/json"})
         self.assertEqual(response.status_code, 422)
 
+    def test_html_reference_table_requires_explicit_clear_during_append(self):
+        token = self.login()
+        service = self.app.extensions["costing_service"]
+        service.import_records([payload("OLD")], actor="qa", references={"cartons": [{"code": "W"}]})
+        parsed = {"records": [payload("NEW")], "references": {"cartons": []}, "warnings": []}
+        with patch("app.modules.costing.workbook_import.parse_cost_workbook", return_value=parsed):
+            preview = self.client.post("/import/preview", data={"file": (workbook_bytes(), "cost.xlsx"),
+                                                               "csrf_token": token})
+        self.assertEqual(preview.status_code, 200)
+        page = preview.get_data(as_text=True)
+        self.assertIn('name="replace_references" value="cartons"> 清空本机纸箱', page)
+        preview_token = re.search(r'name="preview_token" value="([^"]+)"', page).group(1)
+        result = self.client.post("/import/apply", data={"preview_token": preview_token, "csrf_token": token,
+                                                       "replace_references": "cartons"})
+        self.assertEqual(result.status_code, 302)
+        self.assertEqual(service.references()["cartons"], [])
+
     def test_initialize_preserves_existing_credentials_and_data(self):
         before = (self.directory / CONFIG_NAME).read_bytes()
         self.assertEqual(initialize_trial(self.directory, "replacement-password"), {"created": False, "password": None})

@@ -3,11 +3,33 @@ from __future__ import annotations
 
 from collections import defaultdict
 from decimal import Decimal
+import hashlib
+import json
 import re
 from typing import Any
 
 from .formatters import format_cost_money
-from .import_values import FormulaUnavailable, TOLERANCE, WorkbookValues, decimal_value, number, text
+from .import_values import FormulaUnavailable, TOLERANCE, WorkbookImportError, WorkbookValues, decimal_value, number, text
+
+
+REFERENCE_SHEETS = {"cartons": "纸箱", "ball_seats": "球座单价", "covers": "封板单价",
+                    "rates": "摆臂成本核算", "scrap": "片件重量"}
+
+
+def reference_digest(references: dict) -> str:
+    return hashlib.sha256(json.dumps(references, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def reference_changes(existing: dict, incoming: dict) -> list[dict]:
+    changes = []
+    for key, name in REFERENCE_SHEETS.items():
+        old = existing.get(key, [])
+        supplied = key in incoming
+        rows = incoming.get(key, [])
+        changes.append({"key": key, "name": "工费及费率" if key == "rates" else name,
+                        "before": len(old), "after": len(rows), "provided": supplied,
+                        "conflict": supplied and bool(old) and rows != old})
+    return changes
 
 
 def _numeric_cell(values: WorkbookValues, sheet: str, cell: str) -> str | None:
@@ -15,6 +37,17 @@ def _numeric_cell(values: WorkbookValues, sheet: str, cell: str) -> str | None:
         return values.numeric(sheet, cell)
     except FormulaUnavailable:
         return number(values.cell(sheet, cell, cached=True))
+
+
+def _pivot_amount(values: WorkbookValues, cell: str) -> str | None:
+    raw = values.cell("透视表", cell)
+    if not text(raw):
+        return None
+    # These are the workbook's approved totals. Only use its saved value for formulas.
+    amount = number(values.cell("透视表", cell, cached=True) if text(raw).startswith("=") else raw)
+    if amount is None:
+        raise WorkbookImportError(f"透视表!{cell} 金额缺少有效结果，请核对并在 Excel 中重新计算、保存。")
+    return amount
 
 
 def read_references(values: WorkbookValues) -> dict:
@@ -43,7 +76,7 @@ def read_references(values: WorkbookValues) -> dict:
     ]
     references["scrap"] = []
     for row in range(2, len(values.raw.get("片件重量", [])) + 1):
-        code = text(values.cell("片件重量", f"A{row}"))
+        code = values.identity("片件重量", f"A{row}")
         if not code:
             continue
         entry = {"code": code, "name": text(values.cell("片件重量", f"B{row}")), "source_info": values.snapshot("片件重量", row)}
@@ -66,7 +99,7 @@ def read_pivot(values: WorkbookValues, warnings: list[str]) -> dict[str, dict]:
     records = {}
     sheet = "透视表"
     for row in range(4, len(values.raw.get(sheet, [])) + 1):
-        code = text(values.cell(sheet, f"A{row}")).upper()
+        code = values.identity(sheet, f"A{row}").upper()
         if not code or code in {"总计", "合计", "(空白)"}:
             continue
         if code in records:
@@ -74,11 +107,11 @@ def read_pivot(values: WorkbookValues, warnings: list[str]) -> dict[str, dict]:
             records[code]["ambiguous"] = True
             continue
         records[code] = {
-            "approved_cost": _numeric_cell(values, sheet, f"C{row}"),
-            "scrap_credit": _numeric_cell(values, sheet, f"F{row}"),
-            "theoretical_scrap": _numeric_cell(values, sheet, f"K{row}"),
-            "pivot_detail_total": _numeric_cell(values, sheet, f"B{row}"),
-            "series_code": text(values.cell(sheet, f"J{row}")),
+            "approved_cost": _pivot_amount(values, f"C{row}"),
+            "scrap_credit": _pivot_amount(values, f"F{row}"),
+            "theoretical_scrap": _pivot_amount(values, f"K{row}"),
+            "pivot_detail_total": _pivot_amount(values, f"B{row}"),
+            "series_code": values.identity(sheet, f"J{row}"),
             "source_info": values.snapshot(sheet, row),
         }
     return records

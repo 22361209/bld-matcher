@@ -4,17 +4,19 @@ from __future__ import annotations
 import json
 import logging
 
-from flask import abort, flash, redirect, render_template, request, url_for
+from flask import abort, flash, jsonify, redirect, render_template, request, url_for
 
-from app.security import actor_name
+from app.security import actor_name, wants_json_response
 
 from .domain import DevelopmentValidationError, fail
 from .factory import get_development_service
-from .worksheet import LEGACY_MATERIALS, MAX_WORKSHEET_ROW_NOTE_LENGTH, MAX_WORKSHEET_ROWS, WORKSHEET_STATUSES, worksheet_status
+from .worksheet import (
+    LEGACY_MATERIALS, MAX_ROWS_JSON_CHARS, MAX_WORKSHEET_ROW_NOTE_LENGTH,
+    MAX_WORKSHEET_ROWS, WORKSHEET_STATUSES, worksheet_status,
+)
 
 
 logger = logging.getLogger(__name__)
-MAX_ROWS_JSON_CHARS = 256_000
 
 
 def render_sheet(sheet, *, project_id=None, expected_version=None, editable=True, notes=None, errors=(), status=200):
@@ -61,16 +63,23 @@ def save_sheet(project_id=None):
         else:
             detail = service.create_worksheet(sheet, actor=actor_name(), notes=notes)
     except DevelopmentValidationError as exc:
+        status = 409 if exc.code == "development.version_conflict" else 400
+        if wants_json_response():
+            return jsonify(ok=False, error=exc.message), 404 if exc.code == "development.not_found" else status
         if exc.code == "development.not_found":
             abort(404)
         if "rows" not in sheet:
             return render_template("development_sheet.html", recovery_error=exc.message, project_id=project_id), 400
-        status = 409 if exc.code == "development.version_conflict" else 400
         return render_sheet(sheet, project_id=project_id, expected_version=expected_version, notes=notes,
                             errors=[exc.message], status=status)
     except Exception:
         logger.exception("Development worksheet save failed", extra={"project_id": project_id})
+        if wants_json_response():
+            return jsonify(ok=False, error="保存失败，填写内容已保留。"), 500
         return render_sheet(sheet, project_id=project_id, expected_version=expected_version, notes=notes,
                             errors=["保存失败，填写内容已保留。"], status=500)
     flash("新品开发表已保存。", "success")
-    return redirect(url_for("development_detail", project_id=detail["project"]["id"]))
+    url = url_for("development_detail", project_id=detail["project"]["id"])
+    if wants_json_response():
+        return jsonify(ok=True, url=url)
+    return redirect(url)

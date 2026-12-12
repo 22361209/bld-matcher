@@ -87,6 +87,25 @@ function productForm(t, { sales = true } = {}) {
   return { code, price, oe: fields["[data-purchase-oe]"], requests, totals, change, enter, blur: () => listeners.blur({ target: code }) };
 }
 
+test("invalid thousands grouping never changes a decimal into a larger price or quantity", () => {
+  for (const value of ["12,50", "1,2,5", "1,234.5,6", "1,,000", ",100", "1e1,2"]) {
+    const preview = contractPreview([{ quantity: value, unitPrice: value }]);
+    assert.match(preview.lines[0].priceError, /千分位/);
+    assert.match(preview.lines[0].quantityError, /千分位/);
+    assert.equal(preview.amount, "");
+  }
+  assert.equal(contractPreview([{ quantity: "1,000", unitPrice: "1,234.56" }]).amount, "1,234,560.00");
+});
+
+test("a catalog lookup only fills empty specification fields", async t => {
+  const { oe, change, enter, requests } = productForm(t);
+  enter(oe, "custom");
+  const pending = change("K1");
+  requests[0](50);
+  await pending;
+  assert.equal(oe.value, "custom");
+});
+
 test("the last model wins even when the original response arrives last", async t => {
   const { code, price, oe, change, blur, requests, totals } = productForm(t);
   const first = change("K8053LA");

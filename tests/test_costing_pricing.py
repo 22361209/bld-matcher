@@ -34,6 +34,19 @@ class CostingPricingTest(unittest.TestCase):
         precise = with_pricing({"net_cost": "0.33333333333333333333333333333333333333333333333333"})
         self.assertEqual(precise["minimum_tax_price"], "0.46")
 
+    def test_exact_cent_boundary_survives_repeating_carton_fractions_without_hiding_real_overages(self):
+        for mode in ("legacy", "auto"):
+            for fixed, carton, expected in (("80", "8", "111"), ("80", "11.6", "111.45"),
+                                            ("80.000000000000000001", "8", "111.01"),
+                                            ("79.999999999999999999", "8", "111")):
+                with self.subTest(mode=mode, fixed=fixed, carton=carton):
+                    sheet = self.sheet(fixed, scrap_mode=mode)
+                    sheet["items"].append(dict(name="纸箱", mode="package", unit_price=carton, quantity="11", strap_rate="0"))
+                    result = calculate_cost(sheet)
+                    self.assertEqual(result["minimum_tax_price"], expected)
+                    summary = {"net_cost": result["net_cost"], "scrap_mode": mode}
+                    self.assertEqual(with_pricing(summary)["suggested_tax_price"], expected)
+
     def test_manual_price_survives_cost_changes_and_blank_returns_to_automatic(self):
         original = calculate_cost(self.sheet(suggested_tax_price_override="130.1234"))
         changed = calculate_cost({**original, "items": [{"name": "材料", "amount": "120"}]})

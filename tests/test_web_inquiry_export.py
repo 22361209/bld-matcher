@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from tests.test_web_inquiry_headerless import FormFields
 from tests.web_app_test_base import (
     WebAppTestBase,
     Path,
@@ -490,11 +491,13 @@ class TestWebInquiryExport(WebAppTestBase):
         self.assertIn("data-inquiry-bld-input", no_catalog_price_row)
         self.assertIn("data-inquiry-tax-price", no_catalog_price_row)
 
+        preview_rows = FormFields(result_html).forms["/match/write-quotes"]["preview_rows"]
         write = self.client.post(
             "/match/write-quotes",
             data={
                 "upload_path": upload_match.group(1),
                 "original_filename": "write-quotes.xlsx",
+                "preview_rows": preview_rows,
                 "match_columns": ["1"],
                 "customer_code_column": "0",
                 "price_mode": "tax",
@@ -533,6 +536,7 @@ class TestWebInquiryExport(WebAppTestBase):
             data={
                 "upload_path": upload_match.group(1),
                 "original_filename": "write-quotes.xlsx",
+                "preview_rows": preview_rows,
                 "match_columns": ["1"],
                 "customer_code_column": "0",
                 "price_mode": "tax",
@@ -569,6 +573,7 @@ class TestWebInquiryExport(WebAppTestBase):
             data={
                 "upload_path": upload_match.group(1),
                 "original_filename": "write-quotes.xlsx",
+                "preview_rows": preview_rows,
                 "match_columns": ["1"],
                 "customer_code_column": "0",
                 "price_mode": "tax",
@@ -605,6 +610,7 @@ class TestWebInquiryExport(WebAppTestBase):
             data={
                 "upload_path": upload_match.group(1),
                 "original_filename": "write-quotes.xlsx",
+                "preview_rows": preview_rows,
                 "match_columns": ["1"],
                 "customer_code_column": "0",
                 "price_mode": "tax",

@@ -185,13 +185,15 @@ class ContractService:
                 require_language=source_controlled,
             )
             if source_quote_no:
-                _, source_snapshot_json, source_snapshot_sha256 = (
+                current_draft, source_snapshot_json, source_snapshot_sha256 = (
                     self.quote_contract_source.validate_and_apply(
                         contract,
                         source_quote_no=source_quote_no,
                         source_token=form.get("source_quote_token"),
                     )
                 )
+                if not contract["price_note"]:
+                    contract["price_note"] = self._sales_price_note(current_draft)
             elif self.customer_directory is not None:
                 contract["customer_id"] = self.customer_directory.find_active_id(
                     None,
@@ -274,17 +276,17 @@ class ContractService:
     def document_path(self, document_id: int) -> tuple[Path, dict[str, object]] | None:
         return self.document_registry.path(document_id)
 
+    def history_path(self, name: str, *, allowed_roots: Sequence[Path] | None) -> Path | None:
+        return self.document_registry.history_path(name, allowed_roots=allowed_roots)
+
     def history(self, output_reader, *, history_type: str, query: str) -> list[dict[str, object]]:
         normalized_type = history_type if history_type in {"all", "purchase", "sales"} else "all"
         rows: list[dict[str, object]] = []
-        if normalized_type in {"all", "purchase"}:
-            rows.extend(
-                self._history_rows(self._collect_outputs(output_reader, "采购合同/**/*.pdf"), "采购合同", query)
-            )
-        if normalized_type in {"all", "sales"}:
-            rows.extend(
-                self._history_rows(self._collect_outputs(output_reader, "销售合同/**/*.pdf"), "销售合同", query)
-            )
+        limit = None if query.strip() else CONTRACT_HISTORY_LIMIT
+        for key, folder in (("purchase", "采购合同"), ("sales", "销售合同")):
+            if normalized_type in {"all", key}:
+                paths = output_reader(f"{folder}/**/*.pdf", limit=limit)
+                rows.extend(self._history_rows(paths, folder, query))
         return sorted(
             rows,
             key=lambda item: cast(Path, item["path"]).stat().st_mtime,
@@ -300,34 +302,26 @@ class ContractService:
                 continue
             product = record.web_payload()
             item["product_code"] = product["bld_no"]
-            item["oe_no"] = product.get("oe_no_1") or item.get("oe_no", "")
-            item["product_name"] = product.get("item") or item.get("product_name", "")
-            item["models"] = product.get("models") or item.get("models", "")
+            item["oe_no"] = item["oe_no"] or product.get("oe_no_1") or ""
+            item["product_name"] = item["product_name"] or product.get("item") or ""
+            item["models"] = item["models"] or product.get("models") or ""
             image_path = self.image_resolver(product)
             item["image_path"] = str(image_path) if image_path else ""
-
-    @staticmethod
-    def _collect_outputs(output_reader, pattern: str) -> list[Path]:
-        seen: set[Path] = set()
-        paths = []
-        for path in output_reader(pattern, limit=CONTRACT_HISTORY_LIMIT):
-            resolved = path.resolve()
-            if resolved in seen:
-                continue
-            seen.add(resolved)
-            paths.append(path)
-        return sorted(paths, key=lambda item: item.stat().st_mtime, reverse=True)
 
     @staticmethod
     def _history_rows(paths: list[Path], kind: str, query: str) -> list[dict[str, object]]:
         needle = query.strip().lower()
         rows = []
         for path in paths:
-            party = "" if path.parent.name == kind or path.parent.name.startswith("u") else path.parent.name
+            if path.is_symlink():
+                continue
+            party = "" if path.parent.name == kind else path.parent.name
             operator = "历史文件"
             for parent in path.parents:
-                if parent.name.startswith("u") and "-" in parent.name:
-                    operator = parent.name.split("-", 1)[1] or parent.name
+                if parent.name == kind:
+                    owner = parent.parent.name
+                    if owner.startswith("u") and "-" in owner:
+                        operator = owner.split("-", 1)[1] or owner
                     break
             updated_at = datetime.fromtimestamp(path.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
             haystack = " ".join([kind, path.name, party, operator, updated_at]).lower()

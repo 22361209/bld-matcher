@@ -204,6 +204,13 @@
       "rule": "/contracts/documents/<int:document_id>/download"
     },
     {
+      "endpoint": "download_contract_history",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/contracts/history/<path:name>/download"
+    },
+    {
       "endpoint": "sales_contracts",
       "methods": [
         "GET"

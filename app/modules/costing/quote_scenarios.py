@@ -150,7 +150,7 @@ def _price(record, scope, rows, *, details):
         if net < 0 or net > MAX_VALUE * 2:
             return {**detail, "problem": "所选明细抵减后成本超出核算范围，请核对。"}
         net_value = decimal_text(net)
-        minimum = with_pricing({"net_cost": net_value})["minimum_tax_price"]
+        minimum = with_pricing({"net_cost": net_value, "scrap_mode": record.get("scrap_mode")})["minimum_tax_price"]
         return {**detail, "net_cost": net_value, "scrap_credit": decimal_text(credit), "minimum_tax_price": minimum}
 
 

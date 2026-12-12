@@ -3,14 +3,17 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import stat
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import NamedTuple
 
 from app.database import connect
 from app.platform.audit_store import log_event
 
+from .artifacts import artifact_sha256
 from .clock import datetime_text
 from .runtime_config import RuntimeSettings
 
@@ -21,9 +24,57 @@ INQUIRY_OUTPUT_PATTERN = re.compile(r"^re\d{6}-")
 MATERIAL_OUTPUT_PATTERN = re.compile(r"料单(?:_\d+)?\.xlsx$")
 
 
+class FileStamp(NamedTuple):
+    device: int
+    inode: int
+    size: int
+    modified_ns: int
+    changed_ns: int
+
+
+def _stamp(path: Path) -> FileStamp | None:
+    try:
+        info = path.lstat()
+    except OSError:
+        return None
+    if not stat.S_ISREG(info.st_mode):
+        return None
+    return FileStamp(info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def _backup_members(entry: Path) -> tuple[Path, ...]:
+    if entry.is_dir():
+        return tuple(sorted(p for p in entry.rglob("*") if p.is_file()))
+    media = entry.with_name(entry.name + ".media")
+    siblings = _backup_members(media) if media.is_dir() and not media.is_symlink() else ()
+    return (*siblings, entry)
+
+
+def _expired_backup_sets(root: Path, cutoff: float, stamps: dict[Path, FileStamp]) -> dict[Path, tuple[Path, ...]]:
+    """A sync database and its .media tree expire together, even when copy2 kept old timestamps."""
+    expired = {}
+    if root.is_dir():
+        for entry in root.iterdir():
+            if entry.is_symlink() or entry.name.endswith(".media"):
+                continue
+            try:
+                if entry.stat().st_mtime > cutoff:
+                    continue
+                members = _backup_members(entry)
+                snapshot = {p: value for p in members if (value := _stamp(p)) and value.modified_ns <= cutoff * 1e9}
+                if members and len(snapshot) == len(members):
+                    expired[entry] = members
+                    stamps.update(snapshot)
+            except OSError:
+                continue
+    return expired
+
+
 @dataclass(frozen=True, slots=True)
 class RetentionPlan:
     generated_at: str
+    stamps: dict[Path, FileStamp]
+    backup_sets: dict[Path, tuple[Path, ...]]
     files: dict[str, tuple[Path, ...]]
     artifact_ids: tuple[str, ...]
     job_ids: tuple[str, ...]
@@ -70,16 +121,10 @@ class RuntimeRetentionService:
                 if str(row["storage_path"] or "")
             }
             expired_artifacts = connection.execute(
-                "SELECT id, storage_path FROM api_artifacts WHERE expires_at <= ?",
+                "SELECT id, storage_path, size_bytes, sha256 FROM api_artifacts WHERE expires_at <= ?",
                 (stamp,),
             ).fetchall()
             artifact_ids = tuple(str(row["id"]) for row in expired_artifacts)
-            artifact_files = tuple(
-                path
-                for row in expired_artifacts
-                if (path := self._allowed_file(Path(str(row["storage_path"])), (self.output_root,))) is not None
-                and path not in active_artifact_paths
-            )
             job_ids = tuple(
                 str(row["id"])
                 for row in connection.execute(
@@ -98,38 +143,30 @@ class RuntimeRetentionService:
                 ).fetchall()
             )
 
-        upload_files = tuple(
-            path
-            for path in self._expired_files(
-                self.upload_root,
-                current=current,
-                retention_days_for=self._upload_retention_days,
-            )
-        )
-        output_files = tuple(
-            path
-            for path in self._expired_files(
-                self.output_root,
-                current=current,
-                retention_days_for=self._output_retention_days,
-            )
-            if path.resolve() not in active_artifact_paths
-        )
-        backup_files = tuple(
-            path
-            for root in self.backup_roots
-            for path in self._old_files(
-                root,
-                before=current - timedelta(days=self.settings.backup_retention_days),
-            )
-        )
-        files = {
-            "uploads": self._deduplicate(upload_files),
-            "outputs": self._deduplicate((*output_files, *artifact_files)),
-            "backups": self._deduplicate(backup_files),
-        }
+        # The timestamp deciding eligibility and the identity used at removal must come from the same stat.
+        uploads = self._expired_files(self.upload_root, current=current, retention_days_for=self._upload_retention_days)
+        outputs = self._expired_files(self.output_root, current=current, retention_days_for=self._output_retention_days)
+        for row in expired_artifacts:
+            path = self._allowed_file(Path(str(row["storage_path"])), (self.output_root,))
+            if path is None or path in outputs or path in active_artifact_paths:
+                continue
+            snapshot = _stamp(path)
+            try:
+                if snapshot and snapshot.size == row["size_bytes"] and artifact_sha256(path) == row["sha256"]:
+                    outputs[path] = snapshot
+            except OSError:
+                continue
+        for path in active_artifact_paths:
+            outputs.pop(path, None)
+        cutoff = (current - timedelta(days=self.settings.backup_retention_days)).timestamp()
+        backups: dict[Path, FileStamp] = {}
+        backup_sets = {entry: paths for root in self.backup_roots
+                       for entry, paths in _expired_backup_sets(root, cutoff, backups).items()}
+        files = {"uploads": tuple(sorted(uploads)), "outputs": tuple(sorted(outputs)), "backups": tuple(sorted(backups))}
         return RetentionPlan(
             generated_at=stamp,
+            stamps=uploads | outputs | backups,
+            backup_sets=backup_sets,
             files=files,
             artifact_ids=artifact_ids,
             job_ids=job_ids,
@@ -137,21 +174,37 @@ class RuntimeRetentionService:
         )
 
     def apply(self, plan: RetentionPlan, *, actor: str = "runtime-cleanup") -> dict[str, object]:
-        removed_files = 0
-        for paths in plan.files.values():
-            for path in paths:
-                allowed = self._allowed_file(path, (self.upload_root, self.output_root, *self.backup_roots))
-                if allowed is None:
-                    continue
-                try:
-                    allowed.unlink(missing_ok=True)
-                    removed_files += 1
-                except OSError:
-                    continue
-        self._remove_empty_directories((self.upload_root, self.output_root, *self.backup_roots))
+        def unchanged(path: Path) -> bool:
+            return path in plan.stamps and plan.stamps[path] == _stamp(path) and path.resolve() == path
+
+        def remove(path: Path, roots: tuple[Path, ...]) -> int:
+            try:
+                if self._allowed_file(path, roots) == path and unchanged(path):
+                    path.unlink()
+                    return 1
+            except OSError:
+                pass
+            return 0
+
+        removed_files = sum(remove(path, (self.upload_root,)) for path in plan.files["uploads"])
+        for entry, members in plan.backup_sets.items():
+            if _backup_members(entry) != members or not all(unchanged(p) for p in members):
+                continue
+            for path in members:
+                if not remove(path, self.backup_roots):
+                    break
+                removed_files += 1
 
         with connect(self.database_path) as connection:
+            # Registration cannot acquire the writer lock between this check and removal.
             connection.execute("BEGIN IMMEDIATE")
+            protected = {
+                Path(row[0]).resolve() for row in connection.execute(
+                    "SELECT storage_path FROM api_artifacts WHERE expires_at > ?", (plan.generated_at,),
+                )
+            }
+            removed_files += sum(remove(path, (self.output_root,)) for path in plan.files["outputs"]
+                                 if path not in protected)
             self._delete_ids(connection, "api_artifacts", "id", plan.artifact_ids)
             if plan.job_ids:
                 self._delete_ids(connection, "background_job_events", "job_id", plan.job_ids)
@@ -168,6 +221,7 @@ class RuntimeRetentionService:
                 actor=actor,
             )
             connection.commit()
+        self._remove_empty_directories((self.upload_root, self.output_root, *self.backup_roots))
         return summary
 
     @staticmethod
@@ -183,37 +237,15 @@ class RuntimeRetentionService:
         connection.execute(f"DELETE FROM {table} WHERE {column} IN ({placeholders})", values)
 
     @staticmethod
-    def _old_files(root: Path, *, before: datetime) -> tuple[Path, ...]:
-        if not root.is_dir():
-            return ()
-        cutoff = before.timestamp()
-        files: list[Path] = []
-        for path in root.rglob("*"):
-            try:
-                if path.is_file() and path.stat().st_mtime <= cutoff:
-                    files.append(path)
-            except OSError:
-                continue
-        return tuple(files)
-
     def _expired_files(
-        self,
-        root: Path,
-        *,
-        current: datetime,
-        retention_days_for: Callable[[Path], int],
-    ) -> tuple[Path, ...]:
-        expired: list[Path] = []
-        for path in self._old_files(root, before=current):
-            retention_days = retention_days_for(path)
-            if retention_days == 0:
-                continue
-            try:
-                if path.stat().st_mtime <= (current - timedelta(days=retention_days)).timestamp():
-                    expired.append(path)
-            except OSError:
-                continue
-        return tuple(expired)
+        root: Path, *, current: datetime, retention_days_for: Callable[[Path], int],
+    ) -> dict[Path, FileStamp]:
+        expired: dict[Path, FileStamp] = {}
+        for path in root.rglob("*"):
+            days = retention_days_for(path)
+            if days and (value := _stamp(path)) and value.modified_ns <= (current - timedelta(days=days)).timestamp() * 1e9:
+                expired[path] = value
+        return expired
 
     @staticmethod
     def _is_inquiry_upload(path: Path) -> bool:
@@ -235,26 +267,24 @@ class RuntimeRetentionService:
         return self.settings.upload_retention_days
 
     def _output_retention_days(self, path: Path) -> int:
+        if {"采购合同", "销售合同"}.intersection(path.relative_to(self.output_root).parts):
+            return self.settings.contract_output_retention_days
         if self._is_inquiry_output(path):
             return self.settings.inquiry_output_retention_days
         if MATERIAL_OUTPUT_PATTERN.search(path.name):
             return self.settings.material_output_retention_days
-        if {"采购合同", "销售合同"}.intersection(path.relative_to(self.output_root).parts):
-            return self.settings.contract_output_retention_days
         return self.settings.output_retention_days
 
     @staticmethod
     def _allowed_file(path: Path, roots: tuple[Path, ...]) -> Path | None:
+        if path.is_symlink():
+            return None
         absolute = path.expanduser().resolve(strict=False)
         for root in roots:
             root_absolute = root.resolve(strict=False)
             if root_absolute in absolute.parents:
                 return absolute
         return None
-
-    @staticmethod
-    def _deduplicate(paths: tuple[Path, ...]) -> tuple[Path, ...]:
-        return tuple(sorted({path.absolute() for path in paths}, key=lambda path: path.as_posix()))
 
     @staticmethod
     def _remove_empty_directories(roots: tuple[Path, ...]) -> None:

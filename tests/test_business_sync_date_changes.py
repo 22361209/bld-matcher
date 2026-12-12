@@ -115,6 +115,112 @@ class BusinessSyncDateChangesTest(unittest.TestCase):
             self.assertEqual(connection.execute("SELECT count(*) FROM quote_records").fetchone()[0], 0)
             self.assertEqual(connection.execute("SELECT count(*) FROM quote_record_revisions").fetchone()[0], 0)
 
+    def test_replaying_an_older_package_requires_explicit_restore_of_local_deletions(self):
+        with connect(self.source) as source:
+            source.execute("""
+                INSERT INTO quote_records(sync_id, customer_name, product_model, currency, quote_date, created_at, updated_at)
+                VALUES ('quote-key','CLIENT','ADDED','CNY','2020-01-01',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)
+            """)
+        package = self.package(("products", "quotes"))
+        self.apply(package, self.repo.preview(package), customer_mappings={"CLIENT": None})
+        with connect(self.target) as target:
+            target.execute("DELETE FROM products WHERE bld_no='ADDED'")
+            target.execute("DELETE FROM quote_records WHERE sync_id='quote-key'")
+        preview = self.repo.preview(package)
+        for key in ("products", "quotes"):
+            conflict, = preview["summary"][key]["conflicts"]
+            self.assertIn("删除", conflict["fields"][0]["before"])
+        self.apply(package, preview)
+        with connect(self.target) as target:
+            self.assertEqual(target.execute("SELECT count(*) FROM business_date_changes WHERE deleted=1").fetchone()[0], 2)
+            target.execute("UPDATE business_date_changes SET changed_at='2099-01-01 00:00:00' WHERE deleted=1")
+        with self.assertRaisesRegex(ValueError, "重新上传预览"):
+            self.apply(package, preview)
+        preview = self.repo.preview(package)
+        self.repo.apply(package, backup_path=self.root / "restore.sqlite3", actor="test",
+                        expected_token=preview["token"], selected_conflicts={"products": {"ADDED"}, "quotes": {"quote-key"}})
+        with connect(self.target) as target:
+            self.assertIsNotNone(target.execute("SELECT id FROM products WHERE bld_no='ADDED'").fetchone())
+            self.assertIsNotNone(target.execute("SELECT id FROM quote_records WHERE sync_id='quote-key'").fetchone())
+
+    def test_date_deletion_backs_up_the_local_pdf_and_compensates_before_rollback(self):
+        drawings = self.root / "local-drawings"
+        pdf = drawings / "pdf" / "DELETED.pdf"
+        pdf.parent.mkdir(parents=True)
+        pdf.write_bytes(b"original")
+        self.repo = BusinessSyncRepository(self.target, drawing_dir=drawings)
+        package = self.package()
+        options = {"selected_deletions": {"products": {"DELETED"}}, "permitted_deletions": {"products"}}
+        preview = self.repo.preview(package, permitted_deletions={"products"})
+        pdf.write_bytes(b"newer")
+        with self.assertRaisesRegex(ValueError, "重新上传预览"):
+            self.apply(package, preview, **options)
+        preview = self.repo.preview(package, permitted_deletions={"products"})
+        with patch("app.modules.business_sync._database_apply.log_event", side_effect=RuntimeError("fail")):
+            with self.assertRaisesRegex(RuntimeError, "fail"):
+                self.apply(package, preview, **options)
+        self.assertEqual(pdf.read_bytes(), b"newer")
+        self.assertEqual(self.apply(package, preview, **options)["products"]["deleted"], 1)
+        self.assertFalse(pdf.exists())
+        backup = self.root / "backup.sqlite3.media" / "drawings" / "pdf" / "DELETED.pdf"
+        self.assertEqual(backup.read_bytes(), b"newer")
+
+    def test_date_deletion_keeps_a_pdf_still_used_by_another_product(self):
+        drawings = self.root / "local-drawings"
+        pdf = drawings / "pdf" / "DELETED.pdf"
+        pdf.parent.mkdir(parents=True)
+        pdf.write_bytes(b"shared")
+        self.repo = BusinessSyncRepository(self.target, drawing_dir=drawings)
+        with connect(self.target) as target:
+            target.execute("UPDATE products SET drawing_path='drawings/pdf/DELETED.pdf' WHERE bld_no='LOCAL'")
+        package = self.package()
+        preview = self.repo.preview(package, permitted_deletions={"products"})
+        self.apply(package, preview, selected_deletions={"products": {"DELETED"}}, permitted_deletions={"products"})
+        self.assertEqual(pdf.read_bytes(), b"shared")
+
+    def test_date_product_deletion_backs_up_images_and_thumbnails_and_rechecks_local_files(self):
+        images = self.root / "local-images"
+        (images / "thumbs").mkdir(parents=True)
+        files = ("OLD.webp", "DELETED_2.webp", "thumbs/OLD.webp", "thumbs/DELETED_2.webp")
+        for name in files:
+            (images / name).write_bytes(name.encode())
+        unrelated = images / "DELETED_EXTRA_1.webp"
+        unrelated.write_bytes(b"other")
+        self.repo = BusinessSyncRepository(self.target, image_dir=images)
+        with connect(self.target) as target:
+            target.execute("UPDATE products SET image_path='data_product_images/OLD.webp' WHERE bld_no='DELETED'")
+        package = self.package()
+        options = {"selected_deletions": {"products": {"DELETED"}}, "permitted_deletions": {"products"}}
+        preview = self.repo.preview(package, permitted_deletions={"products"})
+        (images / "thumbs/OLD.webp").write_bytes(b"newer")
+        with self.assertRaisesRegex(ValueError, "重新上传预览"):
+            self.apply(package, preview, **options)
+        preview = self.repo.preview(package, permitted_deletions={"products"})
+        expected = {name: (images / name).read_bytes() for name in files}
+        with patch("app.modules.business_sync._database_apply.log_event", side_effect=RuntimeError("fail")):
+            with self.assertRaisesRegex(RuntimeError, "fail"):
+                self.apply(package, preview, **options)
+        self.assertEqual({name: (images / name).read_bytes() for name in files}, expected)
+        self.assertEqual(self.apply(package, preview, **options)["products"]["deleted"], 1)
+        backup = self.root / "backup.sqlite3.media" / "product_images"
+        self.assertEqual({name: (backup / name).read_bytes() for name in files}, expected)
+        self.assertFalse(any((images / name).exists() for name in files))
+        self.assertEqual(unrelated.read_bytes(), b"other")
+
+    def test_date_product_deletion_preserves_shared_images_and_thumbnails(self):
+        images = self.root / "local-images"
+        (images / "thumbs").mkdir(parents=True)
+        for name in ("SHARED.webp", "thumbs/SHARED.webp"):
+            (images / name).write_bytes(b"shared")
+        with connect(self.target) as target:
+            target.execute("UPDATE products SET image_path='data_product_images/SHARED.webp'")
+        self.repo = BusinessSyncRepository(self.target, image_dir=images)
+        package = self.package()
+        preview = self.repo.preview(package, permitted_deletions={"products"})
+        self.apply(package, preview, selected_deletions={"products": {"DELETED"}}, permitted_deletions={"products"})
+        self.assertEqual((images / "SHARED.webp").read_bytes(), b"shared")
+        self.assertEqual((images / "thumbs/SHARED.webp").read_bytes(), b"shared")
+
     def test_existing_rows_use_stored_dates_without_fabricating_deletions(self):
         path = self.root / "legacy-date.tar.gz"
         BusinessSyncRepository(self.source).export(

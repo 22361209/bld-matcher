@@ -14,6 +14,52 @@ from .adjustments import InquiryAdjustment
 from .domain import PRICE_LABELS, PriceOptions, export_price
 
 
+class PreviewChanged(ValueError):
+    """The rows calculated on the server differ from the ones the operator saw."""
+
+
+def preview_values(rows: list[dict], *, prices: bool) -> dict[str, list]:
+    result = {}
+    for row in rows:
+        key, _, fragment = row["adjustment_key"].partition(":fragment:")
+        # Fragment suggestions are display-only until a user rematches that source row.
+        result[key] = [
+            "" if fragment else row.get("bld_no", ""),
+            row.get("price_cny") if prices and not fragment else None,
+            row.get("customer_product_code") or "",
+        ]
+    return result
+
+
+def check_preview(
+    rows: list[dict], raw: str, adjustments: dict[str, InquiryAdjustment], *, prices: bool, pasted: bool = False,
+) -> None:
+    """Use browser values only as preconditions. The workbook remains the source for the write."""
+    try:
+        expected = json.loads(raw)
+    except (ValueError, RecursionError):
+        expected = None
+    actual = preview_values(rows, prices=prices)
+    if not isinstance(expected, dict) or expected.keys() != actual.keys():
+        raise PreviewChanged("询价预览已失效或行数已变化，请重新查询后核对。")
+    for key, values in actual.items():
+        previous = expected[key]
+        if not isinstance(previous, list) or len(previous) != 3:
+            raise PreviewChanged("询价预览格式无效，请重新查询后核对。")
+        adjusted = adjustments.get(key)
+        if adjusted:
+            if adjusted.clear_match:
+                previous[:2] = ["", None]
+            elif adjusted.target_bld_no:
+                previous[0] = adjusted.target_bld_no
+            if prices and adjusted.tax_price is not None:
+                previous[1] = float(adjusted.tax_price)
+        if previous != values:
+            sheet, row = key.removeprefix("sheet:").split(":row:", 1)
+            location = f"粘贴号码第 {int(row) - 1} 行" if pasted else f"第 {sheet} 张工作表第 {row} 行"
+            raise PreviewChanged(f"{location}的型号、单价或客户编码已变化，请重新查询后核对。")
+
+
 class QuotePriceConflict(ValueError):
     def __init__(self, conflicts: list[dict], *, changed: bool) -> None:
         super().__init__("报价选项已变化，请重新选择。" if changed else "同一产品有不同单价，请逐组确认。")
@@ -78,8 +124,12 @@ def prepare_quote_rows(
     options: PriceOptions,
     customer: str,
     choices: dict[str, str],
+    *,
+    preview: str,
+    pasted: bool = False,
 ) -> tuple[list[dict], int]:
     rows = export(adjustments)
+    check_preview(rows, preview, adjustments, prices=True, pasted=pasted)
     lines = _lines(rows, options)
     groups = _conflict_groups(lines, customer, options)
     if choices.keys() != groups.keys() or any(

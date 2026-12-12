@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping, Sequence
 from uuid import uuid4
 
@@ -19,6 +20,9 @@ from .ports import (
     CustomerFilePayload,
     PreparedCustomerFileBatch,
 )
+
+
+logger = logging.getLogger(__name__)
 
 
 class CustomerDocumentService:
@@ -68,6 +72,8 @@ class CustomerDocumentService:
         group_sync_id = uuid4().hex
         prepared: PreparedCustomerFileBatch | None = None
         promoted = False
+        pending = None
+        committed = False
         try:
             with self.unit_of_work_factory() as unit_of_work:
                 customer = unit_of_work.repository.customer_identity(customer_id)
@@ -101,12 +107,14 @@ class CustomerDocumentService:
                     promoted = True
                 detail = f"{customer.name}；{title}；{len(prepared.files) if prepared else 0} 个文件"
                 unit_of_work.repository.audit("新增客户资料", group_sync_id, detail, actor=actor)
-                result = unit_of_work.repository.get_group(customer.id, group_id)
-                assert result is not None
+                pending = unit_of_work.repository.get_group(customer.id, group_id)
+                assert pending is not None
                 unit_of_work.commit()
-                return result
+                committed = True
+                return pending
         except Exception:
-            self._cleanup(prepared, promoted=promoted)
+            if not committed:
+                self._cleanup(prepared, promoted=promoted, pending=pending)
             raise
 
     def update(
@@ -116,15 +124,21 @@ class CustomerDocumentService:
         data: Mapping[str, object],
         *,
         actor: str,
+        expected_version: str,
     ) -> CustomerDocumentGroup:
         category, title, description, language = self._clean_group_data(data)
         with self.unit_of_work_factory() as unit_of_work:
+            unit_of_work.repository.begin_write()
             customer = unit_of_work.repository.customer_identity(customer_id)
             group = unit_of_work.repository.get_group(customer_id, group_id)
             if customer is None or group is None:
                 raise CustomerDocumentValidationError("customer_document.not_found", "客户资料不存在。")
             if group.archived:
                 raise CustomerDocumentValidationError("customer_document.archived", "已归档资料不能修改。")
+            if expected_version != group.edit_version:
+                raise CustomerDocumentValidationError(
+                    "customer_document.conflict", "客户资料已发生变化，请核对最新说明。"
+                )
             updated = unit_of_work.repository.update_group(
                 customer_id,
                 group_id,
@@ -152,6 +166,8 @@ class CustomerDocumentService:
     ) -> CustomerDocumentGroup:
         prepared: PreparedCustomerFileBatch | None = None
         promoted = False
+        pending = None
+        committed = False
         try:
             with self.unit_of_work_factory() as unit_of_work:
                 customer = unit_of_work.repository.customer_identity(customer_id)
@@ -186,12 +202,14 @@ class CustomerDocumentService:
                     f"{customer.name}；{group.title}；版本 {version_no}；{len(prepared.files)} 个文件",
                     actor=actor,
                 )
-                result = unit_of_work.repository.get_group(customer_id, group_id)
-                assert result is not None
+                pending = unit_of_work.repository.get_group(customer_id, group_id)
+                assert pending is not None
                 unit_of_work.commit()
-                return result
+                committed = True
+                return pending
         except Exception:
-            self._cleanup(prepared, promoted=promoted)
+            if not committed:
+                self._cleanup(prepared, promoted=promoted, pending=pending)
             raise
 
     def archive(self, customer_id: int, group_id: int, *, actor: str) -> CustomerDocumentGroup:
@@ -260,10 +278,28 @@ class CustomerDocumentService:
             clean_language(data.get("language")),
         )
 
-    def _cleanup(self, prepared: PreparedCustomerFileBatch | None, *, promoted: bool) -> None:
+    def _cleanup(
+        self, prepared: PreparedCustomerFileBatch | None, *, promoted: bool, pending: CustomerDocumentGroup | None,
+    ) -> None:
         if prepared is None:
             return
-        if promoted:
-            self.storage.compensate(prepared)
-        else:
+        if not promoted:
             self.storage.discard(prepared)
+            return
+        if pending is not None:
+            # The commit itself may have succeeded before its acknowledgement was lost.
+            # Only compensate when a fresh connection confirms that no published path is referenced.
+            try:
+                with self.unit_of_work_factory() as check:
+                    group = check.repository.get_group(pending.customer_id, pending.id)
+                if group is not None:
+                    saved = {item.storage_path: (item.version_no, item.sha256) for item in group.files}
+                    batch = {item.storage_path: (pending.current_version, item.sha256) for item in prepared.files}
+                    if saved.keys() & batch.keys():
+                        if not batch.items() <= saved.items():
+                            logger.error("Customer document metadata mismatch, retaining files", extra={"group_id": pending.id})
+                        return
+            except Exception:
+                logger.exception("Cannot confirm customer document rollback, retaining files", extra={"group_id": pending.id})
+                return
+        self.storage.compensate(prepared)

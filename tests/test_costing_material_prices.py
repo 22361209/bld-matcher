@@ -9,7 +9,10 @@ from app.modules.costing.domain import CostingConflict
 from app.modules.costing.material_prices import MaterialPriceService
 from app.modules.costing.service import CostingService
 from app.modules.costing.transfer_service import CostingTransferService
+from app.modules.costing.weight_lookup import CostWeightLookup
+from app.modules.materials.bom_store import update_bom
 from app.modules.materials.item_store import upsert_material_item
+from app.modules.materials.repository import SQLiteMaterialRepository
 from tests.web_app_test_base import WebAppTestBase
 
 
@@ -37,6 +40,26 @@ class StampingPricesTest(unittest.TestCase):
 
     def sheet(self, code, items, **kwargs):
         return self.service.create({"code": code, "items": items, **kwargs}, actor="制表员")
+
+    def test_grade_lookup_and_weight_lookup_share_standalone_and_active_master_rules(self):
+        update_bom(self.conn, dict(action="create", kind="冲压件", name="主板", code="NEW", spec="2×100×1200", pieces=2))
+        self.conn.commit()
+        lookup = CostWeightLookup("qa", materials=SQLiteMaterialRepository(self.conn))
+        choice, = lookup.candidates("NEW", "stamping")
+        items = [self.weight("NEW", weight_choice=choice["token"])]
+        lookup.apply(items)
+        saved = self.sheet("K8057LA", items)
+        preview = self.prices.preview(self.change)
+        self.assertEqual(preview["updated_rows"], 1)
+        self.prices.apply(self.change, preview["digest"], actor="qa")
+        self.assertEqual(self.service.get(saved["id"])["items"][0]["unit_price"], self.change["price"])
+        update_bom(self.conn, dict(action="assembly_save", code="W", name="母件", child_code=["NEW"], child_qty=["1"]))
+        self.conn.commit()
+        self.assertEqual(self.prices.preview(self.change)["matched"], 1)
+        update_bom(self.conn, dict(action="usage", code="NEW", parent="W", active="0", qty="1"))
+        self.conn.commit()
+        self.assertEqual(lookup.candidates("NEW"), [])
+        self.assertEqual(self.prices.preview(self.change)["matched"], 0)
 
     def test_one_grade_crosses_component_codes_and_preserves_other_charges_and_overrides(self):
         self.material("P1")

@@ -265,14 +265,24 @@ def result_output_path(original_filename: str, fallback_suffix: str = "", output
         counter += 1
 
 
-def user_recent_outputs(pattern: str = "*", limit: int = 8) -> list[Path]:
-    directory = user_output_dir(create=False)
-    if not directory.exists():
-        return []
-    return sorted((path for path in directory.rglob(pattern) if path.is_file()), key=lambda path: path.stat().st_mtime, reverse=True)[:limit]
+def user_output_dirs() -> tuple[Path, ...]:
+    """The immutable account ID owns every historical label, including names later reassigned."""
+    current = user_output_dir(create=False)
+    user = getattr(g, "user", None)
+    if not user or "id" not in user.keys() or not OUTPUT_DIR.is_dir():
+        return (current,)
+    prefix = f"u{int(user['id'])}-"
+    return tuple(path for path in OUTPUT_DIR.iterdir()
+                 if path.name.startswith(prefix) and not path.is_symlink() and path.is_dir())
 
 
-def all_recent_outputs(pattern: str = "*", limit: int = 8) -> list[Path]:
+def user_recent_outputs(pattern: str = "*", limit: int | None = 8) -> list[Path]:
+    files = (path for directory in user_output_dirs() for path in directory.rglob(pattern)
+             if path.is_file() and not path.is_symlink())
+    return sorted(files, key=lambda path: path.stat().st_mtime, reverse=True)[:limit]
+
+
+def all_recent_outputs(pattern: str = "*", limit: int | None = 8) -> list[Path]:
     if not OUTPUT_DIR.exists():
         return []
     files = [path for path in OUTPUT_DIR.rglob(pattern) if path.is_file()]

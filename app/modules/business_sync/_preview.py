@@ -8,6 +8,8 @@ from app.database import connect
 from app.modules.costing.business_sync import current_stamping_source_ids, preview_costing
 
 from app.modules.products.catalog_language import CATALOG_FIELDS
+from app.platform.record_revision import EditConflict
+from app.product_media import check_discovered_image_ownership
 
 from ._authorization import SyncAccess
 from ._comparison import (
@@ -21,6 +23,7 @@ from ._comparison import (
     comparison_fields,
     incoming_status,
     legacy_material_matches,
+    local_media_state,
     media_summary,
     normalized_incoming,
     preview_label,
@@ -28,9 +31,10 @@ from ._comparison import (
     state_token,
     syncable_incoming_rows,
 )
-from ._date_changes import preview_deletions
+from ._date_changes import check_product_identities, local_deletions, preview_deletions
 from ._package_archive import Manifest, PackageReader, Payload
 from ._package_snapshot import prepared_package
+from ._product_image_transfer import product_image_entries
 from ._quote_numbers import plan_quote_numbers
 from ._schema import DATASETS
 from ._tube_weights import TUBE_WEIGHT_FIELDS
@@ -46,6 +50,7 @@ def _preview_package(
     package_path: Path,
     *,
     content: tuple[Manifest, Payload],
+    media_dirs: dict[str, Path | None],
     normalized_incoming_fn: IncomingNormalizer = normalized_incoming,
     media_summary_fn: MediaSummarizer = media_summary,
     development_file_dir: Path | None = None,
@@ -67,9 +72,13 @@ def _preview_package(
     added_customers: set[str] = set()
     renamed_customers: set[str] = set()
     conditional_customers: set[str] = set()
+    new_products: set[str] = set()
+    images_required = False
     with connect(database_path) as connection:
         # Keep comparison rows, customer choices and the token in one read snapshot.
         connection.execute("BEGIN")
+        check_product_identities(connection, payload, date_changes)
+        deletions = local_deletions(connection, payload) if date_changes else {}
         number_changes = plan_quote_numbers(
             connection, payload.get("quotes", []), cast(dict, manifest.get("quote_batch_peers", {})),
             legacy_v1=manifest["version"] == 1,
@@ -116,6 +125,7 @@ def _preview_package(
                 incoming = normalized_incoming_fn(key, raw_incoming)
                 if not isinstance(incoming, dict):
                     raise ValueError(f"{label}包含无效记录。")
+                deleted_at = deletions.get(key, {}).get(str(incoming[identity]))
                 row_status, local_row, _adopt_sync_id = incoming_status(
                     key,
                     local,
@@ -124,10 +134,13 @@ def _preview_package(
                     record_columns,
                     material_matches,
                     bom_matches,
+                    deleted_at,
                 )
                 counts[row_status] += 1
+                if key == "products" and row_status == "new":
+                    new_products.add(str(incoming[identity]))
                 denied = access.row_denial(
-                    key, new=row_status == "new",
+                    key, new=local_row is None,
                     identity_changed=key == "customers" and changes_customer_identity(local_row, incoming),
                 ) if access is not None else ""
                 if denied and row_status in ("new", "updated"):
@@ -149,17 +162,18 @@ def _preview_package(
                         optional_names[str(incoming[identity])] = name
                 if row_status == "conflict":
                     protected = material_matches is not None and str(incoming[identity]) in material_matches.protected
+                    restore = [{"label": "记录状态", "before": "已删除", "after": "恢复包内记录", "changed": True}]
                     conflicts.append(
                         {
                             **({"selectable": False, "reason": MATERIAL_IDENTITY_CONFLICT} if protected else {}),
                             **({"selectable": False, "reason": f"缺少权限（{denied}）。"} if denied else {}),
                             "key": str(incoming[identity]),
                             "label": preview_label(key, incoming),
-                            "fields": comparison_fields(key, local_row, incoming, record_columns) if local_row else [],
+                            "fields": comparison_fields(key, local_row, incoming, record_columns) if local_row else restore,
                             "all_fields": (
-                                all_comparison_fields(key, local_row, incoming, record_columns) if local_row else []
+                                all_comparison_fields(key, local_row, incoming, record_columns) if local_row else restore
                             ),
-                            "local_updated_at": local_row[revision] if local_row else "",
+                            "local_updated_at": local_row[revision] if local_row else deleted_at or "",
                             "incoming_updated_at": incoming.get(revision, ""),
                         }
                     )
@@ -169,7 +183,7 @@ def _preview_package(
                             "status": row_status,
                             "key": str(incoming[identity]),
                             "label": preview_label(key, incoming),
-                            "local_updated_at": local_row[revision] if local_row else "",
+                            "local_updated_at": local_row[revision] if local_row else deleted_at or "",
                             "incoming_updated_at": incoming.get(revision, ""),
                             "change_kind": incoming.get("change_kind"),
                             "change_at": incoming.get("change_at"),
@@ -188,7 +202,19 @@ def _preview_package(
                 summary[key]["legacy_date_warning"] = bool(
                     date_changes and "quote_batch_peers" not in manifest and counts["new"]
                 )
-        token = state_token(connection, package_path, tuple(payload), material_sources=material_sources,
+        if new_products and (images := media_dirs.get("product_images")):
+            try:
+                check_discovered_image_ownership(connection, new_products, images)
+            except EditConflict:
+                # Only explicitly imported slots can prevent a blank slot finding another product's file.
+                filled = {(entry["bld_no"], entry["slot"]) for entry in product_image_entries(manifest)}
+                if not filled:
+                    raise
+                check_discovered_image_ownership(connection, new_products, images, filled=filled)
+                images_required = True
+        media_state = local_media_state(connection, manifest, media_dirs)
+        token = state_token(connection, package_path, tuple(payload), material_sources=material_sources, deletions=deletions,
+                            media_state=media_state,
                             development_file_dir=development_file_dir, development_rows=payload.get("development", []))
         # A conflicting customer rename is optional. The matching quote can need a mapping
         # for either name, depending on which customer version the operator keeps.
@@ -222,6 +248,9 @@ def _preview_package(
         "unresolved_customers": missing_customers,
         "customer_options": customer_options,
         "media": media_summary_fn(manifest),
+        "images_required": images_required,
+        "existing_drawings": {key: sorted(name for name, digest in media_state.get(key, {}).items() if digest)
+                              for key in ("drawings", "material_drawings")},
     }
 
 

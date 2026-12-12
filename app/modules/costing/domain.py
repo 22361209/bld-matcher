@@ -9,6 +9,8 @@ from .values import FIELD_LABELS, MAX_VALUE, CostingValidationError, decimal_tex
 from .weight_cost import SCRAP_HEADER_FIELDS, SCRAP_ROW_FIELDS, prepare_scrap
 
 MAX_ITEMS = 500
+LEGACY_PRECISION = 50
+SCRAP_PRECISION = 100
 MAX_REFERENCE_BYTES = 8 * 1024 * 1024
 MODE_INPUTS = {
     "fixed": ("amount",), "adjustment": ("amount",), "unit": ("unit_price", "quantity"),
@@ -56,8 +58,20 @@ def with_pricing(record: Mapping[str, object]) -> dict:
             raise CostingValidationError("抵减后成本超出允许范围。", "net_cost")
         if net >= 0:
             with localcontext() as context:
-                context.prec = 64
-                minimum = (net / Decimal("0.8") * Decimal("1.1")).quantize(Decimal("0.01"), rounding=ROUND_CEILING)
+                # 11/8 is exact. Dividing the carton price and then adding it to the
+                # subtotal may each round a repeating fraction by half a unit in
+                # the last ledger digit. Check that bound only for a recurring 1/11
+                # boundary. A terminating boundary has no such representation error.
+                context.prec = 140
+                cent = Decimal("0.01")
+                price = net * Decimal("1.375")
+                minimum = price.quantize(cent, rounding=ROUND_CEILING)
+                lower = minimum - cent
+                if price != minimum and (lower * 100) % 11:
+                    precision = SCRAP_PRECISION if record.get("scrap_mode") == "auto" else LEGACY_PRECISION
+                    unit = Decimal(1).scaleb(net.adjusted() + 1 - precision)
+                    if net * 11 - lower * 8 <= unit * 11:
+                        minimum = lower
     suggested = override if override is not None else minimum
     return {
         **record,
@@ -286,7 +300,7 @@ def calculate_cost(data: Mapping[str, object], *, previous: dict | None = None) 
         if preserved is not None:
             return preserved
     with localcontext() as context:
-        context.prec = 100 if scrap_header else 50
+        context.prec = SCRAP_PRECISION if scrap_header else LEGACY_PRECISION
         items = []
         for row, values in row_inputs:
             row_issues: list[str] = []

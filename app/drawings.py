@@ -10,8 +10,8 @@ from uuid import uuid4
 from werkzeug.datastructures import FileStorage
 
 from .config import DATA_DIR, DRAWING_ARCHIVE_DIR, DRAWING_PDF_DIR
-from .platform.record_revision import revision_time
-from .media_names import drawing_storage_name, safe_filename_part
+from .platform.record_revision import EditConflict, revision_time
+from .media_names import drawing_storage_name, media_name_key, safe_filename_part
 from .matcher import split_codes
 from .product_media_transaction import ProductMediaTransaction, media_write
 
@@ -67,6 +67,23 @@ def resolve_drawing_path(relative_path: object) -> Path | None:
     return path if path.exists() and path.is_file() else None
 
 
+def drawing_owners(connection: sqlite3.Connection) -> dict[str, set[str]]:
+    owners: dict[str, set[str]] = {}
+    for row in connection.execute("SELECT bld_no, drawing_path FROM products"):
+        code = row["bld_no"]
+        owners.setdefault(media_name_key(drawing_storage_name(code)), set()).add(code)
+        reference = Path(row["drawing_path"] or "")
+        if reference.parent == Path("drawings/pdf"):
+            owners.setdefault(media_name_key(reference.name), set()).add(code)
+    return owners
+
+
+def check_drawing_ownership(connection: sqlite3.Connection, code: str, *names: str) -> None:
+    owners = drawing_owners(connection)
+    if any(owners.get(media_name_key(name), set()) - {code} for name in names):
+        raise EditConflict("图纸文件名与其他产品冲突，请先核对产品编号和图纸归属。")
+
+
 def product_drawing_path(product: sqlite3.Row | dict) -> Path | None:
     keys = product.keys()
     relative = product["drawing_path"] if "drawing_path" in keys else ""
@@ -101,6 +118,7 @@ def save_product_drawing(
     temporary = destination.with_name(f".{destination.stem}-{uuid4().hex}.uploading.pdf")
     with media_write(conn, commit=commit, transaction=transaction) as changes:
         try:
+            check_drawing_ownership(conn, product["bld_no"], destination.name)
             file.save(temporary)
             if temporary.stat().st_size == 0:
                 raise ValueError("PDF 图纸文件为空。")
@@ -133,6 +151,7 @@ def delete_product_drawing(
     archived_path = None
     with media_write(conn, commit=commit, transaction=transaction) as changes:
         if existing_path:
+            check_drawing_ownership(conn, product["bld_no"], existing_path.name)
             archived_path = _drawing_archive_path(product, existing_path)
             changes.archive(existing_path, archived_path)
         conn.execute(

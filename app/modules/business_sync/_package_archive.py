@@ -19,13 +19,13 @@ from app.platform.audit_store import log_event
 from app.product_image_processing import PRODUCT_IMAGE_LARGE_MAX_BYTES, validate_synced_product_image
 
 from ._date_changes import (
-    DateRange, date_bounds, exported_deletions, scoped_rows, validate_date_export, validate_date_metadata,
+    DateRange, date_bounds, exported_deletions, product_key, scoped_rows, validate_date_export, validate_date_metadata,
 )
 from ._development import export_aggregates, validate_aggregate
 from ._development_files import MEMBER_PREFIX, add_archive_files, validate_archive_files
 from ._comparison import columns
 from ._tube_weights import TUBE_WEIGHT_FIELDS, has_tube_weight_fields, normalize_synced_tube, prepare_tube_export
-from ._media_transaction import media_relative_path, normalized_media_target
+from ._media_transaction import CheckedManifest, media_relative_path, normalized_media_target
 from ._product_image_transfer import (
     PRODUCT_IMAGE_MEMBER_PREFIX,
     PRODUCT_IMAGE_SLOTS_FIELD,
@@ -267,6 +267,7 @@ def read_package(package_path: Path) -> tuple[Manifest, Payload]:
     if not isinstance(declared_files, dict) or any(key not in MEDIA_DIRECTORIES for key in declared_files):
         raise ValueError("业务数据包媒体文件计数无效。")
     actual_files = {key: 0 for key in MEDIA_DIRECTORIES}
+    checked = CheckedManifest(manifest)
     normalized_targets = {key: set() for key in MEDIA_DIRECTORIES}
     for member in members.values():
         if member.name in {"manifest.json", "data.json", COSTING_MEMBER}:
@@ -284,6 +285,7 @@ def read_package(package_path: Path) -> tuple[Manifest, Payload]:
         if normalized_target in normalized_targets[media_key]:
             raise ValueError("业务数据包包含会指向同一目标的媒体文件。")
         normalized_targets[media_key].add(normalized_target)
+        checked.media_paths[media_key].append(relative)
         actual_files[media_key] += 1
     for key, actual_count in actual_files.items():
         declared_count = declared_files.get(key, 0)
@@ -312,6 +314,8 @@ def read_package(package_path: Path) -> tuple[Manifest, Payload]:
             if version == 1 and key == "customers":
                 row.setdefault("owner_username", "")
             value = str(row[identity])
+            if key == "products":
+                value = product_key(value)
             if value in seen:
                 duplicates.append(value)
             seen.add(value)
@@ -370,7 +374,7 @@ def read_package(package_path: Path) -> tuple[Manifest, Payload]:
         with tarfile.open(package_path, "r:gz") as archive:
             validate_archive_files(archive, typed_payload["development"])
     validate_product_image_manifest(version, media, typed_payload, product_members)
-    return manifest, typed_payload
+    return checked, typed_payload
 
 
 def _worksheet_package_version(development) -> int:
@@ -411,8 +415,9 @@ def export_package(
     costing = None
     has_tube_weights = False
     with connect(database_path) as connection:
-        if bounds is not None or {"development", "costing", "materials", *BOM_DATASETS}.intersection(selected):
-            connection.execute("BEGIN")
+        # Related datasets (for example customer names and their quotes) must
+        # reflect the same point in time even on a full export without BOM.
+        connection.execute("BEGIN")
         if set(BOM_DATASETS).intersection(selected) or ("materials" in selected and connection.execute("SELECT 1 FROM bom_parts LIMIT 1").fetchone()):
             selected = tuple(dict.fromkeys((*selected, "materials", *BOM_DATASETS)))
         for key in selected:

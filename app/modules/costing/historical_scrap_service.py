@@ -24,7 +24,7 @@ def _digest(value: object) -> str:
     return hashlib.sha256(encoded.encode()).hexdigest()
 
 
-def _source(upload) -> dict:
+def _source(upload) -> tuple[dict, list[dict]]:
     if not upload or not str(upload.filename or "").lower().endswith(".xlsx"):
         raise CostingValidationError("请选择当初导入的成本核算 .xlsx 工作簿。")
     with TemporaryDirectory(prefix="costing-scrap-") as temp:
@@ -42,7 +42,30 @@ def _source(upload) -> dict:
         except WorkbookImportError as exc:
             raise CostingValidationError(str(exc)) from exc
         return {"sha": hashlib.sha256(path.read_bytes()).hexdigest(),
-                "refs": _digest(refs), "estimated": sorted(estimated)}
+                "refs": _digest(refs), "estimated": sorted(estimated)}, refs
+
+
+def _linked_refs(records: list[dict], source: dict, uploaded: list[dict] | None) -> list[dict]:
+    """Recover only evidence attached to this workbook's costs when a newer reference table is in use."""
+    rows = {}
+    for record in records:
+        attached = record["source_info"].get("scrap_reference_rows", [])
+        if not isinstance(attached, list):
+            raise CostingConflict("历史成本单缺少有效的片件重量明细，请核对。")
+        for row in attached:
+            info = row.get("source_info") if isinstance(row, dict) else None
+            number = info.get("row") if isinstance(info, dict) else None
+            if type(number) is not int or not isinstance(row.get("code"), str):
+                raise CostingConflict("历史成本单缺少有效的片件重量行号或编码，请核对。")
+            if rows.setdefault(number, row) != row:
+                raise CostingConflict("历史成本单保存的片件重量资料不一致，请核对。")
+    refs = [rows[n] for n in sorted(rows)]
+    if uploaded is not None:
+        codes = {row["code"] for row in refs}
+        source["linked_refs"] = _digest([row for row in uploaded if row["code"] in codes])
+    if not refs or source.get("linked_refs") != _digest(refs):
+        raise CostingConflict("片件重量资料与原成本单不一致，请选择当初导入的工作簿。")
+    return refs
 
 
 class HistoricalScrapService:
@@ -51,19 +74,18 @@ class HistoricalScrapService:
         self.signer = URLSafeTimedSerializer(secret, salt="verified-historical-scrap-v1")
 
     @staticmethod
-    def _plan(uow: HistoricalScrapUnitOfWork, source: dict):
+    def _plan(uow: HistoricalScrapUnitOfWork, source: dict, uploaded: list[dict] | None = None):
         cost_repo = uow.repository
         material_repo = uow.materials
         refs = cost_repo.references().get("scrap", [])
-        if _digest(refs) != source["refs"]:
-            raise CostingConflict("片件重量资料与当前导入记录不一致，请选择当初导入的工作簿。")
         all_costs = cost_repo.list(q="", kind="", status="", sort="code", limit=-1, offset=0)
         records = [r for r in all_costs if r.get("source_info", {}).get("sha256") == source["sha"]]
         if not records:
             raise CostingValidationError("原工作簿指纹与当前成本单不一致。")
+        if "linked_refs" in source or _digest(refs) != source["refs"]:
+            refs = _linked_refs(records, source, uploaded)
         estimated = set(source["estimated"])
-        for ref in refs:
-            ref["estimated"] = ref["source_info"]["row"] in estimated
+        refs = [{**ref, "estimated": ref["source_info"]["row"] in estimated} for ref in refs]
         materials = material_repo.active_for_weight_backfill()
         updates, matches, reviews = plan_materials(refs, materials, code_evidence=material_code_evidence(records))
         changes, cost_reviews = plan_historical_costs(records, matches, cost_repo.revisions)
@@ -87,9 +109,9 @@ class HistoricalScrapService:
         return summary, changes, signature
 
     def preview(self, upload, *, owner: str) -> dict:
-        source = _source(upload)
+        source, uploaded = _source(upload)
         with HistoricalScrapUnitOfWork(self.db_path) as uow:
-            summary, _, signature = self._plan(uow, source)
+            summary, _, signature = self._plan(uow, source, uploaded)
         summary["digest"] = self.signer.dumps([owner, source, signature])
         return summary
 

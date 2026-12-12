@@ -46,7 +46,7 @@ def _timestamp(value: datetime) -> str:
     return value.strftime("%Y-%m-%d %H:%M:%S")
 
 
-def _sha256(path: Path) -> str:
+def artifact_sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as source:
         for chunk in iter(lambda: source.read(1024 * 1024), b""):
@@ -89,9 +89,18 @@ class SQLiteArtifactStore:
         expires = created + (ttl or self.default_ttl)
         safe_filename = Path(filename or resolved.name).name
         media_type = content_type or mimetypes.guess_type(safe_filename)[0] or "application/octet-stream"
-        size = resolved.stat().st_size
-        checksum = _sha256(resolved)
+        snapshot = resolved.stat()
+        size = snapshot.st_size
+        checksum = artifact_sha256(resolved)
         with connect(self.database_path) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            # Cleanup may have run while we hashed the file outside the write transaction.
+            try:
+                current = resolved.stat()
+            except OSError as exc:
+                raise ValueError("Artifact source is unavailable.") from exc
+            if current.st_ino != snapshot.st_ino or current.st_ctime_ns != snapshot.st_ctime_ns:
+                raise ValueError("Artifact source changed during registration.")
             conn.execute(
                 """
                 INSERT INTO api_artifacts
@@ -139,7 +148,9 @@ class SQLiteArtifactStore:
                 raise ArtifactNotFoundError("Artifact not found.")
             try:
                 path = self._checked_path(Path(str(row["storage_path"])))
-            except ValueError as exc:
+                if path.stat().st_size != row["size_bytes"] or artifact_sha256(path) != row["sha256"]:
+                    raise ArtifactNotFoundError("Artifact not found.")
+            except (OSError, ValueError) as exc:
                 raise ArtifactNotFoundError("Artifact not found.") from exc
             conn.execute(
                 "UPDATE api_artifacts SET last_downloaded_at = ? WHERE id = ?",

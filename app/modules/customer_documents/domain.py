@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from enum import StrEnum
 
 
@@ -110,6 +112,12 @@ class CustomerDocumentGroup:
     created_at: str
     updated_at: str
     files: tuple[CustomerDocumentFile, ...] = ()
+
+    @property
+    def edit_version(self) -> str:
+        # Text-only edits don't increment the attachment version and may share a timestamp.
+        metadata = asdict(replace(self, files=()))
+        return hashlib.sha256(json.dumps(metadata, sort_keys=True).encode()).hexdigest()
 
     @property
     def category_label(self) -> str:

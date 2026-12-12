@@ -130,6 +130,7 @@ def test_text_only_group_can_be_created_updated_and_summarized(document_env) -> 
             "language": "zh-CN",
         },
         actor="007",
+        expected_version=group.edit_version,
     )
     assert updated.title == "标签颜色与尺寸要求"
     assert service.summaries_for_customers([1, 99])[1].payload() == {
@@ -327,3 +328,38 @@ def test_database_commit_failure_compensates_promoted_files(tmp_path: Path) -> N
     finally:
         connection.close()
     assert not storage_root.exists() or not any(storage_root.rglob("*"))
+
+
+@pytest.mark.parametrize("append", [False, True])
+@pytest.mark.parametrize("failure", ["exit", "commit_ack"])
+def test_customer_document_post_commit_errors_keep_the_published_file(document_env, append, failure) -> None:
+    normal, database_path, storage_root = document_env
+
+    class FailAfterCommit(SQLiteCustomerDocumentUnitOfWork):
+        def commit(self):
+            super().commit()
+            if failure == "commit_ack":
+                raise sqlite3.OperationalError("lost commit acknowledgement")
+
+        def __exit__(self, *args):
+            super().__exit__(*args)
+            if self._committed and failure == "exit":
+                raise sqlite3.OperationalError("post-commit close failure")
+
+    service = CustomerDocumentService(
+        lambda: FailAfterCommit(database_path, connection_factory=_connect), CustomerDocumentFileStore(storage_root),
+    )
+    meta = {"category": "label", "title": "客户标签"}
+    if append:
+        group = normal.create(1, meta, files=(_upload("a.txt", b"approved", "text/plain"),), actor="A")
+    files = (_upload("b.txt", b"second", "text/plain"), _upload("c.txt", b"third", "text/plain"))
+    with pytest.raises(sqlite3.OperationalError):
+        if append:
+            service.add_version(1, group.id, files, actor="B")
+        else:
+            service.create(1, meta, files=files, actor="B")
+    saved = normal.list_for_customer(1)[0]
+    assert saved.current_version == (2 if append else 1)
+    assert [normal.file_payload(1, file.id, actor="A").path.read_bytes() for file in saved.current_files] == [
+        b"second", b"third",
+    ]

@@ -179,7 +179,7 @@ def sales_contract_from_form(
         "customer_signature_date": _text(form.get("customer_signature_date") or form.get("supplier_signature_date")),
         "delivery_address": _text(form.get("delivery_address")),
         "payment_terms": _text(form.get("payment_terms")) or DEFAULT_SALES_PAYMENT_TERMS,
-        "price_note": _text(form.get("price_note")) or DEFAULT_SALES_PRICE_NOTE,
+        "price_note": _text(form.get("price_note")) or ("" if source_controlled else DEFAULT_SALES_PRICE_NOTE),
         "quality_terms": _text(form.get("quality_terms")) or DEFAULT_SALES_QUALITY_TERMS,
         "remark": _text(form.get("remark")),
         "items": [],

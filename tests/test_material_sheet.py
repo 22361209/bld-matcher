@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import date
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Barrier
 import unittest
 from unittest.mock import patch
 
@@ -11,6 +13,7 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.chart import BarChart, Reference
 
 from app import material_sheet as sheets
+from tests.test_costing_import import write_fixture
 
 
 class MaterialSheetTest(unittest.TestCase):
@@ -89,6 +92,55 @@ class MaterialSheetTest(unittest.TestCase):
                 book.save(self.plan)
                 with self.assertRaisesRegex(ValueError, f"生产计划第 2 行.*{expected}"):
                     sheets.read_plan(self.plan)
+
+    def test_invalid_plan_rows_cannot_disappear_or_offset_other_requirements(self):
+        for code, quantity, coordinate in (
+            ("=8000+57", 200, "A4"), (None, 200, "A4"), ("#N/A", 200, "A4"), ("=8000+57", "=200", "A4"),
+            ("8057", "=200", "C4"), ("8057", -100, "C4"), ("8057", "NaN", "C4"),
+            ("8057", "Infinity", "C4"), ("8057", True, "C4"),
+        ):
+            with self.subTest(code=code, quantity=quantity), closing(Workbook()) as book:
+                sheet = book.worksheets[0]
+                sheet.append(sheets.PLAN_HEADERS)
+                sheet.append(["8057", "", 100])
+                sheet.append([])
+                sheet.append([code, "", quantity])
+                book.save(self.plan)
+                with self.assertRaisesRegex(ValueError, coordinate):
+                    sheets.read_plan(self.plan)
+        with closing(Workbook()) as book:
+            sheet = book.worksheets[0]
+            sheet.append(sheets.PLAN_HEADERS)
+            sheet.append([])
+            sheet.append(["=8000+57", "", "=2*100"])
+            write_fixture(self.plan, book, {sheet.title: {"A3": 8057, "C3": 200}})
+        _, plans = sheets.read_plan(self.plan)
+        self.assertEqual([(row["model"], row["qty"]) for row in plans], [("8057", 200)])
+
+    def test_concurrent_exports_publish_complete_different_files_and_remove_staging_on_failure(self):
+        self._write_materials(self._row("8057"))
+        data = sheets.read_materials(self.materials)
+        outputs = self.root / "out"
+        ready = Barrier(2, timeout=5)
+        write = sheets.write_output
+
+        def together(*args):
+            ready.wait()
+            return write(*args)
+
+        def generate(qty):
+            return sheets.generate_material_sheet_from_rows(data, "同名", [dict(model="8057", qty=qty)], outputs)
+
+        with patch.object(sheets, "write_output", together), ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(generate, (100, 200)))
+        for path, summary in results:
+            with closing(load_workbook(path, data_only=True)) as book:
+                self.assertEqual(book["总汇总"]["B2"].value, summary["total_qty"])
+        with patch.object(sheets, "write_output", side_effect=OSError), self.assertRaises(OSError):
+            generate(300)
+        with self.assertRaisesRegex(ValueError, "超出计算范围"):
+            generate(1e308)
+        self.assertEqual({p.name for p in outputs.iterdir()}, {"同名料单.xlsx", "同名料单_2.xlsx"})
 
     def test_sync_preserves_incomplete_or_invalid_rows_but_reader_reports_invalid_numbers(self):
         self._write_materials(

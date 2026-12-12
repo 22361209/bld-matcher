@@ -185,6 +185,28 @@ class CostingWeightSourceTest(unittest.TestCase):
             self.assertEqual(current["scrap_credit"], "0")
         self.assertEqual((a["items"][0]["quantity"], b["items"][0]["quantity"]), ("2", "3"))
 
+    def test_shared_tube_code_change_clears_only_the_peers_obsolete_catalog_weight(self):
+        def tube(code, weight):
+            return stamp(kind="tube", product_code=code, source_id=code, gross_weight=weight,
+                         net_weight=None, scrap_weight=None, pieces=None)
+
+        row = dict(name="焊接管", product_code="KE7001", mode="weight", unit_price="10", pair_kind="shared",
+                   weight_source=tube("KE7001", "0.5"))
+        left = self.service.create(sheet(create_pair=True, items=[row]), actor="qa")
+        right_id = left["pair"]["peer_id"]
+        changed = dict(left["items"][0], product_code="KE7002", weight_source=tube("KE7002", "1.5"))
+        left = self.update(left, items=[changed])
+        right = self.service.get(right_id)
+        self.assertTrue(left["peer_missing_weight"])
+        self.assertEqual(left["calculated_cost"], "15")
+        self.assertEqual((right["status"], right["calculated_cost"], right["minimum_tax_price"]), ("draft", None, None))
+        self.assertIsNone(right["items"][0]["weight"])
+        self.assertIsNone(right["items"][0]["weight_source"])
+        self.update(right, items=[dict(right["items"][0], weight="0.75")])
+        left = self.service.get(left["id"])
+        self.update(left, items=[dict(left["items"][0], product_code="KE7001", weight_source=tube("KE7001", "0.5"))])
+        self.assertEqual(self.service.get(right_id)["items"][0]["weight"], "0.75")
+
     def test_sync_preserves_sources_and_rejects_inconsistent_new_financial_fields(self):
         r = self.service.create(sheet(create_pair=True), actor="qa")
         self.update(r, scrap_credit_override="0")

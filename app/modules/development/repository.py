@@ -102,6 +102,31 @@ class SQLiteDevelopmentRepository:
             args.extend(branch_ids)
         self.connection.execute(sql, args)
 
+    def invalidate_for_target(self, project_id, target_type, target_id):
+        targets = [(target_type, target_id)]
+        if target_type == "document":
+            targets = self.connection.execute(
+                "SELECT target_type, target_id FROM development_document_links WHERE project_id=? AND document_id=?",
+                (project_id, target_id),
+            ).fetchall()
+        branches, tasks = set(), set()
+        for kind, identifier in targets:
+            if kind == "project":
+                self.invalidate_confirmations(project_id)
+                return
+            if kind == "branch":
+                branches.add(identifier)
+            elif kind == "task":
+                tasks.add(identifier)
+            elif kind == "operation":
+                operation = self.get("operations", identifier)
+                if operation and operation["project_id"] == project_id:
+                    tasks.add(operation["task_id"])
+        if tasks:
+            branches.update(row["branch_id"] for row in self.rows("components", project_id=project_id)
+                            if not row["archived"] and row["task_id"] in tasks)
+        self.invalidate_confirmations(project_id, sorted(branches))
+
     def delete_legacy_project(self, project_id):
         for kind in ("document_links", "document_revisions", "documents", "operations",
                      "components", "tasks", "branches"):

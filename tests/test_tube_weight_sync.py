@@ -15,6 +15,8 @@ from app.modules.business_sync.infrastructure import BusinessSyncRepository
 from app.modules.costing.service import CostingService
 from app.modules.development.repository import SQLiteDevelopmentUnitOfWork
 from app.modules.development.service import DevelopmentService
+from app.modules.tubes.repository import TubeUnitOfWork
+from app.modules.tubes.service import TubeService
 
 
 class TubeWeightSyncTest(unittest.TestCase):
@@ -75,6 +77,28 @@ class TubeWeightSyncTest(unittest.TestCase):
         self.apply(package)
         row = self.target_row()
         self.assertEqual((row["weight_mode"], row["weight_length_mm"], row["weight_kg"]), ("manual", None, .2345))
+
+    def test_import_flattens_local_aliases_and_never_uses_an_intermediate_manual_weight(self):
+        local = TubeService(lambda: TubeUnitOfWork(self.target))
+        self.seed(self.target, code="KEY", weight_mode="manual", weight_kg=.5)
+        self.seed(self.target, borrowed_from="KEY")
+        self.seed(code="KEY", weight_mode="manual", weight_kg=.5, borrowed_from="ROOT")
+        self.assertEqual(local.costing_candidates("KE-TEST")[0]["gross_weight"], "0.5")
+        self.apply(self.export())
+        self.assertEqual(local.costing_candidates("KE-TEST"), [])
+        self.seed(code="ROOT", weight_mode="manual", weight_kg=1.5)
+        self.apply(self.export())
+        self.assertEqual(self.target_row()["borrowed_from"], "ROOT")
+        choice, = local.costing_candidates("KE-TEST")
+        self.assertEqual((choice["source_code"], choice["gross_weight"]), ("ROOT", "1.5"))
+
+    def test_import_cannot_close_a_cycle_through_a_local_only_tube(self):
+        self.seed(self.target, borrowed_from="NEW")
+        self.seed(code="NEW", borrowed_from="KE-TEST")
+        with self.assertRaisesRegex(ValueError, "循环"):
+            self.apply(self.export())
+        with connect(self.target) as conn:
+            self.assertIsNone(conn.execute("SELECT 1 FROM tube_items WHERE code='NEW'").fetchone())
 
     def test_auto_and_manual_rows_roundtrip_in_v14_and_auto_cache_is_recomputed(self):
         self.seed(weight_kg=999)

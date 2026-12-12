@@ -245,8 +245,8 @@ class DomainPageModuleTest(unittest.TestCase):
                 ("buyer_name", "BLD"),
                 ("supplier_name", "Service Supplier"),
                 ("product_code[]", "K-CONTRACT-001"),
-                ("oe_no[]", "manual"),
-                ("product_name[]", "manual"),
+                ("oe_no[]", ""),
+                ("product_name[]", ""),
                 ("models[]", "manual"),
                 ("quantity[]", "2"),
                 ("unit_price[]", "10"),
@@ -258,6 +258,7 @@ class DomainPageModuleTest(unittest.TestCase):
         self.assertTrue(output.is_file())
         self.assertEqual(pdf.contract["items"][0]["oe_no"], "OE-CONTRACT-001")
         self.assertEqual(pdf.contract["items"][0]["product_name"], "Contract Part")
+        self.assertEqual(pdf.contract["items"][0]["models"], "manual")
 
         failed_form = MultiDict(form)
         failed_form.setlist("contract_no", ["CT-SERVICE-FAIL"])

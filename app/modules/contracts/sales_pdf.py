@@ -101,6 +101,10 @@ def generate_sales_contract_pdf(contract: dict[str, Any], output_path: Path) -> 
         ]
     ]
     for index, item in enumerate(contract["items"], start=1):
+        price = _unit_price(item["unit_price"])
+        mixed = contract.get("price_basis") == "mixed"
+        if mixed:
+            price += "\n" + {"tax": "含税", "net": "不含税"}[item["price_kind"]]
         table_data.append(
             [
                 _p(index, styles["table_center"]),
@@ -110,7 +114,7 @@ def generate_sales_contract_pdf(contract: dict[str, Any], output_path: Path) -> 
                 _p(item["product_name"], styles["table"]),
                 _p(item.get("models", ""), styles["table"]),
                 _p(_quantity(item["quantity"]), styles["table_right"]),
-                _p(_unit_price(item["unit_price"]), styles["table_right"]),
+                _p(price, styles["table_center" if mixed else "table_right"]),
                 _p(_money(item["amount"]), styles["table_right"]),
                 _p(item["note"], styles["table"]),
                 _p(item["delivery_date"], styles["table"]),

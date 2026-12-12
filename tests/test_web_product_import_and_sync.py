@@ -57,32 +57,37 @@ class TestWebProductImportAndSync(WebAppTestBase):
             self.assertTrue(manifest["media"]["material_drawings"])
             self.assertEqual(manifest["media"]["files"]["material_drawings"], 1)
 
-            preview = self.client.post(
-                "/business-data-sync/preview",
-                data={"package": (io.BytesIO(package_bytes), "web-material-sync.tar.gz")},
-                content_type="multipart/form-data",
-            )
-            preview_html = preview.get_data(as_text=True)
-            self.assertEqual(preview.status_code, 200)
-            self.assertIn("物料图纸 1 个", preview_html)
-            self.assertIn('name="include_material_drawings"', preview_html)
-            package_path = re.search(r'name="package_path" value="([^"]+)"', preview_html)
-            preview_token = re.search(r'name="preview_token" value="([^"]+)"', preview_html)
-            self.assertIsNotNone(package_path)
-            self.assertIsNotNone(preview_token)
+            def preview_and_apply(*, edit_after_preview=False):
+                preview = self.client.post(
+                    "/business-data-sync/preview",
+                    data={"package": (io.BytesIO(package_bytes), "web-material-sync.tar.gz")},
+                    content_type="multipart/form-data",
+                )
+                preview_html = preview.get_data(as_text=True)
+                self.assertEqual(preview.status_code, 200)
+                self.assertIn("物料图纸 1 个", preview_html)
+                self.assertIn('name="include_material_drawings"', preview_html)
+                package_path = re.search(r'name="package_path" value="([^"]+)"', preview_html)
+                preview_token = re.search(r'name="preview_token" value="([^"]+)"', preview_html)
+                self.assertIsNotNone(package_path)
+                self.assertIsNotNone(preview_token)
+                if edit_after_preview:
+                    drawing.write_bytes(b"local replacement")
+                applied = self.client.post(
+                    "/business-data-sync/apply",
+                    data={
+                        "package_path": package_path.group(1),
+                        "preview_token": preview_token.group(1),
+                        "include_material_drawings": "1",
+                    },
+                    follow_redirects=True,
+                )
+                self.assertEqual(applied.status_code, 200)
+                return applied.get_data(as_text=True)
 
-            drawing.write_bytes(b"local replacement")
-            applied = self.client.post(
-                "/business-data-sync/apply",
-                data={
-                    "package_path": package_path.group(1),
-                    "preview_token": preview_token.group(1),
-                    "include_material_drawings": "1",
-                },
-                follow_redirects=True,
-            )
-            self.assertEqual(applied.status_code, 200)
-            self.assertIn("业务数据导入完成", applied.get_data(as_text=True))
+            self.assertIn("预览后数据包或本机数据已变化", preview_and_apply(edit_after_preview=True))
+            self.assertEqual(drawing.read_bytes(), b"local replacement")
+            self.assertIn("业务数据导入完成", preview_and_apply())
             self.assertEqual(drawing.read_bytes(), b"%PDF-1.4\nweb material drawing\n")
         finally:
             drawing.unlink(missing_ok=True)

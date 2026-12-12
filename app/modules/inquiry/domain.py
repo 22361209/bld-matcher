@@ -278,7 +278,7 @@ def attach_product_details(summary: dict, catalog: ProductCatalog) -> dict:
         if row.get("product") or not row.get("bld_no") or " / " in str(row.get("bld_no") or ""):
             rows.append(row)
             continue
-        product_row = catalog.by_bld.get(normalize_code(row.get("bld_no")))
+        product_row = catalog.bld_row(row.get("bld_no"))
         if product_row:
             row = dict(row)
             row["product"] = product_payload(product_row)
@@ -485,7 +485,7 @@ def _add_quick_candidate(
     hit_label: str,
 ) -> None:
     bld_no = compact_text(row.get("BLD NO."))
-    bld_key = normalize_code(bld_no)
+    bld_key = bld_no.upper()
     if not bld_key:
         return
     existing = candidates.get(bld_key)
@@ -548,7 +548,7 @@ def quick_candidate_matches(catalog: ProductCatalog, query: str) -> list[QuickCa
             elif key in code_key:
                 _add_quick_candidate(candidates, query=query, row=row, score=82, reason=partial_reason, match_type=match_type, hit_code=code, hit_label=hit_label)
     for source_key, manual_bld in catalog.manual_map.items():
-        row = catalog.by_bld.get(normalize_code(manual_bld))
+        row = catalog.bld_row(manual_bld)
         if not row:
             continue
         if key == source_key:
@@ -573,7 +573,7 @@ def quick_candidate_matches(catalog: ProductCatalog, query: str) -> list[QuickCa
             )
     return sorted(
         candidates.values(),
-        key=lambda candidate: (-candidate.match.score, normalize_code(candidate.match.bld_no)),
+        key=lambda candidate: (-candidate.match.score, candidate.match.bld_no.upper() != query.strip().upper(), normalize_code(candidate.match.bld_no)),
     )[:QUICK_SEARCH_LIMIT]
 
 

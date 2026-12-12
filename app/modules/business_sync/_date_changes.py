@@ -5,6 +5,7 @@ from collections.abc import Collection
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from app.matcher import compact_text
 from app.modules.products.repository import SQLiteProductRepository
 from app.modules.quotes.repository import SQLiteQuoteRepository
 
@@ -13,6 +14,47 @@ from ._schema import DATASETS, DATE_DATASETS, DELETION_PERMISSIONS
 
 DateRange = tuple[str, str]
 Selection = dict[str, set[str]]
+
+
+def product_key(value: object) -> str:
+    return compact_text(value).upper()
+
+
+def check_product_identities(connection: sqlite3.Connection, payload: dict, date_changes: dict | None) -> None:
+    if "products" not in payload:
+        return
+    # A different spelling may also own files or customer references. Never choose a winner.
+    names: dict[str, str] = {}
+    for (code,) in connection.execute("SELECT bld_no FROM products"):
+        previous = names.setdefault(product_key(code), code)
+        if previous != code:
+            raise ValueError(f"本机产品编号 {previous} 与 {code} 重复，请先核对产品目录。")
+    incoming = [str(row["bld_no"]) for row in payload["products"]
+                if date_changes or row.get("active") not in (0, False, "0")]
+    if date_changes:
+        incoming.extend(row["identity"] for row in date_changes["deletions"] if row["dataset"] == "products")
+    for code in incoming:
+        previous = names.setdefault(product_key(code), code)
+        if previous != code:
+            raise ValueError(f"产品编号 {previous} 与 {code} 仅大小写或空格不同，请核对后统一编号再同步。")
+
+
+def local_deletions(connection: sqlite3.Connection, payload: dict) -> dict[str, dict[str, str]]:
+    """Only date packages carry a comparable source change time."""
+    result: dict[str, dict[str, str]] = {}
+    for dataset in DELETION_PERMISSIONS.keys() & payload.keys():
+        identity = DATASETS[dataset][1]
+        normalize = product_key if dataset == "products" else str
+        incoming = {normalize(row[identity]): str(row[identity]) for row in payload[dataset]}
+        deleted: dict[str, str] = {}
+        for key, timestamp in connection.execute(
+            "SELECT identity, changed_at FROM business_date_changes WHERE dataset=? AND deleted=1", (dataset,)
+        ):
+            code = incoming.get(normalize(key))
+            if code is not None:
+                deleted[code] = max(timestamp, deleted.get(code, ""))
+        result[dataset] = deleted
+    return result
 
 
 def date_bounds(date_range: DateRange) -> tuple[str, str]:
@@ -128,7 +170,7 @@ def apply_deletions(
         if row is None:
             continue
         if dataset == "products":
-            products.delete(row["id"], actor=actor)
+            products.delete(row["id"], actor=actor, archive_drawing=False)
         elif (record := quotes.delete(row["id"])) is not None:
             quotes.audit("业务同步删除报价记录", record, actor=actor)
         counts[dataset] = counts.get(dataset, 0) + 1

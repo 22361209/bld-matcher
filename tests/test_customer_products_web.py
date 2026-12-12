@@ -389,13 +389,14 @@ class CustomerProductRouteTest(unittest.TestCase):
         with patch.object(products_web, "get_customer_product_service", return_value=service):
             response = app.test_client().post(
                 "/customers/1/products/7/drawings/customer/current",
-                data={"version_no": "1"},
+                data={"version_no": "1", "file_id": "11"},
                 headers={"X-Requested-With": "fetch"},
             )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.get_json(), {"ok": True, "version_no": 1})
         args, kwargs = calls[0]
         self.assertEqual(args, (1, 7, "customer", "1"))
+        self.assertEqual(kwargs["expected_file_id"], "11")
         self.assertEqual(kwargs["actor"], "tester")
 
     def test_set_current_version_validation_error_returns_json_400(self) -> None:

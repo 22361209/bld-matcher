@@ -1,7 +1,7 @@
 """Read the scrap evidence already attached to a cost sheet, without repricing it."""
 from __future__ import annotations
 
-from .import_values import number
+from .import_values import number, saved_key
 
 
 def _mapping(value):
@@ -36,7 +36,7 @@ def scrap_detail(source_info):
         })
     known = sum(piece["amount"] is not None for piece in pieces)
     return {
-        "model": _mapping(pivot.get("raw")).get("A"),
+        "model": saved_key(pivot, "A"),
         "original_credit": _cell(pivot, "F"), "original_theory": _cell(pivot, "K"),
         "pieces": pieces, "missing_amounts": len(pieces) - known,
         "known_total": number(source.get("scrap_known_total")) if known else None,

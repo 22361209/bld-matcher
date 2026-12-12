@@ -56,3 +56,4 @@ ADR 用于记录难以撤销或会影响多个领域的决定。新增框架、�
 - [ADR 0055 目录访问权限和报价处理规则](0055-catalog-access-and-quote-rules.md)
 - [ADR 0056 账号授权与网页登录有效期](0056-access-management-and-web-sessions.md)
 - [ADR 0057 报价写入和客户归属的一致性](0057-quote-write-consistency.md)
+- [ADR 0058 预览确认与同步文件归属](0058-preview-files-and-sync.md)

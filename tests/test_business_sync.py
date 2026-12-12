@@ -151,6 +151,42 @@ class BusinessSyncServiceTest(unittest.TestCase):
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM tube_items WHERE code = 'SYNC-TUBE'").fetchone()[0], 1)
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM material_items WHERE sync_id = 'material-sync-id'").fetchone()[0], 1)
 
+    def test_customer_and_quote_export_share_one_snapshot_during_rename(self) -> None:
+        with connect(self.source) as source:
+            self._seed(source)
+            source.execute("UPDATE quote_records SET customer_id=(SELECT id FROM customers LIMIT 1)")
+        read_columns = package_archive.columns
+
+        def rename_between_reads(connection, table):
+            if table == "quote_records":
+                with connect(self.source) as writer:
+                    writer.execute("UPDATE customers SET name='改名客户'")
+                    writer.execute("UPDATE quote_records SET customer_name='改名客户'")
+            return read_columns(connection, table)
+
+        repository = BusinessSyncRepository(self.source)
+        with patch.object(package_archive, "columns", side_effect=rename_between_reads):
+            package = repository.export(output_path=self.root / "rename.tar.gz", selected=("customers", "quotes"), actor="test")
+        _, payload = repository.read(package)
+        self.assertEqual(payload["customers"][0]["name"], "同步客户")
+        self.assertEqual(payload["quotes"][0]["customer_name"], "同步客户")
+        self.assertEqual(BusinessSyncRepository(self.target).preview(package)["unresolved_customers"], [])
+
+    def test_product_identity_collision_is_blocked_in_package_and_against_local_catalog(self) -> None:
+        package = self._package()
+        target = BusinessSyncRepository(self.target)
+        with connect(self.target) as connection:
+            connection.execute("INSERT INTO products(bld_no,price_cny,created_at,updated_at) VALUES ('sync-product',100,'2020','2020')")
+        with self.assertRaisesRegex(ValueError, "sync-product.*SYNC-PRODUCT|SYNC-PRODUCT.*sync-product"):
+            target.preview(package)
+        with connect(self.target) as connection:
+            self.assertEqual([tuple(r) for r in connection.execute("SELECT bld_no,price_cny FROM products")],
+                             [("sync-product", 100)])
+        with connect(self.source) as connection:
+            connection.execute("INSERT INTO products(bld_no,created_at,updated_at) VALUES ('sync-product','2020','2020')")
+        with self.assertRaisesRegex(ValueError, "重复编号"):
+            BusinessSyncRepository(self.source).export(output_path=self.root / "duplicates.tar.gz", selected=("products",), actor="test")
+
     def test_customer_owner_is_device_local_and_not_overwritten_by_sync(self) -> None:
         with connect(self.source) as connection:
             connection.execute(
@@ -1200,6 +1236,112 @@ class BusinessSyncServiceTest(unittest.TestCase):
             ]
         self.assertEqual(reference, "data_product_images/LOCAL-ROLLBACK.webp")
 
+    def test_product_image_import_rejects_local_slot_and_fallback_collisions(self) -> None:
+        src, dst = self.root / "source-images", self.root / "target-images"
+        src.mkdir()
+        dst.mkdir()
+        image = "K1220A_B_1.webp"
+        (src / image).write_bytes(self._webp_bytes("#ff0000"))
+        original = self._webp_bytes("#0000ff")
+        (dst / image).write_bytes(original)
+        with connect(self.source) as connection:
+            self._seed(connection)
+            connection.execute("UPDATE products SET bld_no='K1220A/B', image_path=?", ("data_product_images/" + image,))
+        package = BusinessSyncRepository(self.source, image_dir=src).export(
+            output_path=self.root / "images.tar.gz", selected=("products",), include_images=True, actor="test")
+        target = BusinessSyncRepository(self.target, image_dir=dst)
+        for code, ref in (("K1220A_B", ""), ("OTHER", "data_product_images/" + image.lower())):
+            with self.subTest(code=code):
+                with connect(self.target) as connection:
+                    connection.execute("DELETE FROM products")
+                    connection.execute("INSERT INTO products(bld_no,image_path_3,created_at,updated_at) VALUES (?,?, '2020','2020')", (code, ref))
+                preview = target.preview(package)
+                with self.assertRaisesRegex(ValueError, "图片.*(占用|冲突)"):
+                    target.apply(package, backup_path=self.root / "backup.sqlite3", actor="test",
+                                 expected_token=str(preview["token"]), selected_conflicts={}, include_images=True)
+                self.assertEqual((dst / image).read_bytes(), original)
+                with connect(self.target) as connection:
+                    self.assertEqual([r[0] for r in connection.execute("SELECT bld_no FROM products")], [code])
+                if not ref:
+                    # The drawing fallback would also expose a sibling product's PDF without any media import.
+                    with self.assertRaisesRegex(ValueError, "图纸.*冲突"):
+                        target.apply(package, backup_path=self.root / "without-images.sqlite3", actor="test",
+                                     expected_token=str(preview["token"]), selected_conflicts={})
+
+    def test_new_product_cannot_discover_another_products_image_through_legacy_fallback(self) -> None:
+        src, dst = self.root / "source-images", self.root / "target-images"
+        src.mkdir()
+        dst.mkdir()
+        old = dst / "K9866_2.webp"
+        existing_image = self._webp_bytes("#123456")
+        old.write_bytes(existing_image)
+        with connect(self.target) as target:
+            target.execute("""
+                INSERT INTO products (bld_no,image_path_2,created_at,updated_at)
+                VALUES ('K9866','data_product_images/K9866_2.webp',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)
+            """)
+        with connect(self.source) as source:
+            source.execute("INSERT INTO products (bld_no,created_at,updated_at) VALUES ('K9866_2',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)")
+        remote = BusinessSyncRepository(self.source, image_dir=src)
+        local = BusinessSyncRepository(self.target, image_dir=dst)
+        package = remote.export(output_path=self.root / "empty.tar.gz", selected=("products",), actor="test")
+        with self.assertRaisesRegex(ValueError, "图片"):
+            local.preview(package)
+        (src / "K9866_2_1.webp").write_bytes(self._webp_bytes("#654321"))
+        package = remote.export(output_path=self.root / "images.tar.gz", selected=("products",),
+                                include_images=True, actor="test")
+        preview = local.preview(package)
+        self.assertTrue(preview["images_required"])
+        for include in (False, True):
+            def apply():
+                local.apply(package, backup_path=self.root / "backup.sqlite3", actor="test",
+                            expected_token=str(preview["token"]), selected_conflicts={}, include_images=include)
+
+            if not include:
+                with self.assertRaisesRegex(ValueError, "图片"):
+                    apply()
+                with connect(self.target) as target:
+                    self.assertFalse(target.execute("SELECT 1 FROM products WHERE bld_no='K9866_2'").fetchone())
+            else:
+                apply()
+                with connect(self.target) as target:
+                    ref = target.execute("SELECT image_path FROM products WHERE bld_no='K9866_2'").fetchone()
+                    self.assertEqual(ref[0], "data_product_images/K9866_2_1.webp")
+            self.assertEqual(old.read_bytes(), existing_image)
+
+    def test_date_package_skips_images_for_a_product_kept_deleted_until_explicit_restore(self) -> None:
+        from datetime import date
+
+        src, dst = self.root / "source-images", self.root / "target-images"
+        src.mkdir()
+        dst.mkdir()
+        name = "SYNC-PRODUCT_1.webp"
+        (src / name).write_bytes(self._webp_bytes())
+        with connect(self.source) as connection:
+            self._seed(connection)
+        today = date.today().isoformat()
+        package = BusinessSyncRepository(self.source, image_dir=src).export(
+            output_path=self.root / "dated.tar.gz", selected=("products",), include_images=True,
+            date_range=(today, today), actor="test")
+        with connect(self.target) as connection:
+            self._seed(connection)
+            connection.execute("DELETE FROM products")
+        target = BusinessSyncRepository(self.target, image_dir=dst)
+        preview = target.preview(package)
+        target.apply(package, backup_path=self.root / "before.sqlite3", actor="test",
+                     expected_token=str(preview["token"]), selected_conflicts={}, include_images=True)
+        self.assertFalse((dst / name).exists())
+        (dst / name).write_bytes(self._webp_bytes("#330000"))
+        with self.assertRaisesRegex(ValueError, "重新上传预览"):
+            target.apply(package, backup_path=self.root / "stale.sqlite3", actor="test",
+                         expected_token=str(preview["token"]), selected_conflicts={"products": {"SYNC-PRODUCT"}},
+                         include_images=True)
+        preview = target.preview(package)
+        target.apply(package, backup_path=self.root / "restore.sqlite3", actor="test",
+                     expected_token=str(preview["token"]), selected_conflicts={"products": {"SYNC-PRODUCT"}},
+                     include_images=True)
+        self.assertEqual((dst / name).read_bytes(), (src / name).read_bytes())
+
     def test_product_image_import_keeps_old_file_still_referenced_by_another_product(self) -> None:
         source_images = self.root / "source-images-shared"
         target_images = self.root / "target-images-shared"
@@ -1489,6 +1631,32 @@ class BusinessSyncServiceTest(unittest.TestCase):
                 actor="test",
             )
         self.assertFalse(package.exists())
+
+    def test_media_preview_tracks_only_affected_files_and_handles_portable_names(self) -> None:
+        source, target = self.root / "source-media", self.root / "target-media"
+        source.mkdir()
+        target.mkdir()
+        (source / "A.pdf").write_bytes(b"package")
+        with connect(self.source) as connection:
+            self._seed(connection)
+        package = BusinessSyncRepository(self.source, material_drawing_dir=source).export(
+            output_path=self.root / "media.tar.gz", selected=("materials",), include_material_drawings=True, actor="test")
+        repo = BusinessSyncRepository(self.target, material_drawing_dir=target)
+        initial = repo.preview(package)["token"]
+        (target / "OTHER.pdf").write_bytes(b"unrelated")
+        self.assertEqual(repo.preview(package)["token"], initial)
+        for content in (b"first", b"later"):
+            (target / "a.pdf").write_bytes(content)
+            with self.assertRaisesRegex(ValueError, "重新上传预览"):
+                repo.apply(package, backup_path=self.root / "backup.sqlite3", actor="test",
+                           expected_token=str(initial), selected_conflicts={}, include_material_drawings=True)
+            self.assertEqual((target / "a.pdf").read_bytes(), content)
+            refreshed = repo.preview(package)
+            self.assertEqual(refreshed["existing_drawings"]["material_drawings"], ["a.pdf"])
+            initial = refreshed["token"]
+        repo.apply(package, backup_path=self.root / "backup.sqlite3", actor="test",
+                   expected_token=str(initial), selected_conflicts={}, include_material_drawings=True)
+        self.assertEqual((target / "a.pdf").read_bytes(), b"package")
 
     def test_material_drawings_follow_materials_export_preview_and_explicit_import(self) -> None:
         source_material_drawings = self.root / "source-material-drawings"
@@ -1896,12 +2064,11 @@ class BusinessSyncServiceTest(unittest.TestCase):
             self.target,
             material_drawing_dir=target_material_drawings,
         )
-        preview = repository.preview(package)
-
         with patch.dict(
             media_transaction.copy_requested_media.__globals__,
             {"normalized_media_target": lambda _relative: "same"},
         ):
+            preview = repository.preview(package)
             repository.apply(
                 package,
                 backup_path=self.root / "portable-target-backup.sqlite3",

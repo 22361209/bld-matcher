@@ -12,6 +12,7 @@ import xlrd
 import xlwt
 from openpyxl import Workbook, load_workbook
 
+from tests.test_web_inquiry_headerless import FormFields
 from tests.web_app_test_base import WebAppTestBase
 
 
@@ -83,6 +84,7 @@ class TestInquiryQuotePrices(WebAppTestBase):
             self.assertNotIn('id="inquiry-quote-prices"', result.get_data(as_text=True))
         else:
             self.assertIn('id="inquiry-quote-prices"', result.get_data(as_text=True))
+            selection["preview_rows"] = FormFields(result.text).forms["/match/write-quotes"]["preview_rows"]
         return {**selection, "customer_name": "报价确认客户", "price_mode": "tax"}
 
     def write(self, form, *, choices=None, status=200):

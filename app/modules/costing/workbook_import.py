@@ -15,7 +15,7 @@ from zipfile import BadZipFile, ZipFile
 from openpyxl import load_workbook
 
 from .import_formulas import parse_cost_item
-from .import_references import attach_totals, read_pivot, read_references, scrap_by_code
+from .import_references import REFERENCE_SHEETS, attach_totals, read_pivot, read_references, scrap_by_code
 from .import_values import WorkbookImportError, WorkbookValues, text
 
 
@@ -106,7 +106,7 @@ def parse_cost_workbook(path: Path) -> dict:
             cells = values.raw[sheet][row - 1]
             if not any(value is not None for value in cells):
                 continue
-            code = text(values.cell(sheet, f"A{row}")).upper()
+            code = values.identity(sheet, f"A{row}").upper()
             if not code:
                 warnings.append(f"{sheet} 第 {row} 行没有型号，未导入")
                 stats["rows_without_code"] += 1
@@ -170,7 +170,10 @@ def parse_cost_workbook(path: Path) -> dict:
         "skipped_subtotals": stats["skipped_subtotals"], "skipped_empty_slots": stats["skipped_empty_slots"],
         "rows_without_code": stats["rows_without_code"], "empty_records": stats["empty_records"],
     }
-    return {"records": records, "warnings": warnings, "summary": summary, "references": references}
+    # An absent worksheet is not a request to clear the local reference table.
+    supplied = {key: rows for key, rows in references.items()
+                if REFERENCE_SHEETS[key] in values.raw and (key != "rates" or rows)}
+    return {"records": records, "warnings": warnings, "summary": summary, "references": supplied}
 
 
 __all__ = ["parse_cost_workbook", "WorkbookImportError"]

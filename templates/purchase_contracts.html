@@ -64,13 +64,14 @@
               </thead>
               <tbody>
                 {% for contract in contract_outputs %}
+                  {% set pdf_url = url_for('download_contract_history', name=download_name(contract.path)) %}
                   <tr>
                     <td>{{ contract.kind }}</td>
                     <td>{{ contract.party or "-" }}</td>
-                    <td><a href="{{ url_for('download', name=download_name(contract.path)) }}">{{ contract.name }}</a></td>
+                    <td><a href="{{ pdf_url }}">{{ contract.name }}</a></td>
                     <td>{{ contract.operator }}</td>
                     <td>{{ contract.updated_at }}</td>
-                    <td><a href="{{ url_for('download', name=download_name(contract.path)) }}">下载</a></td>
+                    <td><a href="{{ pdf_url }}">下载</a></td>
                   </tr>
                 {% endfor %}
               </tbody>
@@ -184,6 +185,7 @@
                       <td><input name="quantity[]" value="{{ row.quantity }}" inputmode="decimal" {% if loop.first %}required{% endif %}></td>
                       <td>
                         <input name="unit_price[]" value="{{ row.unit_price }}" inputmode="decimal" {% if is_sales and contract_draft.source_quote_no %}readonly{% endif %} {% if loop.first %}required{% endif %}>
+                        {% if contract_draft.price_basis == "mixed" %}<small>{{ "含税" if row.price_kind == "tax" else "不含税" }}</small>{% endif %}
                         {% if row.get("original_unit_price") %}<small>原价 {{ row.original_unit_price }}</small>{% endif %}
                       </td>
                       <td class="purchase-amount-cell" data-purchase-amount></td>

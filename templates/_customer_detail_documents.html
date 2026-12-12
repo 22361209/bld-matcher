@@ -25,6 +25,7 @@
                   <summary>编辑说明</summary>
                   <form class="customer-document-form compact" action="{{ url_for('update_customer_document', customer_id=customer.id, group_id=group.id) }}" method="post">
                     {{ csrf_field() }}
+                    <input type="hidden" name="version" value="{{ group.edit_version }}" data-versioned-edit>
                     <label><span>分类</span><select name="category" required>{% for option in document_categories %}<option value="{{ option.value }}" {% if group.category == option.value %}selected{% endif %}>{{ option.label }}</option>{% endfor %}</select></label>
                     <label><span>标题</span><input name="title" value="{{ group.title }}" required maxlength="120"></label>
                     <label><span>语言</span><input name="language" value="{{ group.language }}" maxlength="32"></label>

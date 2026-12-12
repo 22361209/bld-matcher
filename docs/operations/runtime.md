@@ -83,6 +83,10 @@ BLD_IDEMPOTENCY_RETENTION_HOURS
 
 一般上传和输出继续分别由 `BLD_UPLOAD_RETENTION_DAYS`、`BLD_OUTPUT_RETENTION_DAYS` 管理，默认 30 天。`BLD_INQUIRY_*` 仅覆盖询价上传（`inquiry-*`）、询价 Excel（`reYYMMDD-*`）和询价图纸压缩包（`drawings-*`）；`BLD_MATERIAL_*` 覆盖材料上传（`material-plan-*`、`material-data-*`）和生成料单（`*料单.xlsx`、`*料单_2.xlsx` 等重复生成文件）；`BLD_CONTRACT_OUTPUT_RETENTION_DAYS` 覆盖用户输出目录下的采购合同与销售合同。上述专项变量设为 `0` 表示长期保留，NAS 默认使用此值。API v1 artifact 的时效独立由 `BLD_ARTIFACT_RETENTION_HOURS` 管理，仍维持其 Key 所有权隔离。
 
+保留期先看合同目录，再看输出文件名。即使合同编号以 `reYYMMDD-` 等询价前缀开头也按合同配置处理。生成清理计划时记录文件身份、大小和修改信息。执行前重新核对，并保护计划生成后新增的有效下载引用。过期下载记录对应的内容已改变时，不能仅凭该记录删除文件。
+
+业务同步的 `*.sqlite3` 和同名 `*.sqlite3.media/` 为一套备份。媒体复制可能保留多年前的修改时间，清理必须等数据库和配套文件全部到期。顶层备份目录同样按整套判断。计划生成后成员变更时跳过整套，缺少对应数据库的媒体目录留待人工核对。恢复时需同时核对数据库、图纸、图片、缩略图和开发文件。
+
 清理器只处理受控 `uploads/`、`outputs/` 和备份目录。未过期 artifact 引用的输出文件受保护。默认命令始终是 dry-run；不要把 `--apply` 加入未经审查的日常 shell alias。
 
 客户标贴、包装、出库单及 PI/PL/CI 等资料位于 `data/customer_files/`，不属于运行清理器范围并长期保留。数据库记录与文件版本必须成套备份；恢复时不能只恢复 SQLite 或只恢复资料目录。

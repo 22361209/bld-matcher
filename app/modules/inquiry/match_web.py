@@ -15,6 +15,7 @@ from app.helpers import (
     user_upload_path,
 )
 from app.matcher import split_codes
+from app.modules.inquiry.quote_prices import preview_values
 from app.modules.inquiry.factory import get_inquiry_service
 from app.modules.inquiry.domain import InquiryValidationError
 from app.modules.inquiry.web_helpers import (
@@ -46,6 +47,7 @@ def _option_view(option: dict) -> dict:
 
 def _enrich_result_rows(summary: dict) -> dict:
     """Prepare ordered inquiry numbers and selectable BLD options for display."""
+    summary["preview_rows"] = preview_values(summary.get("rows", []), prices=can("view_catalog_prices"))
     for row in summary.get("rows", []):
         if not can("view_catalog_prices"):
             row.pop("price_cny", None)

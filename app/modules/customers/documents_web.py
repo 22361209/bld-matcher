@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import logging
 
-from flask import flash, redirect, request, send_file, url_for
+from flask import flash, jsonify, redirect, request, send_file, url_for
 
 from app.modules.customer_documents.domain import CustomerDocumentValidationError
 from app.modules.customer_documents.factory import get_customer_document_service
-from app.security import actor_name, permission_required
+from app.security import actor_name, permission_required, wants_json_response
 
 
 logger = logging.getLogger(__name__)
@@ -54,11 +54,22 @@ def register(app) -> None:
                 group_id,
                 request.form,
                 actor=actor_name(),
+                expected_version=request.form.get("version", ""),
             )
+        except CustomerDocumentValidationError as exc:
+            if wants_json_response():
+                status = 409 if exc.code == "customer_document.conflict" else 400
+                return jsonify({"ok": False, "error": exc.message}), status
+            _failed("更新客户资料", customer_id, exc)
         except Exception as exc:
+            if wants_json_response():
+                logger.exception("Customer document update failed", extra={"customer_id": customer_id})
+                return jsonify({"ok": False, "error": "更新客户资料失败，请稍后重试。"}), 500
             _failed("更新客户资料", customer_id, exc)
         else:
             flash("客户资料说明已更新。", "success")
+            if wants_json_response():
+                return jsonify({"ok": True})
         return redirect(_documents_url(customer_id))
 
     @app.post("/customers/<int:customer_id>/documents/<int:group_id>/versions")

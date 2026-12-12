@@ -34,6 +34,7 @@ class TubeRepository:
                       COALESCE(source.tube_type, item.tube_type) AS tube_type
                FROM tube_items AS item
                LEFT JOIN tube_items AS source ON source.code = item.borrowed_from AND source.active = 1
+                   AND COALESCE(source.borrowed_from, '') = ''
                WHERE item.code = ? COLLATE NOCASE AND item.active = 1
                ORDER BY item.code""", (code.strip(),),
         )

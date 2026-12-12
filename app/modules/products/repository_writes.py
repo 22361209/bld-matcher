@@ -3,10 +3,18 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
+from app.drawings import check_drawing_ownership, drawing_storage_name, product_drawing_path
+from app.helpers import clear_product_image_caches
+from app.matcher import compact_text
 from app.modules.products.persistence import rename_bld_no as rename_persisted_bld_no
 from app.modules.products.persistence import upsert_product, validate_bld_rename
 from app.platform.clock import now_text
 from app.platform.record_revision import revision_time
+from app.product_media import (
+    PRODUCT_IMAGE_DATA_PREFIX, PRODUCT_IMAGE_DIR, archive_product_images, check_discovered_image_ownership,
+    check_image_ownership, image_slot_field, product_image_storage_name,
+)
+from app.product_media_transaction import ProductMediaTransaction
 
 from .domain import ProductRecord
 from .repository_context import ProductRepositoryContext
@@ -15,6 +23,7 @@ from .repository_media_transactions import ProductRenameMediaTransaction
 
 class ProductWriteRepositoryMixin(ProductRepositoryContext):
     _rename_media_transaction: ProductRenameMediaTransaction | None
+    media_transaction: ProductMediaTransaction
 
     def rename_bld_no(
         self,
@@ -31,6 +40,13 @@ class ProductWriteRepositoryMixin(ProductRepositoryContext):
         old_row, new = validate_bld_rename(self.connection, old_bld_no, new_bld_no)
         old = old_row["bld_no"]
 
+        source = product_drawing_path(old_row)
+        check_drawing_ownership(self.connection, old, drawing_storage_name(new), source.name if source else drawing_storage_name(old))
+        for slot in range(1, 6):
+            reference = str(old_row[image_slot_field(slot)] or "")
+            if reference.startswith(PRODUCT_IMAGE_DATA_PREFIX):
+                path = Path(reference)
+                check_image_ownership(self.connection, old, slot, path, Path(product_image_storage_name(new, path.suffix, slot)))
         self.backup_database(backup_path)
         transaction = ProductRenameMediaTransaction(old, new, old_row)
         self._rename_media_transaction = transaction
@@ -43,6 +59,8 @@ class ProductWriteRepositoryMixin(ProductRepositoryContext):
                 actor,
                 commit=False,
             )
+            check_discovered_image_ownership(self.connection, {new}, PRODUCT_IMAGE_DIR)
+            clear_product_image_caches()
         except Exception:
             transaction.rollback()
             self._rename_media_transaction = None
@@ -70,6 +88,18 @@ class ProductWriteRepositoryMixin(ProductRepositoryContext):
         actor: str,
         preserve_blank_price: bool = False,
     ) -> ProductRecord:
+        self.begin_media_write()
+        code = compact_text(data.get("bld_no"))
+        current = self.get_by_bld(code) if code else None
+        creating = bool(code) and current is None
+        if creating:
+            check_drawing_ownership(self.connection, code, drawing_storage_name(code))
+        reference = compact_text(data.get("image_path"))
+        if reference.startswith(PRODUCT_IMAGE_DATA_PREFIX) and (not current or reference != current.image_path):
+            name = reference.removeprefix(PRODUCT_IMAGE_DATA_PREFIX)
+            if not name or Path(name).name != name or "\\" in name:
+                raise ValueError("产品图片引用路径无效，请重新上传图片。")
+            check_image_ownership(self.connection, code, 1, Path(name))
         upsert_product(
             self.connection,
             dict(data),
@@ -81,6 +111,8 @@ class ProductWriteRepositoryMixin(ProductRepositoryContext):
         product = self.get_by_bld(str(data.get("bld_no") or ""))
         if product is None:
             raise RuntimeError("Saved product could not be reloaded.")
+        if creating:
+            check_discovered_image_ownership(self.connection, {product.bld_no}, PRODUCT_IMAGE_DIR)
         return product
 
     def deactivate(self, product_id: int, *, actor: str) -> ProductRecord | None:
@@ -101,10 +133,17 @@ class ProductWriteRepositoryMixin(ProductRepositoryContext):
         )
         return self.get(product_id)
 
-    def delete(self, product_id: int, *, actor: str) -> ProductRecord | None:
+    def delete(self, product_id: int, *, actor: str, archive_drawing: bool = True) -> ProductRecord | None:
+        self.begin_media_write()
         product = self.get(product_id)
         if product is None:
             return None
+        # Date-package imports compensate files with their own explicitly supplied media roots.
+        if archive_drawing:
+            archive_product_images(self.connection, product.bld_no, self.media_transaction)
+            clear_product_image_caches()
+            if product_drawing_path(product.web_payload()):
+                self.delete_drawing(product_id, actor=actor)
         alias_count = int(
             self.connection.execute(
                 "SELECT COUNT(*) FROM aliases WHERE bld_no = ? AND active = 1",

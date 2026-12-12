@@ -485,28 +485,34 @@ class CustomerProductService:
         version_no: object,
         *,
         actor: str,
+        expected_file_id: str | None = None,
     ) -> CustomerProduct:
         cleaned_kind = clean_kind(kind)
         version_text = str(version_no or "").strip()
         # 长度上限防超长数字串：isdigit 为 True 后 int() 会因超过解释器位数上限抛原生 ValueError。
-        if len(version_text) > 10 or not version_text.isdigit():
+        if len(version_text) > 10 or not version_text.isdecimal():
             raise CustomerProductValidationError(
                 "customer_drawing.invalid_version", "版本号不正确。", field="version_no"
             )
         target_version = int(version_text)
         with self.unit_of_work_factory() as unit_of_work:
+            product = unit_of_work.repository.lock_product_for_write(customer_id, product_id)
             customer = unit_of_work.repository.customer_identity(customer_id)
-            product = unit_of_work.repository.get_product(customer_id, product_id)
             if customer is None or product is None:
                 raise CustomerProductValidationError("customer_product.not_found", "客户商品不存在。")
-            slot = unit_of_work.repository.get_slot(customer_id, product.id, cleaned_kind)
-            if slot is None or not slot.files:
+            slot = product.slot(cleaned_kind)
+            if slot is None or slot.customer_id != customer_id or not slot.files:
                 raise CustomerProductValidationError(
                     "customer_drawing.slot_empty", "该图纸位还没有任何版本。", field="version_no"
                 )
-            if target_version not in {item.version_no for item in slot.files}:
+            target = next((item for item in slot.files if item.version_no == target_version), None)
+            if target is None:
                 raise CustomerProductValidationError(
                     "customer_drawing.version_not_found", "指定版本不存在。", field="version_no"
+                )
+            if expected_file_id is not None and expected_file_id != str(target.id):
+                raise CustomerProductValidationError(
+                    "customer_drawing.version_conflict", "所选文件与商品图纸不符，请重新打开图纸。", field="file_id"
                 )
             if slot.current_version != target_version:
                 changed = unit_of_work.repository.set_current_version(

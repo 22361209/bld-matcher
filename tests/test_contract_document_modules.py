@@ -125,6 +125,21 @@ class ContractDocumentModuleTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "第 2 行单价最多保留 4 位小数"):
                     parse(form)
 
+    def test_contract_rejects_ambiguous_comma_decimals_for_quantity_and_price(self) -> None:
+        for form, parse in (
+            (purchase_form(), form_parser.purchase_contract_from_form),
+            (sales_form(), form_parser.sales_contract_from_form),
+        ):
+            form["quantity[]"] = "1,000"
+            form["unit_price[]"] = "1,234.56"
+            self.assertEqual(parse(form)["total_amount"], Decimal("1234560"))
+            for field in ("quantity[]", "unit_price[]"):
+                for invalid in ("12,50", "1,2,5", "1,234.5,6", "1,,000", ",100", "1e1,2"):
+                    with self.subTest(field=field, invalid=invalid), self.assertRaisesRegex(ValueError, "千分位"):
+                        bad = form.copy()
+                        bad[field] = invalid
+                        parse(bad)
+
     def test_uppercase_zero_between_sections_and_before_fen(self) -> None:
         for amount, expected in (
             ("0.01", "零元壹分"),

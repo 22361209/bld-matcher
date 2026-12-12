@@ -143,8 +143,9 @@ function initSheet(form) {
     }
   });
 
-  form.addEventListener("submit", (event) => {
-    if (save.disabled) { event.preventDefault(); return; }
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (save.disabled) return;
     const rows = Array.from(body.rows, row => Object.fromEntries(
       Array.from(row.querySelectorAll("[data-field]"), control => [
         control.dataset.field, control.disabled ? "" : control.value.trim(),
@@ -152,15 +153,33 @@ function initSheet(form) {
     ));
     const encoded = JSON.stringify(rows);
     if (rows.length > maxRows || [...encoded].length > Number(form.dataset.maxRowsChars)) {
-      event.preventDefault();
       feedback.textContent = rows.length > maxRows ? `请将零件缩减到 ${maxRows} 行以内再保存。` : "明细过长，请缩减填写内容后再保存。";
       return;
     }
     form.elements.rows.value = encoded;
-    dirty = false;
+    const payload = new URLSearchParams(new FormData(form));
     save.disabled = true;
+    form.inert = true;
     form.setAttribute("aria-busy", "true");
     feedback.textContent = "正在保存…";
+    try {
+      const response = await fetch(form.action, {
+        method: "POST", mode: "same-origin", headers: {Accept: "application/json"}, body: payload,
+      });
+      const result = await response.json();
+      if (response.ok && result.ok && result.url) {
+        dirty = false;
+        window.location.assign(result.url);
+        return;
+      }
+      feedback.textContent = result.error || "未能保存，请核对填写内容。";
+    } catch {
+      dirty = true;
+      feedback.textContent = "未能确认保存结果，请先核对已保存的开发表。";
+    }
+    form.inert = false;
+    form.removeAttribute("aria-busy");
+    save.disabled = false;
   });
 
   window.addEventListener("beforeunload", (event) => {
@@ -168,6 +187,7 @@ function initSheet(form) {
   });
   window.addEventListener("pageshow", () => {
     if (form.hasAttribute("aria-busy")) {
+      form.inert = false;
       form.removeAttribute("aria-busy");
       save.disabled = false;
       feedback.textContent = "";

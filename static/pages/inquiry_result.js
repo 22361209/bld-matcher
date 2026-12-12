@@ -1,7 +1,7 @@
 import { setupInquiryEdits } from "./inquiry_result_edits.js?v=20261212-1";
 import { setupDataGridControls } from "../components/data_grid_controls.js?v=20261122-1";
 import { setupQuoteFieldComboboxes } from "../components/quote_comboboxes.js?v=20260728-1";
-import { setupInquiryAdjustments } from "./inquiry_result_adjustments.js?v=20261212-1";
+import { setupInquiryAdjustments } from "./inquiry_result_adjustments.js?v=20261213-2";
 import { setupInquiryDownloads } from "./inquiry_result_downloads.js?v=20261212-1";
 import { setupInquiryManualMapping } from "./inquiry_result_manual_mapping.js?v=20260808-1";
 import { setupInquiryResultOptions } from "./inquiry_result_options.js?v=20261212-1";

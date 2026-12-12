@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Mapping
 
+from app.output_files import publish_workbook, staged_workbook
 from app.platform.artifacts import ArtifactRecord, SQLiteArtifactStore
 
 from .domain import (
@@ -160,13 +161,12 @@ class InquiryService:
         source_path = (
             self.engine.internal_upload_path("numbers.xlsx", prefix="numbers") if export else None
         )
-        summary, source_path = self.engine.analyze_numbers(
-            numbers,
-            catalog,
-            options,
-            persistent_source_path=source_path,
-            output_path=output_path,
-        )
+        with staged_workbook(output_path) as staging:
+            summary, source_path = self.engine.analyze_numbers(
+                numbers, catalog, options, persistent_source_path=source_path, output_path=staging,
+            )
+            if staging and output_path:
+                output_path = publish_workbook(staging, output_path)
         artifact = None
         if output_path is not None:
             detail = (
@@ -223,14 +223,17 @@ class InquiryService:
         cleanup = self.engine.sanitize(source_path)
         processing_source = cleanup.path
         try:
-            summary = self.engine.analyze_workbook(
-                processing_source,
-                output_path or (self.engine.internal_output_dir / "__analysis.xlsx"),
-                catalog,
-                match_column=match_column,
-                write_output=export,
-                options=options,
-            )
+            with staged_workbook(output_path) as staging:
+                summary = self.engine.analyze_workbook(
+                    processing_source,
+                    staging or (self.engine.internal_output_dir / "__analysis.xlsx"),
+                    catalog,
+                    match_column=match_column,
+                    write_output=export,
+                    options=options,
+                )
+                if staging and output_path:
+                    output_path = publish_workbook(staging, output_path)
         except InquiryValidationError:
             raise
         except Exception as exc:

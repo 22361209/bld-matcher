@@ -18,11 +18,12 @@ from app.product_image_processing import (
 from app.product_media import (
     IMAGE_SLOT_FIELDS,
     image_slot_field,
+    image_slot_owners,
     product_image_storage_candidates,
     product_image_storage_name,
 )
 
-from ._media_transaction import atomic_copy, normalized_media_target, safe_media_target
+from ._media_transaction import atomic_copy, media_digests, normalized_media_target, safe_media_target
 
 
 PRODUCT_IMAGE_SLOTS_FIELD = "product_image_slots"
@@ -244,16 +245,20 @@ def _existing_image_name(row: sqlite3.Row, field: str, slot: int, image_dir: Pat
     return None
 
 
-def _referenced_image_names(connection: sqlite3.Connection, image_dir: Path) -> set[str]:
-    fields = ", ".join(IMAGE_SLOT_FIELDS)
-    rows = connection.execute(f"SELECT bld_no, {fields} FROM products").fetchall()
-    references: set[str] = set()
-    for row in rows:
-        for slot, field in enumerate(IMAGE_SLOT_FIELDS, start=1):
-            name = _existing_image_name(row, field, slot, image_dir)
-            if name:
-                references.add(name)
-    return references
+def product_image_state(connection: sqlite3.Connection, manifest: dict[str, object], image_dir: Path) -> dict:
+    targets: set[Path] = set()
+    for entry in product_image_entries(manifest):
+        code, slot = entry["bld_no"], entry["slot"]
+        names = {product_image_storage_name(code, PRODUCT_IMAGE_OUTPUT_SUFFIX, slot)}
+        row = connection.execute("SELECT * FROM products WHERE bld_no = ?", (code,)).fetchone()
+        if row is not None:
+            old_name = _existing_image_name(row, image_slot_field(slot), slot, image_dir)
+            if old_name:
+                names.add(old_name)
+        for name in names:
+            targets.add(Path(name))
+            targets.add(Path("thumbs") / f"{Path(name).stem}{PRODUCT_IMAGE_OUTPUT_SUFFIX}")
+    return media_digests(image_dir, targets)
 
 
 def apply_product_images(
@@ -265,6 +270,9 @@ def apply_product_images(
     changes: list[MediaChange],
 ) -> int:
     entries = product_image_entries(manifest)
+    if not entries:
+        return 0
+    owners = image_slot_owners(connection)
     image_dir.mkdir(parents=True, exist_ok=True)
     thumb_dir = image_dir / "thumbs"
     thumb_dir.mkdir(parents=True, exist_ok=True)
@@ -278,6 +286,8 @@ def apply_product_images(
         portable_name = normalized_media_target(Path(destination_name))
         identity = (bld_no, slot)
         existing = target_names.get(portable_name)
+        if owners.get(portable_name, set()) - {identity}:
+            raise ValueError(f"产品 {bld_no} 的图片文件名已被其他产品或图片位占用，请先核对图片归属。")
         if existing is not None and existing != identity:
             raise ValueError("业务数据包产品图片会写入重复的跨平台目标。")
         target_names[portable_name] = identity
@@ -336,13 +346,17 @@ def apply_product_images(
                     ),
                 )
 
-    final_references = _referenced_image_names(connection, image_dir)
-    for old_name in sorted(old_names - final_references):
+    final_references = image_slot_owners(connection)
+    reserved_thumbs = {Path(name).stem for name in final_references}
+    for old_name in sorted(old_names):
+        portable_name = normalized_media_target(Path(old_name))
+        if portable_name in final_references:
+            continue
         old_image = safe_media_target(image_dir, Path(old_name))
         old_thumb_name = f"{Path(old_name).stem}{PRODUCT_IMAGE_OUTPUT_SUFFIX}"
         old_thumb = safe_media_target(thumb_dir, Path(old_thumb_name))
         if old_image not in changed_targets and old_image.exists():
             _backup_target(old_image, Path(old_name), backup_root, changes, remove=True)
-        if old_thumb not in changed_targets and old_thumb.exists():
+        if Path(portable_name).stem not in reserved_thumbs and old_thumb not in changed_targets and old_thumb.exists():
             _backup_target(old_thumb, Path("thumbs", old_thumb_name), backup_root, changes, remove=True)
     return len(entries)

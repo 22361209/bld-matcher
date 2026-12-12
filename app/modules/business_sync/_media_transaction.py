@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import tarfile
@@ -14,6 +15,14 @@ from ._schema import MEDIA_DIRECTORIES
 
 PathCopy = Callable[[Path, Path], None]
 StreamCopy = Callable[[IO[bytes], Path], None]
+
+
+class CheckedManifest(dict[str, object]):
+    """Retain validated archive paths without adding fields to the portable manifest."""
+
+    def __init__(self, manifest: dict[str, object]) -> None:
+        super().__init__(manifest)
+        self.media_paths: dict[str, list[Path]] = {key: [] for key in MEDIA_DIRECTORIES}
 
 
 def media_relative_path(member_name: str, key: str) -> Path:
@@ -98,6 +107,32 @@ def safe_media_target(destination: Path, relative: Path) -> Path:
     return candidate
 
 
+def media_digests(destination: Path, targets: Iterable[Path]) -> dict[str, str | None]:
+    result: dict[str, str | None] = {}
+    for relative in set(targets):
+        path = safe_media_target(destination, relative)
+        if not path.exists():
+            result[relative.as_posix()] = None
+            continue
+        with path.open("rb") as source:
+            result[relative.as_posix()] = hashlib.file_digest(source, "sha256").hexdigest()
+    return result
+
+
+def archive_media_state(manifest: dict[str, object], destinations: dict[str, Path]) -> dict:
+    """Bind only local files the copy operation can actually replace, using its filename rules."""
+    if not destinations:
+        return {}
+    if not isinstance(manifest, CheckedManifest):
+        raise ValueError("请先核对数据包媒体清单。")
+    state = {}
+    for key, destination in destinations.items():
+        existing = existing_media_targets(destination, key)
+        targets = [existing.get(normalized_media_target(path), path) for path in manifest.media_paths[key]]
+        state[key] = media_digests(destination, targets)
+    return state
+
+
 def atomic_copy(source: Path, target: Path) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
@@ -106,6 +141,17 @@ def atomic_copy(source: Path, target: Path) -> None:
         os.replace(temporary, target)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def archive_media_files(paths: set[Path], root: Path, backup_root: Path,
+                        changes: list[tuple[Path, Path | None]]) -> None:
+    for relative in sorted(paths):
+        target = safe_media_target(root, relative)
+        if target.exists():
+            backup = safe_media_target(backup_root, relative)
+            atomic_copy(target, backup)
+            changes.append((target, backup))
+            target.unlink()
 
 
 def atomic_copy_stream(source: IO[bytes], target: Path) -> None:

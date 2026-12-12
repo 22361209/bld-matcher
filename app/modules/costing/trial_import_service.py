@@ -14,6 +14,7 @@ from threading import RLock
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
 from .domain import CostingConflict, CostingValidationError
+from .import_references import reference_changes, reference_digest
 from .service import CostingService
 from .trial_support import atomic_json
 
@@ -91,13 +92,16 @@ class TrialImportService:
                            for found in self.service.list(q=record["code"], page_size=200)["records"])}
         if existing:
             warnings.append("以下型号已有成本单，本次导入不会覆盖：" + "、".join(sorted(existing)))
-        preview = {**parsed, "records": normalized, "warnings": warnings, "blocked": bool(existing)}
+        references = self.references()
+        preview = {**parsed, "records": normalized, "warnings": warnings, "blocked": bool(existing),
+                   "reference_changes": reference_changes(references, parsed.get("references", {})),
+                   "reference_digest": reference_digest(references)}
         identifier = secrets.token_hex(16)
         atomic_json(self.preview_dir / f"{identifier}.json", {"owner": owner, "preview": preview})
         token = self.signer.dumps({"id": identifier, "owner": owner})
         return preview, token
 
-    def apply(self, token: str, *, owner: str, actor: str) -> dict:
+    def apply(self, token: str, *, owner: str, actor: str, replace_references: list[str] | None = None) -> dict:
         if not isinstance(token, str) or not token or len(token) > 4096:
             raise CostingValidationError("导入预览凭证无效，请重新上传核对。")
         try:
@@ -124,10 +128,19 @@ class TrialImportService:
                 preview = payload["preview"]
                 if preview.get("blocked"):
                     raise CostingConflict("导入含有重复型号，未写入任何数据。")
-                result = self.service.import_records(preview["records"], actor=actor,
-                                                     references=preview.get("references"))
-            except Exception:
-                logger.exception("Cost workbook import rolled back", extra={"preview_id": identifier})
+                if "reference_digest" not in preview:
+                    raise CostingConflict("旧预览缺少参考资料核对，请重新上传。")
+                conflicts = {row["key"] for row in preview["reference_changes"] if row["conflict"]}
+                selected = replace_references if replace_references is not None else []
+                if not isinstance(selected, list) or any(not isinstance(key, str) or key not in conflicts for key in selected):
+                    raise CostingValidationError("参考资料替换选择无效，请重新核对。")
+                references = {key: rows for key, rows in preview.get("references", {}).items()
+                              if key not in conflicts or key in selected}
+                result = self.service.import_records(preview["records"], actor=actor, references=references,
+                                                     expected_references=preview["reference_digest"])
+            except Exception as exc:
+                if not isinstance(exc, (CostingConflict, CostingValidationError)):
+                    logger.exception("Cost workbook import rolled back", extra={"preview_id": identifier})
                 applying.replace(path)
                 raise
             applying.unlink(missing_ok=True)

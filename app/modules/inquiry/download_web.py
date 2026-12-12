@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 from pathlib import Path
+from uuid import uuid4
 
 from flask import flash, jsonify, redirect, request, send_file, url_for
 
@@ -11,12 +12,11 @@ from app.helpers import (
     clean_original_filename,
     download_name,
     result_output_path,
-    unique_prefixed_path,
     user_file_label,
     user_output_dir,
 )
 from app.modules.inquiry.factory import get_inquiry_service
-from app.modules.inquiry.quote_prices import QuotePriceConflict, prepare_quote_rows
+from app.modules.inquiry.quote_prices import PreviewChanged, QuotePriceConflict, check_preview, prepare_quote_rows
 from app.modules.inquiry.web_helpers import (
     customer_code_column_from_request,
     adjustments_from_request,
@@ -96,8 +96,12 @@ def register(app) -> None:
                 header_rows=header_rows_from_request(upload_path),
                 write_output=True,
                 options=price_options,
+                customer_code_column=customer_code_column_from_request(),
                 adjustments=adjustments,
             )
+            if "preview_rows" in request.form:
+                check_preview(summary["rows"], request.form["preview_rows"], adjustments,
+                              prices=can("view_catalog_prices"), pasted=upload_path.name.startswith("inquiry-text-"))
             detail_prefix = f"手动选择 {match_columns_display(match_columns)} 列；" if match_columns else ""
             service.record_export(
                 original_filename,
@@ -117,6 +121,8 @@ def register(app) -> None:
                     raise
                 return attachment
             export_path.replace(output_path)
+        except PreviewChanged as exc:
+            return _export_error(str(exc), 409)
         except ValueError as exc:
             return _export_error(f"生成失败：{exc}")
         except Exception:
@@ -188,11 +194,14 @@ def register(app) -> None:
 
             rows_data, skipped = prepare_quote_rows(
                 export, adjustments, options, customer_name, quote_choices_from_request(),
+                preview=request.form.get("preview_rows", ""), pasted=upload_path.name.startswith("inquiry-text-"),
             )
             temporary_path.replace(output_path)
         except QuotePriceConflict as exc:
             if wants_json_response():
                 return jsonify(ok=False, error=str(exc), price_conflicts=exc.conflicts), 409
+            return _export_error(str(exc), 409)
+        except PreviewChanged as exc:
             return _export_error(str(exc), 409)
         except ValueError as exc:
             return _export_error(f"生成失败：{exc}")
@@ -269,10 +278,7 @@ def register(app) -> None:
         original_filename = request.form.get("original_filename") or upload_path.name
         safe_original = clean_original_filename(original_filename, fallback_suffix=upload_path.suffix)
         source_stem = Path(safe_original).stem or "inquiry"
-        zip_path = unique_prefixed_path(
-            user_output_dir(),
-            f"drawings-{datetime.now().strftime('%y%m%d')}-{user_file_label()}-{source_stem}.zip",
-        )
+        zip_path = user_output_dir() / uuid4().hex / f"drawings-{datetime.now():%y%m%d}-{user_file_label()}-{source_stem}.zip"
         try:
             adjustments = adjustments_from_request()
             if adjustments and not can("edit_customer_prices"):
@@ -282,9 +288,13 @@ def register(app) -> None:
                 user_output_dir() / "__drawing-match-preview.xlsx",
                 match_column=match_column_payload(match_columns),
                 header_rows=header_rows_from_request(upload_path),
-                write_output=False,
+                write_output=False, customer_code_column=customer_code_column_from_request(),
                 adjustments=adjustments,
             )
+            if "preview_rows" in request.form:
+                check_preview(summary["rows"], request.form["preview_rows"], adjustments,
+                              prices=can("view_catalog_prices"), pasted=upload_path.name.startswith("inquiry-text-"))
+            zip_path.parent.mkdir()
             detail_prefix = f"手动选择 {match_columns_display(match_columns)} 列；" if match_columns else ""
             service.package_drawings(
                 summary["rows"],
@@ -293,6 +303,8 @@ def register(app) -> None:
                 matched=summary["matched"],
                 actor=actor_name(),
             )
+        except PreviewChanged as exc:
+            return _export_error(str(exc), 409)
         except ValueError as exc:
             flash(f"图纸打包失败：{exc}", "error")
             return redirect(url_for("index"))

@@ -231,6 +231,25 @@ def test_invalid_codes_dates_numbers_rejected(setup):
         mutate(service, state, "update_project", {"planned_date": "2026-99-01"})
 
 
+def test_operation_edits_clear_only_confirmations_for_the_affected_task(setup):
+    service, _ = setup
+    state, left = with_component(service, complete=True)
+    state = mutate(service, state, "update_branch", left, {"production_ready": True, "actual_date": "2026-09-20"})
+    state = mutate(service, state, "confirm_branch", left)
+    state = mutate(service, state, "add_branch", {"code": "K8461RA", "side": "right"})
+    right = next(branch["id"] for branch in state["branches"] if branch["id"] != left)
+    state = mutate(service, state, "add_component", right, {"name": "右件"})
+    task = next(row["task_id"] for row in state["components"] if row["branch_id"] == right)
+    state = mutate(service, state, "add_operation", task, {"name": "右件组装", "sequence": 1})
+    state = mutate(service, state, "update_operation", state["operations"][0]["id"], {"name": "右件装配"})
+    branch = next(branch for branch in state["branches"] if branch["id"] == left)
+    assert (branch["confirmed_by"], branch["actual_date"], branch["status"]) == ("alice", "2026-09-20", "completed")
+    assert state["project"]["status"] == "partial_completed"
+    left_task = next(row["task_id"] for row in state["components"] if row["branch_id"] == left)
+    state = mutate(service, state, "add_operation", left_task, {"name": "左件组装", "sequence": 1})
+    assert not next(branch for branch in state["branches"] if branch["id"] == left)["confirmed_by"]
+
+
 def test_recorded_actual_date_is_kept_at_responsible_confirmation(setup):
     service, _ = setup
     state, branch_id = with_component(service, complete=True)

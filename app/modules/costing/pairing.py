@@ -159,6 +159,10 @@ def _apply_linked_edits(item: dict, prior: dict, target: dict, kind: str) -> Non
         for field in CODE_FIELDS:
             if prior["pair_kind"] != "shared" or text(item.get(field), field) != text(prior.get(field), field):
                 target[field] = item.get(field) or ""
+        source = target.get("weight_source")
+        if source and source["product_code"].casefold() != text(target.get("product_code"), "product_code").casefold():
+            # An old catalog weight is not a manual decision for the new product on this side.
+            target.update(weight_source=None, weight=None)
     _link(item, target, kind)
 
 

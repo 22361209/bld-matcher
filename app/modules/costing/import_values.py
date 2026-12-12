@@ -6,6 +6,7 @@ from datetime import date, datetime, time, timedelta
 from decimal import Decimal, DecimalException
 import re
 
+from openpyxl.cell.cell import ERROR_CODES
 from openpyxl.utils.cell import column_index_from_string, get_column_letter
 
 
@@ -31,6 +32,14 @@ def text(value: object) -> str:
     if isinstance(value, (date, datetime, time)):
         return value.isoformat()
     return str(value).strip()
+
+
+def saved_key(snapshot: dict, column: str) -> str:
+    raw, cached = snapshot.get("raw"), snapshot.get("cached")
+    value = raw.get(column) if isinstance(raw, dict) else None
+    if text(value).startswith("="):
+        value = cached.get(column) if isinstance(cached, dict) else None
+    return text(value)
 
 
 def decimal_value(value: object) -> Decimal | None:
@@ -98,6 +107,18 @@ class WorkbookValues:
                 for index, value in enumerate(values, 1) if value is not None
             }
         return {"sheet": sheet, "row": row, "raw": cells(self.raw), "cached": cells(self.cached)}
+
+    def identity(self, sheet: str, reference: str) -> str:
+        """Grouping keys must come from the saved result, never from an Excel expression."""
+        raw = self.cell(sheet, reference)
+        if not text(raw):
+            return ""
+        value = self.cell(sheet, reference, cached=True) if text(raw).startswith("=") else raw
+        key = text(value)
+        if (not key or key.startswith("=") or key.upper() in ERROR_CODES or isinstance(value, bool)
+                or not isinstance(value, (str, int, float))):
+            raise WorkbookImportError(f"{sheet}!{reference} 编码缺少有效结果，请核对并在 Excel 中重新计算、保存。")
+        return key
 
     def resolve(self, sheet: str, reference: str, stack: tuple = ()) -> Decimal:
         key = (sheet, reference.replace("$", "").upper())

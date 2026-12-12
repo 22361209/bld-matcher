@@ -43,6 +43,83 @@ class ProductMediaRollbackTests(WebAppTestBase):
             for path in (data / folder).rglob("*") if path.is_file()
         }
 
+    def test_delete_preserves_drawing_in_archive_instead_of_reusing_by_name(self):
+        from app.drawings import product_drawing_path
+
+        self.service.delete(self.original.id, actor="tester")
+        fresh = self.service.save({"bld_no": self.code}, actor="tester")
+        self.assertIsNone(product_drawing_path(fresh.web_payload()))
+        self.assertTrue(any("/archive/" in name and data == self.before[self.original.drawing_path]
+                            for name, data in self.files().items()))
+
+    def test_product_delete_rolls_media_back_with_failed_audit(self):
+        with patch("app.modules.products.repository.log_event", side_effect=RuntimeError("audit unavailable")):
+            with self.assertRaises(RuntimeError):
+                self.service.delete(self.original.id, actor="tester")
+        self.assert_unchanged()
+
+    def test_deleted_product_images_and_legacy_files_do_not_reappear_on_recreation(self):
+        from app.helpers import _data_product_image_name
+
+        legacy = self.root / "data" / "product_images" / f"{self.code}-3.png"
+        legacy.write_bytes(image("green").read())
+        self.assertEqual(_data_product_image_name(self.code, 3), legacy.name)
+        self.service.delete(self.original.id, actor="tester")
+        fresh = self.service.save({"bld_no": self.code}, actor="tester")
+        for slot in (1, 2, 3):
+            self.assertEqual(_data_product_image_name(fresh.bld_no, slot), "")
+        after = self.files()
+        archived = [data for path, data in after.items() if path.startswith(f"product_images/archive/{self.code}/")]
+        self.assertIn(image("green").read(), archived)
+        for slot in (1, 2):
+            name = f"{self.code}_{slot}.webp"
+            self.assertIn(self.before[f"product_images/{name}"], archived)
+            self.assertNotIn(f"product_images/thumbs/{name}", after)
+        self.assertFalse(any(name.endswith(".replaced") for name in after))
+
+    def test_empty_slots_on_new_or_renamed_products_cannot_pick_up_another_products_images(self):
+        target = self.code + "_2"
+        with self.assertRaisesRegex(ValueError, "图片归属"):
+            self.service.save({"bld_no": target}, actor="tester")
+        self.assertIsNone(self.service.find_by_bld(target))
+        old = self.service.save({"bld_no": "RENAME-EMPTY"}, actor="tester", image_files=[(2, image("green"))])
+        before = self.files()
+        with self.assertRaisesRegex(ValueError, "图片归属"):
+            self.service.rename_bld_no(old.bld_no, target, actor="tester", backup_path=self.root / "rename.sqlite3")
+        self.assertIsNone(self.service.find_by_bld(target))
+        self.assertEqual(self.service.get(old.id), old)
+        self.assertEqual(self.files(), before)
+
+    def test_explicit_image_path_cannot_reassign_another_product_slot(self):
+        with self.assertRaisesRegex(ValueError, "图片归属"):
+            self.service.save({"bld_no": "OTHER", "image_path": self.original.image_path_2}, actor="tester")
+        self.assertIsNone(self.service.find_by_bld("OTHER"))
+        self.assert_unchanged()
+
+    def test_deleting_product_preserves_images_and_thumbnails_still_owned_by_a_survivor(self):
+        other = self.service.save({"bld_no": "OLD-SHARED"}, actor="tester")
+        with self.web.connect(self.web.DB_PATH) as connection:
+            connection.execute("UPDATE products SET image_path=? WHERE id=?", (self.original.image_path_2, other.id))
+        self.service.delete(self.original.id, actor="tester")
+        after = self.files()
+        for folder in ("product_images", "product_images/thumbs"):
+            name = f"{folder}/{self.code}_2.webp"
+            self.assertEqual(after[name], self.before[name])
+            self.assertNotIn(f"{folder}/{self.code}_1.webp", after)
+
+    def test_media_name_collision_never_overwrites_another_product(self):
+        for kind in ("drawing", "image"):
+            code = f"KA/{kind}"
+            files = {"drawing_file": drawing("one")} if kind == "drawing" else {"image_files": [(1, image("red"))]}
+            self.service.save({"bld_no": code}, actor="tester", **files)
+            before = self.files()
+            other = code.replace("/", "_")
+            files = {"drawing_file": drawing("two")} if kind == "drawing" else {"image_files": [(1, image("blue"))]}
+            with self.assertRaisesRegex(ValueError, "冲突|占用"):
+                self.service.save({"bld_no": other}, actor="tester", **files)
+            self.assertEqual(before, self.files())
+            self.assertIsNone(self.service.find_by_bld(other))
+
     def replace_all(self):
         return self.service.save(
             {"bld_no": self.code, "item": "revised"},

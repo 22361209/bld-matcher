@@ -10,6 +10,7 @@ from app.database import connect
 from app.helpers import download_name, product_image_thumb_url, product_image_url, product_image_urls, product_item_display_lines
 from app.modules.admin.factory import get_admin_service
 from app.modules.admin.persistence import ensure_default_admin
+from app.modules.development.worksheet import MAX_WORKSHEET_FORM_BYTES
 from app.modules.products.factory import get_product_service
 from app.platform.api_errors import ApiError, error_response
 from app.platform.logging_config import configure_logging
@@ -23,6 +24,8 @@ from app.security import ROLE_LABELS, can, can_any, csrf_field, safe_referrer, v
 # 同步类数据包（产品数据同步、业务数据同步）上传走更大的限额。
 LARGE_UPLOAD_ENDPOINTS = {"preview_product_data_package", "preview_business_data_sync"}
 PRODUCT_IMAGE_UPLOAD_ENDPOINTS = {"save_product"}
+INQUIRY_RESULT_ENDPOINTS = {"download_match_result", "download_match_column_result", "write_match_quotes", "download_match_drawings"}
+WORKSHEET_ENDPOINTS = {"development_create_sheet", "development_update_sheet"}
 
 
 def _upload_limit_mb(endpoint: str | None) -> int:
@@ -68,6 +71,12 @@ def create_app() -> Flask:
 
     @web_app.before_request
     def load_current_user():
+        if request.endpoint in WORKSHEET_ENDPOINTS:
+            # Set before CSRF reads request.form, scoped to the two sheet endpoints.
+            request.max_form_memory_size = MAX_WORKSHEET_FORM_BYTES
+        elif request.endpoint in INQUIRY_RESULT_ENDPOINTS:
+            # The result form includes one preview value per source row, within the existing request limit.
+            request.max_form_memory_size = MAX_UPLOAD_MB * 1024 * 1024
         if PRODUCT_IMAGE_MIGRATION_MARKER.exists() and request.endpoint != "health_live":
             message = "产品图片正在升级，请稍后刷新页面。"
             if is_machine_api_path() or wants_json_response():
@@ -121,6 +130,11 @@ def create_app() -> Flask:
 
     @web_app.errorhandler(RequestEntityTooLarge)
     def upload_too_large(_error):
+        if request.endpoint in WORKSHEET_ENDPOINTS:
+            message = "开发表内容过长，请缩减明细或备注后再保存。"
+            if wants_json_response():
+                return jsonify(ok=False, error=message), 413
+            return Response(message + "请返回上一页核对原表。", status=413, mimetype="text/plain")
         limit_mb = _upload_limit_mb(request.endpoint)
         if request.path.startswith("/api/v1"):
             return error_response(

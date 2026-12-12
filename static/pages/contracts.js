@@ -1,8 +1,13 @@
 const maxCents = 99_999_999_999_999_999n;
 const powerOfTen = (places) => 10n ** BigInt(places);
+const invalidGrouping = text => text.includes(",") && !/^\+?\d{1,3}(?:,\d{3})+(?:\.\d*)?(?:e[+-]?\d+)?$/i.test(text);
+const decimalError = (text, fallback) => invalidGrouping(text.trim())
+  ? "逗号只能用于千分位，小数请用英文句点，例如 1,234.56。"
+  : fallback;
 
 // Parse the entered decimal directly. A binary float can move a half cent below the rounding threshold.
 const parseDecimal = (text) => {
+  if (invalidGrouping(text)) return null;
   const match = /^\+?(\d+(?:\.\d*)?|\.\d+)(?:e([+-]?\d+))?$/i.exec(text.replaceAll(",", ""));
   if (!match) return null;
   const [whole, fraction = ""] = match[1].split(".");
@@ -95,8 +100,8 @@ export function contractPreview(entries, currency = "CNY") {
     const count = parseDecimal(quantity.trim());
     const price = parseDecimal(unitPrice.trim());
     const line = { amount: "", unitPrice, priceError: "", quantityError: "" };
-    if (quantity.trim() && !count?.units) line.quantityError = "数量须为大于 0 的有效数字。";
-    if (unitPrice.trim() && !price) line.priceError = "单价须为非负的有效数字。";
+    if (quantity.trim() && !count?.units) line.quantityError = decimalError(quantity, "数量须为大于 0 的有效数字。");
+    if (unitPrice.trim() && !price) line.priceError = decimalError(unitPrice, "单价须为非负的有效数字。");
     if (price) {
       if (price.scale > 4) line.priceError = "单价最多保留 4 位小数。";
       else line.unitPrice = formatDecimal(price);
@@ -190,6 +195,7 @@ export function setupContractProductLookup(body, { isSalesContract, syncRows }) 
       state.code = code(input);
       for (const [selector, field] of fields) {
         const target = row.querySelector(selector);
+        if (target.value.trim()) state.edited.add(target);
         if (!state.edited.has(target)) target.value = product[field] || "";
       }
       const price = row.querySelector('[name="unit_price[]"]');

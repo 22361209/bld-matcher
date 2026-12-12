@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
+from unittest.mock import patch
 
 from app.database import connect
 from app.migrations import MIGRATIONS
@@ -194,6 +195,80 @@ class RuntimeGovernanceTest(unittest.TestCase):
         self.assertNotIn(old_contract_output.resolve(), plan.files["outputs"])
         self.assertIn(old_non_scoped_upload.resolve(), plan.files["uploads"])
         self.assertIn(old_non_scoped_output.resolve(), plan.files["outputs"])
+
+    def test_replacement_during_plan_build_and_expired_artifact_reuse(self):
+        from app.platform.artifacts import SQLiteArtifactStore
+
+        outputs = self.root.resolve() / "outputs"
+        outputs.mkdir()
+        stale = outputs / "report.xlsx"
+        stale.write_bytes(b"old")
+        old = (datetime.now() - timedelta(days=130)).timestamp()
+        os.utime(stale, (old, old))
+        reused = outputs / "re261212-manual.xlsx"
+        reused.write_bytes(b"abc")
+        SQLiteArtifactStore(self.database_path, (outputs,)).register(
+            reused, owner_id="test", ttl=-timedelta(days=1),
+        )
+        reused.write_bytes(b"xyz")
+        service = RuntimeRetentionService(
+            self.database_path, upload_root=self.root / "uploads", output_root=outputs,
+            backup_roots=(self.root / "backups",), settings=RuntimeSettings(output_retention_days=5),
+        )
+
+        def replace_while_scanning(*args):
+            fresh = outputs / "fresh"
+            fresh.write_bytes(b"new")
+            fresh.replace(stale)
+            return {}
+
+        with patch("app.platform.retention._expired_backup_sets", side_effect=replace_while_scanning):
+            plan = service.build_plan()
+        self.assertEqual(service.apply(plan)["removed_files"], 0)
+        self.assertEqual(stale.read_bytes(), b"new")
+        self.assertEqual(reused.read_bytes(), b"xyz")
+
+    def test_cleanup_keeps_backup_sets_contracts_and_replaced_files(self):
+        from app.platform.artifacts import SQLiteArtifactStore, ArtifactNotFoundError
+
+        backups = self.root.resolve() / "local-backups"
+        outputs = self.root.resolve() / "outputs"
+        retention = RuntimeRetentionService(
+            self.database_path, upload_root=self.root / "uploads", output_root=outputs,
+            backup_roots=(backups,), settings=RuntimeSettings(inquiry_output_retention_days=5),
+        )
+        old = (datetime.now() - timedelta(days=75)).timestamp()
+        database = backups / "before-business-sync-sample.sqlite3"
+        media = backups / (database.name + ".media") / "material_drawings" / "old.pdf"
+        contract = outputs / "u2-test" / "销售合同" / "sample" / "re261212-example.pdf"
+        first, second, third = (outputs / f"sample-{i}.xlsx" for i in range(3))
+        for path in (media, contract, first, second, third):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"old")
+            os.utime(path, (old, old))
+        database.write_bytes(b"recent")
+        plan = retention.build_plan()
+        self.assertNotIn(media, plan.files["backups"])
+        self.assertNotIn(contract, plan.files["outputs"])
+        self.assertEqual(set(plan.files["outputs"]), {first, second, third})
+        first.write_bytes(b"new")
+        os.utime(first, (old, old))
+        store = SQLiteArtifactStore(self.database_path, (outputs,))
+        registered = store.register(second, owner_id="test")
+        retention.apply(plan)
+        self.assertEqual(first.read_bytes(), b"new")
+        self.assertTrue(second.is_file())
+        self.assertFalse(third.exists())
+        second.write_bytes(b"bad")
+        with self.assertRaises(ArtifactNotFoundError):
+            store.get(registered.id, owner_id="test")
+        future = datetime.now() + timedelta(days=80)
+        expired = retention.build_plan(now=future)
+        self.assertEqual(set(expired.files["backups"]), {media, database})
+        media.write_bytes(b"changed")
+        retention.apply(expired)
+        self.assertTrue(database.exists())
+        self.assertTrue(media.exists())
 
     def test_historical_database_fixture_matrix_upgrades_without_data_loss(self) -> None:
         expected_migrations = {migration_id for migration_id, _migration in MIGRATIONS}

@@ -245,9 +245,7 @@ class DevelopmentService(DevelopmentCopyMixin, DevelopmentGridMixin):
             if values.get("supplier_id"):
                 require_record(repo, "suppliers", values["supplier_id"])
             repo.update("tasks", task_id, {**values, "updated_at": now_text()})
-            branch_ids = [row["branch_id"] for row in repo.rows("components", project_id=project_id)
-                          if row["task_id"] == task_id and not row["archived"]]
-            repo.invalidate_confirmations(project_id, branch_ids)
+            repo.invalidate_for_target(project_id, "task", task_id)
         return self.detail(project_id)
 
     def add_operation(self, project_id, task_id, data, *, expected_version, actor):
@@ -255,7 +253,7 @@ class DevelopmentService(DevelopmentCopyMixin, DevelopmentGridMixin):
         with self._mutation(project_id, expected_version=expected_version, actor=actor, action="新增开发工序") as repo:
             require_record(repo, "tasks", task_id, project_id)
             repo.insert("operations", new_record({**values, "project_id": project_id, "task_id": task_id}, actor=actor))
-            repo.invalidate_confirmations(project_id)
+            repo.invalidate_for_target(project_id, "task", task_id)
         return self.detail(project_id)
 
     def update_operation(self, project_id, operation_id, data, *, expected_version, actor):
@@ -263,7 +261,7 @@ class DevelopmentService(DevelopmentCopyMixin, DevelopmentGridMixin):
             current = require_record(repo, "operations", operation_id, project_id)
             repo.update("operations", operation_id, {**clean_fields("operation", dict(data), current=current),
                                                        "updated_at": now_text()})
-            repo.invalidate_confirmations(project_id)
+            repo.invalidate_for_target(project_id, "task", current["task_id"])
         return self.detail(project_id)
 
     def confirm_branch(self, project_id, branch_id, *, expected_version, actor):

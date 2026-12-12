@@ -267,6 +267,11 @@ def save_user(
                 """,
                 params,
             )
+            if before["username"] != username:
+                connection.execute(
+                    "UPDATE customers SET owner_username=?, updated_at=? WHERE owner_username=?",
+                    (username, timestamp, before["username"]),
+                )
             changes = [
                 f"{label}: {before[field]} -> {params[field]}"
                 for field, label in {

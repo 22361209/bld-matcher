@@ -9,8 +9,8 @@ from PIL import Image, UnidentifiedImageError
 from werkzeug.datastructures import FileStorage
 
 from .config import PRODUCT_IMAGE_ARCHIVE_DIR, PRODUCT_IMAGE_DATA_PREFIX, PRODUCT_IMAGE_DIR, PRODUCT_IMAGE_THUMB_DIR
-from .media_names import IMAGE_SLOT_FIELDS, IMAGE_SUFFIXES, safe_filename_part
-from .platform.record_revision import revision_time
+from .media_names import IMAGE_SLOT_FIELDS, IMAGE_SUFFIXES, media_name_key, safe_filename_part
+from .platform.record_revision import EditConflict, revision_time
 from .product_media_transaction import ProductMediaTransaction, media_write
 from .product_image_processing import (
     PRODUCT_IMAGE_INPUT_MAX_BYTES,
@@ -38,6 +38,104 @@ def product_image_storage_candidates(bld_no: object, suffix: str, slot: int = 1)
     canonical = product_image_storage_name(safe_bld, normalized_suffix, slot)
     legacy_suffixes = ("", "-1") if slot == 1 else (f"-{slot}",)
     return (canonical, *(f"{safe_bld}{slot_suffix}{normalized_suffix}" for slot_suffix in legacy_suffixes))
+
+
+def _fallback_names(code: object, slot: int):
+    for suffix in (PRODUCT_IMAGE_OUTPUT_SUFFIX, ".jpg", ".jpeg", ".png"):
+        yield from product_image_storage_candidates(code, suffix, slot)
+
+
+def image_slot_owners(
+    connection: sqlite3.Connection, *, names: set[str] | None = None, deleting: set[str] | None = None,
+) -> dict[str, set[tuple[str, int]]]:
+    """Index explicit references and reserve names an empty slot would discover on disk."""
+    owners: dict[str, set[tuple[str, int]]] = {}
+    # A fallback filename appends either no slot suffix or two characters (_2, -2, etc.).
+    stems = {Path(name).stem for name in names or ()}
+    stems.update({stem[:-2] for stem in stems})
+    fields = ", ".join(IMAGE_SLOT_FIELDS)
+    for row in connection.execute(f"SELECT bld_no, {fields} FROM products"):
+        code = row["bld_no"]
+        stem = media_name_key(safe_filename_part(code, "product"))
+        check_fallback = names is None or stem in stems
+        for slot, field in enumerate(IMAGE_SLOT_FIELDS, 1):
+            reference = row[field] or ""
+            keys = set()
+            if reference.startswith(PRODUCT_IMAGE_DATA_PREFIX):
+                keys.add(media_name_key(Path(reference[len(PRODUCT_IMAGE_DATA_PREFIX):]).name))
+            # On whole-product deletion, a future empty slot could rediscover
+            # a legacy file even when this slot currently has an explicit image.
+            if check_fallback and (not reference or (deleting and code in deleting)):
+                keys.update(media_name_key(name) for name in _fallback_names(code, slot))
+            for key in keys:
+                if names is None or key in names:
+                    owners.setdefault(key, set()).add((code, slot))
+    return owners
+
+
+def check_image_ownership(connection: sqlite3.Connection, code: str, slot: int, *paths: Path | None) -> None:
+    names = {media_name_key(path.name) for path in paths if path is not None}
+    if names and any(group - {(code, slot)} for group in image_slot_owners(connection, names=names).values()):
+        raise EditConflict("图片文件名已被其他产品或图片位占用，请先核对编号和图片归属。")
+
+
+def check_discovered_image_ownership(
+    connection: sqlite3.Connection, codes: set[str], image_dir: Path, *, filled: set[tuple[str, int]] | None = None,
+) -> None:
+    """Check the files blank slots would discover, including proposed new products in a sync preview."""
+    if not codes or not image_dir.is_dir():
+        return
+    fields = ", ".join(IMAGE_SLOT_FIELDS)
+    # Batch previews can have thousands of products and dozens of legacy names per product.
+    available = {media_name_key(path.name) for path in image_dir.iterdir()} if len(codes) > 1 else None
+    found: dict[str, set[tuple[str, int]]] = {}
+    for code in sorted(codes):
+        row = connection.execute(f"SELECT {fields} FROM products WHERE bld_no=?", (code,)).fetchone()
+        for slot, field in enumerate(IMAGE_SLOT_FIELDS, 1):
+            identity = (code, slot)
+            if (row and row[field]) or (filled and identity in filled):
+                continue
+            for name in _fallback_names(code, slot):
+                if available is not None and media_name_key(name) not in available:
+                    continue
+                if (image_dir / name).is_file():
+                    found.setdefault(media_name_key(name), set()).add(identity)
+                    break
+    if found:
+        owners = image_slot_owners(connection, names=set(found))
+        for name, slots in found.items():
+            if len(slots | owners.get(name, set())) > 1:
+                code, slot = min(slots)
+                raise EditConflict(f"产品 {code} 的空图片位 {slot} 会引用其他产品或图片位的文件，请先核对图片归属。")
+
+
+def product_image_deletion_paths(connection: sqlite3.Connection, codes: set[str], image_dir: Path) -> set[Path]:
+    """Plan before deleting the rows. Leave every surviving owner's images and shared thumbnails in place."""
+    if not codes or not image_dir.is_dir():
+        return set()
+    existing = {path.name for path in image_dir.iterdir() if path.is_file()}
+    owners = image_slot_owners(connection, names={media_name_key(name) for name in existing}, deleting=codes)
+    kept = {name for name, slots in owners.items() if any(code not in codes for code, _ in slots)}
+    targets = owners.keys() - kept
+    stems = {Path(name).stem for name in targets} - {Path(name).stem for name in kept}
+    paths = {Path(name) for name in existing if media_name_key(name) in targets}
+    thumbs = image_dir / "thumbs"
+    if thumbs.is_dir():
+        paths.update(Path("thumbs") / path.name for path in thumbs.iterdir()
+                     if path.suffix.lower() == PRODUCT_IMAGE_OUTPUT_SUFFIX
+                     and media_name_key(path.stem) in stems and path.is_file())
+    return paths
+
+
+def archive_product_images(connection: sqlite3.Connection, code: str, transaction: ProductMediaTransaction) -> None:
+    for relative in sorted(product_image_deletion_paths(connection, {code}, PRODUCT_IMAGE_DIR)):
+        source = PRODUCT_IMAGE_DIR / relative
+        if source.is_symlink() or source.parent.is_symlink():
+            raise ValueError("产品图片目录或文件是链接，请核对后再删除产品。")
+        if relative.parent == Path("thumbs"):
+            transaction.preserve_thumbnail(source)
+        else:
+            transaction.archive(source, _archive_path(code, source))
 
 
 def _header_matches_image_suffix(header: bytes, suffix: str) -> bool:
@@ -162,11 +260,10 @@ def resolve_product_image_thumb_path(name: str) -> Path | None:
 
 
 def _fallback_product_image_path(bld_no: object, slot: int) -> Path | None:
-    for suffix in (PRODUCT_IMAGE_OUTPUT_SUFFIX, ".jpg", ".jpeg", ".png"):
-        for name in product_image_storage_candidates(bld_no, suffix, slot):
-            candidate = resolve_product_image_path(name)
-            if candidate is not None:
-                return candidate
+    for name in _fallback_names(bld_no, slot):
+        candidate = resolve_product_image_path(name)
+        if candidate is not None:
+            return candidate
     return None
 
 
@@ -208,6 +305,7 @@ def save_product_image(
 
     with media_write(conn, commit=commit, transaction=transaction) as changes:
         try:
+            check_image_ownership(conn, product["bld_no"], slot, existing_path, destination)
             atomic_write_bytes(temporary, processed.large)
             atomic_write_bytes(temporary_thumb, processed.thumbnail)
             image_targets = {path for path in (existing_path, destination) if path and path.exists()}
@@ -249,6 +347,7 @@ def delete_product_image(
     archived_path = None
     with media_write(conn, commit=commit, transaction=transaction) as changes:
         if existing_path:
+            check_image_ownership(conn, product["bld_no"], slot, existing_path)
             archived_path = _archive_path(product["bld_no"], existing_path)
             changes.archive(existing_path, archived_path)
             existing_thumb = product_image_thumb_path(existing_path.name)

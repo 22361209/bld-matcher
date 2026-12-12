@@ -6,7 +6,7 @@ from pathlib import Path
 from flask import abort, flash, jsonify, redirect, render_template, request, send_file, url_for
 
 from app.config import CATALOG_PATH, OUTPUT_DIR
-from app.helpers import all_recent_outputs, download_name, user_file_label, user_output_dir, user_recent_outputs
+from app.helpers import all_recent_outputs, download_name, user_output_dirs, user_recent_outputs
 from app.matcher import ProductCatalog, catalog_summary
 from app.modules.business_sync.access import SyncPermissionError, require_package_access
 from app.modules.inquiry.factory import get_inquiry_service
@@ -43,13 +43,13 @@ def _is_inquiry_result(path: Path) -> bool:
 def _can_read_workbook(path: Path) -> bool:
     if can("view_catalog_prices") or path.suffix.lower() not in {".xls", ".xlsx"}:
         return True
-    user_root = user_output_dir(create=False).resolve()
-    if (user_root / "unpriced") in path.resolve().parents:
-        return True
-    return bool(
-        path.parent.resolve() == user_root and path.name.startswith(f"{user_file_label()}-")
-        and MATERIAL_OUTPUT_PATTERN.search(path.name) and can("generate_material_sheet")
-    )
+    resolved = path.resolve()
+    for root in user_output_dirs():
+        if root.resolve() / "unpriced" in resolved.parents:
+            return True
+        if resolved.parent == root.resolve() and path.name.startswith(root.name.partition("-")[2] + "-"):
+            return bool(MATERIAL_OUTPUT_PATTERN.search(path.name) and can("generate_material_sheet"))
+    return False
 
 
 def _operation_user(path: Path) -> str:
@@ -163,18 +163,19 @@ def register(app) -> None:
         if "/" not in name:
             if can("manage_users"):
                 candidates.append(OUTPUT_DIR / name)
-            candidates.append(user_output_dir(create=False) / name)
+            candidates.extend(root / name for root in user_output_dirs())
         candidates.append(OUTPUT_DIR / name)
         path = next((candidate.resolve() for candidate in candidates if candidate.is_file()), None)
         if not path or OUTPUT_DIR.resolve() not in path.parents:
             flash("文件不存在。", "error")
             return redirect(url_for("index"))
         if not can("manage_users"):
-            user_root = user_output_dir(create=False).resolve()
-            if user_root not in path.parents:
+            if not any(root.resolve() in path.parents for root in user_output_dirs()):
                 flash("当前账号没有权限下载这个文件。", "error")
                 return redirect(url_for("index"))
         if not _can_read_workbook(path):
+            abort(403)
+        if {"采购合同", "销售合同"}.intersection(path.relative_to(OUTPUT_DIR.resolve()).parts) and not can("view_contracts"):
             abort(403)
         filename = path.name.casefold()
         if filename.startswith("drawings-") and filename.endswith(".zip") and not can("view_product_drawings"):

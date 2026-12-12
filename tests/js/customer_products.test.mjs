@@ -91,3 +91,83 @@ test("drop assignment fails safely when DataTransfer is unavailable or input rej
   Object.defineProperty(input, "files", { set() { throw new TypeError("readonly"); } });
   assert.equal(assignCustomerDrawingFile(input, file, null, FakeDataTransfer), false);
 });
+
+test("a late drawing response cannot change another product's preview, download or current version", async t => {
+  class Element {
+    constructor(dataset = {}) {
+      this.dataset = dataset;
+      this.listeners = {};
+      this.children = {};
+      this.classList = { add() {}, remove() {}, toggle() {}, contains: () => true };
+    }
+    querySelector(selector) { return this.children[selector] || null; }
+    querySelectorAll() { return []; }
+    addEventListener(event, fn) { this.listeners[event] = fn; }
+    closest(selector) { return selector === "[data-open-drawing-modal]" ? this : null; }
+    setAttribute() {}
+    removeAttribute(name) { delete this[name]; }
+    appendChild(child) { this.lastChild = child; }
+    prepend(child) { this.badge = child; }
+  }
+  class Link extends Element {}
+  const doc = new Element();
+  const modal = new Element();
+  const stage = new Element();
+  const caption = new Element();
+  const download = new Link();
+  const next = new Element();
+  const setCurrent = new Element();
+  doc.body = new Element({ page: "customers.detail" });
+  doc.createElement = () => new Element();
+  doc.children["[data-customer-drawing-modal]"] = modal;
+  modal.children = {
+    "[data-drawing-stage]": stage, "[data-drawing-caption]": caption,
+    "[data-drawing-next]": next, "[data-drawing-download]": download,
+    "[data-drawing-set-current]": setCurrent,
+  };
+  const mocks = { document: doc, HTMLElement: Element, HTMLInputElement: class extends Element {}, HTMLAnchorElement: Link };
+  Object.assign(globalThis, mocks);
+  t.after(() => Object.keys(mocks).forEach(key => { delete globalThis[key]; }));
+  const pending = new Map();
+  const changes = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (init.method === "POST") {
+      changes.push([url, init.body.get("file_id"), init.body.get("version_no")]);
+      return { ok: false, json: async () => ({ ok: false }) };
+    }
+    // Deliberately resolve the old response even if the transport has been aborted.
+    return new Promise(resolve => pending.set(url, resolve));
+  });
+  await import("../../static/pages/customer_products.js?test-async");
+  const open = id => doc.listeners.click({ target: new Element({
+    productId: String(id), bldNo: "K" + id, kindLabel: "客户图纸", kind: "customer",
+    versionsUrl: "versions/" + id, currentUrl: "current/" + id,
+  }) });
+  const close = () => doc.listeners.keydown({ key: "Escape" });
+  const show = async id => {
+    pending.get("versions/" + id)({ ok: true, json: async () => ({
+      ok: true, kind: "customer", product_id: id, bld_no: "K" + id,
+      versions: [2, 1].map(n => ({
+        version_no: n, file_id: id * 10 + n, is_current: n === 2, revision_label: "K" + id + "-" + n,
+        content_type: "application/pdf", previewable: true, preview_url: id + "/preview/" + n,
+        download_url: id + "/download/" + n,
+      })),
+    }) });
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  open(1);
+  close();
+  open(2);
+  await show(2);
+  await show(1);
+  assert.match(caption.textContent, /K2-2/);
+  assert.equal(stage.lastChild.src, "2/preview/2");
+  assert.equal(download.href, "2/download/2");
+  next.listeners.click();
+  await setCurrent.listeners.click();
+  assert.deepEqual(changes, [["current/2", "21", "1"]]);
+  close();
+  assert.ok(download.hidden);
+  assert.equal(download.href, undefined);
+  assert.ok(setCurrent.hidden);
+});

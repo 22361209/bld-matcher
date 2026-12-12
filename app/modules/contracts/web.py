@@ -10,6 +10,7 @@ from app.helpers import (
     product_image_url,
     user_file_label,
     user_output_dir,
+    user_output_dirs,
     user_recent_outputs,
 )
 from app.security import actor_name, can, can_generate_contract_from_quote, permission_required
@@ -56,6 +57,15 @@ def register(app) -> None:
         except ValueError as exc:
             flash(f"无法生成销售合同草稿：{exc}", "error")
             return redirect(url_for("quote_web.quotes") + "#quote-results")
+
+    @app.get("/contracts/history/<path:name>/download")
+    @permission_required("view_contracts")
+    def download_contract_history(name: str):
+        roots = None if can("manage_users") else user_output_dirs()
+        path = get_contract_service().history_path(name, allowed_roots=roots)
+        if path is None:
+            abort(404)
+        return send_file(path, as_attachment=True, download_name=path.name)
 
     @app.get("/contracts/documents/<int:document_id>/download")
     @permission_required("view_contracts")
