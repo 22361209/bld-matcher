@@ -21,7 +21,8 @@ from .domain import (
     quick_search,
     should_render_pasted_result,
 )
-from .adjustments import InquiryAdjustment
+from .adjustments import InquiryAdjustment, corrected_query
+from .excel.analysis import summary_row
 from .infrastructure import WorkbookInquiryEngine
 from .ports import CatalogProvider, InquiryUnitOfWorkFactory
 
@@ -300,8 +301,9 @@ class InquiryService:
             PriceOptions("none"),
             persistent_source_path=upload_path,
         )
-        for index, row in enumerate(summary.get("rows", []), start=1):
-            row["row"] = index
+        # The generated workbook has one header. Keep all candidates on the same input line.
+        for row in summary.get("rows", []):
+            row["row"] -= 1
         self._audit(
             "预览粘贴号码匹配结果",
             "inquiry",
@@ -313,6 +315,15 @@ class InquiryService:
             actor=actor,
         )
         return summary
+
+    def rematch_number(self, query: str, row_number: int) -> dict:
+        query = corrected_query(query)
+        catalog = self._catalog()
+        match = catalog.match("", query)
+        return summary_row(
+            row_number, query, "", match,
+            variant_option_rows=catalog.variant_options_for(match.bld_no) if match else None,
+        )
 
     def analyze_workbook(
         self,

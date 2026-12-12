@@ -336,6 +336,40 @@ class TestWebInquiryInteractions(WebAppTestBase):
         self.assertIn("/products/lookup", html)
         self.assertIn("/manual-map", html)
 
+    def test_partial_column_matches_allow_mapping_only_missing_numbers(self):
+        from openpyxl import Workbook
+
+        self.register_customer_and_product("部分匹配客户", "K-MAP-PART-001")
+        self.login()
+        workbook = Workbook()
+        workbook.active.append(["K-MAP-PART-001", "NEW-B-002"])
+        workbook.active.append(["NEW-A-003", "K-MAP-PART-001"])
+        buffer = io.BytesIO()
+        workbook.save(buffer)
+        buffer.seek(0)
+        preview = self.client.post("/match", data={"inquiry": (buffer, "partial.xlsx")})
+        path = re.search(r'name="upload_path" value="([^"]+)"', preview.get_data(as_text=True))
+        self.assertIsNotNone(path)
+        form = {"upload_path": path.group(1), "match_columns": ["0", "1"], "header_row_1": "0"}
+
+        result = self.client.post("/match/column", data=form)
+        self.assertEqual(result.status_code, 200)
+        html = result.get_data(as_text=True)
+        self.assertEqual(re.findall(r'data-map-oe-code="([^"]+)"', html), ["NEW-B-002", "NEW-A-003"])
+        cells = re.findall(r'<td data-col="oe">(.*?)</td>', html, re.S)
+        self.assertEqual(len(cells), 2)
+        self.assertLess(cells[0].index("K-MAP-PART-001"), cells[0].index("NEW-B-002"))
+        self.assertLess(cells[1].index("NEW-A-003"), cells[1].index("K-MAP-PART-001"))
+
+        saved = self.client.post(
+            "/manual-map",
+            data={"source_code": "NEW-B-002", "bld_no": "K-MAP-PART-001", "sync_target": "brand_code"},
+            headers={"X-Requested-With": "fetch", "Accept": "application/json"},
+        )
+        self.assertTrue(saved.get_json()["ok"])
+        refreshed = self.client.post("/match/column", data=form).get_data(as_text=True)
+        self.assertEqual(re.findall(r'data-map-oe-code="([^"]+)"', refreshed), ["NEW-A-003"])
+
     def test_summary_row_lists_each_split_code_for_multi_code_unmatched_row(self):
         from app.modules.inquiry.excel.analysis import summary_row
 

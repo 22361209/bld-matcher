@@ -1,5 +1,5 @@
 import { renderInquiryProductImage } from "./inquiry_result_images.js?v=20260808-1";
-import { applyInquiryRowProduct } from "./inquiry_result_options.js?v=20260829-1";
+import { applyInquiryRowProduct, resetInquirySelection } from "./inquiry_result_options.js?v=20261212-1";
 import {
   createInquiryRequestGate,
   inquiryProductDisplay,
@@ -252,12 +252,20 @@ export const setupInquiryProductPicker = (root, adjustments) => {
     searchTimer = win.setTimeout(() => search(input, query), 180);
   };
 
-  root.querySelectorAll("[data-inquiry-bld-input]").forEach((input) => {
+  const bind = (input) => {
     if (!(input instanceof HTMLInputElement)) return;
     const row = input.closest("[data-inquiry-result-row]");
     if (!(row instanceof HTMLTableRowElement)) return;
     input.addEventListener("focus", () => scheduleSearch(input, row));
-    input.addEventListener("input", () => scheduleSearch(input, row, { markUnconfirmed: true }));
+    const clearMatch = () => {
+      close();
+      resetInquirySelection(row, adjustments, true);
+    };
+    row.querySelector("[data-clear-match]")?.addEventListener("click", clearMatch);
+    input.addEventListener("input", () => {
+      if (!input.value.trim()) clearMatch();
+      else scheduleSearch(input, row, { markUnconfirmed: true });
+    });
     input.addEventListener("keydown", (event) => {
       if (event.key === "Escape") {
         event.preventDefault();
@@ -290,6 +298,7 @@ export const setupInquiryProductPicker = (root, adjustments) => {
     row.querySelector("[data-reset-inquiry-product]")?.addEventListener("click", () => {
       if (activeInput === input) close();
       adjustments.remove(row);
+      delete row.dataset.cleared;
       const status = row.querySelector("[data-col='status']");
       row.dataset.currentBld = row.dataset.defaultBld || "";
       row.dataset.bldConfirmed = "1";
@@ -307,6 +316,7 @@ export const setupInquiryProductPicker = (root, adjustments) => {
       row.dataset.priceTouched = "0";
       const price = row.querySelector("[data-inquiry-tax-price]");
       if (price instanceof HTMLInputElement) {
+        price.disabled = false;
         price.value = row.dataset.defaultPrice ? Number(row.dataset.defaultPrice).toFixed(2) : "";
         adjustments.setPriceError(
           price,
@@ -319,7 +329,8 @@ export const setupInquiryProductPicker = (root, adjustments) => {
       close();
       if (statusRegion instanceof HTMLElement) statusRegion.textContent = `已恢复原匹配 ${row.dataset.currentBld}。`;
     });
-  });
+  };
+  root.querySelectorAll("[data-inquiry-bld-input]").forEach(bind);
 
   doc.addEventListener("pointerdown", (event) => {
     if (!(activeInput instanceof HTMLInputElement) || !(optionsPanel instanceof HTMLElement)) return;
@@ -328,4 +339,5 @@ export const setupInquiryProductPicker = (root, adjustments) => {
   });
   doc.addEventListener("scroll", queuePosition, true);
   win.addEventListener("resize", queuePosition, { passive: true });
+  return bind;
 };

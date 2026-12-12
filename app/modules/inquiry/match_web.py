@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from pathlib import Path
 
 from flask import flash, redirect, render_template, request, url_for
@@ -13,6 +14,7 @@ from app.helpers import (
     user_output_dir,
     user_upload_path,
 )
+from app.matcher import split_codes
 from app.modules.inquiry.factory import get_inquiry_service
 from app.modules.inquiry.domain import InquiryValidationError
 from app.modules.inquiry.web_helpers import (
@@ -42,8 +44,14 @@ def _option_view(option: dict) -> dict:
 
 
 def _enrich_result_rows(summary: dict) -> dict:
-    """Attach gallery URLs and display status to selectable BLD options."""
+    """Prepare ordered inquiry numbers and selectable BLD options for display."""
     for row in summary.get("rows", []):
+        row["source_key"] = row.get("adjustment_key", "").split(":fragment:")[0]
+        unmatched = set(row.get("unmatched_oe_codes") or [])
+        if unmatched:
+            row["oe_parts"] = [(code, code in unmatched) for code in split_codes(row["oe"])]
+        elif not row.get("bld_no") and row.get("oe"):
+            row["oe_parts"] = [(row["oe"], True)]
         for key in ("conflict_candidates", "variant_options"):
             options = row.get(key) or []
             if options:
@@ -151,6 +159,25 @@ def _preview_rows_response(upload_path: Path | None):
 
 
 def register(app) -> None:
+    @app.post("/match/row")
+    @permission_required("generate_match")
+    @permission_required("edit_customer_prices")
+    def rematch_inquiry_row():
+        key = request.form.get("key", "")
+        number = request.form.get("row", type=int)
+        if not re.fullmatch(r"sheet:[1-9]\d*:row:[1-9]\d*", key) or not number or number < 1:
+            return {"error": "询价行号无效。"}, 400
+        try:
+            row = get_inquiry_service().rematch_number(request.form.get("query", ""), number)
+        except ValueError as exc:
+            return {"error": str(exc)}, 400
+        row["adjustment_key"] = key
+        _enrich_result_rows({"rows": [row]})
+        return {"html": render_template(
+            "_inquiry_result_row.html", row=row, source_sheets=[], source_columns=[],
+            show_customer_code=False, can_view_product_price=True, show_price_column=True,
+        )}
+
     @app.post("/match")
     @permission_required("generate_match")
     def match_inquiry():

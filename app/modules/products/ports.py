@@ -70,6 +70,7 @@ class ProductRepository(Protocol):
         price_cny: float,
         expected_updated_at: str,
         actor: str,
+        inquiry_product: ProductRecord | None = None,
     ) -> ProductRecord | None: ...
 
     def import_catalog(self, path: Path, *, actor: str) -> int: ...

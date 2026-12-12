@@ -8,7 +8,7 @@ from app.matcher import ProductCatalog, compact_text, normalize_code, split_code
 
 from ..adjustments import (
     InquiryAdjustment,
-    apply_adjustment,
+    match_inquiry_row,
     ensure_adjustments_consumed,
     workbook_row_adjustment_key,
 )
@@ -87,6 +87,7 @@ def summary_row(
     match,
     customer_product_code: str = "",
     variant_option_rows: list[dict] | None = None,
+    *, cleared: bool = False,
 ) -> dict:
     parts = split_codes(inquiry_oe)
     match_note = ""
@@ -102,7 +103,9 @@ def summary_row(
             for field in PRODUCT_IMAGE_FIELDS
         }
 
-    if len(parts) > 1:
+    if cleared:
+        match_note = "已手动清除匹配"
+    elif len(parts) > 1:
         if match and match.matched_codes:
             notes = [f"命中号码：{', '.join(match.matched_codes)}"]
             if match.unmatched_codes:
@@ -207,14 +210,13 @@ def analyze_xlsx_with_bld(
                 if not str(inquiry_name or "").strip() and not str(inquiry_oe or "").strip():
                     continue
 
-                match = catalog.match(inquiry_name, inquiry_oe, inquiry_desc)
                 adjustment_key = workbook_row_adjustment_key(sheet_number, row_index)
                 adjustment = (adjustments or {}).get(adjustment_key)
-                match, tax_price_override, adjustment_note = apply_adjustment(
-                    catalog,
-                    match,
-                    adjustment,
+                inquiry_oe, match, tax_price_override, adjustment_note = match_inquiry_row(
+                    catalog, inquiry_name, inquiry_oe, inquiry_desc, adjustment,
                 )
+                if adjustment and adjustment.query:
+                    match_values = []
                 if adjustment is not None:
                     consumed_adjustment_keys.add(adjustment_key)
                 summary["total"] += 1
@@ -243,7 +245,10 @@ def analyze_xlsx_with_bld(
                         )
                 else:
                     summary["unmatched"] += 1
-                    row_summary = summary_row(row_index, inquiry_oe, inquiry_name, None, customer_product_code)
+                    row_summary = summary_row(
+                        row_index, inquiry_oe, inquiry_name, None, customer_product_code,
+                        cleared=bool(adjustment and adjustment.clear_match),
+                    )
                     row_summary["adjustment_key"] = adjustment_key
                 if source is not None:
                     source.attach_row(row_summary, values)

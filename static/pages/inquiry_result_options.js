@@ -26,6 +26,8 @@ export const applyInquiryRowProduct = (row, product, adjustments, { bldInput = n
   const display = inquiryProductDisplay(product);
   if (!display.bldNo) return false;
   const adjustment = adjustments.current(row);
+  delete adjustment.clear_match;
+  delete row.dataset.cleared;
   const targetBldNo = inquiryTargetAdjustment(display.bldNo, row.dataset.defaultBld);
   if (targetBldNo) adjustment.target_bld_no = targetBldNo;
   else delete adjustment.target_bld_no;
@@ -52,6 +54,7 @@ export const applyInquiryRowProduct = (row, product, adjustments, { bldInput = n
   row.dataset.priceTouched = "0";
   const price = row.querySelector("[data-inquiry-tax-price]");
   if (price instanceof HTMLInputElement) {
+    price.disabled = false;
     price.value = catalogPrice === "" ? "" : Number(catalogPrice).toFixed(2);
     adjustments.setPriceError(
       price,
@@ -66,26 +69,43 @@ export const applyInquiryRowProduct = (row, product, adjustments, { bldInput = n
   return true;
 };
 
+export const resetInquirySelection = (row, adjustments, cleared) => {
+  const adjustment = cleared ? { clear_match: true } : {};
+  adjustments.persist(row, adjustment);
+  row.dataset.cleared = cleared ? "1" : "0";
+  row.dataset.currentBld = "";
+  row.dataset.bldConfirmed = "1";
+  const input = row.querySelector("[data-inquiry-bld-input]");
+  if (input) {
+    input.value = "";
+    adjustments.setBldError(input, adjustments.bldState(row, input), { reveal: false });
+  }
+  const variant = row.querySelector("[data-inquiry-variant-select]");
+  if (variant) variant.value = "";
+  else row.querySelector("[data-col='status']").textContent = "";
+  renderInquiryProductImage(row, []);
+  row.dataset.catalogPrice = "";
+  row.dataset.priceTouched = "0";
+  const price = row.querySelector("[data-inquiry-tax-price]");
+  if (price) {
+    price.disabled = true;
+    price.value = "";
+    adjustments.setPriceError(price, { valid: true });
+  }
+  adjustments.setRowState(row);
+};
+
 const setupConflictSelect = (select, adjustments) => {
   const row = select.closest("[data-inquiry-result-row]");
   if (!(row instanceof HTMLTableRowElement)) return;
   select.addEventListener("change", () => {
     const option = findInquiryOption(parseInquiryRowOptions(row, "conflictCandidates"), select.value);
     if (option) applyInquiryRowProduct(row, option, adjustments);
+    else resetInquirySelection(row, adjustments, select.value === "__clear__");
   });
   row.querySelector("[data-reset-inquiry-product]")?.addEventListener("click", () => {
-    adjustments.remove(row);
     select.value = "";
-    row.dataset.currentBld = row.dataset.defaultBld || "";
-    const status = row.querySelector("[data-col='status']");
-    if (status) status.textContent = row.dataset.defaultStatus ?? "";
-    const imageCell = row.querySelector("[data-inquiry-image-cell]");
-    renderInquiryProductImage(row, imageCell?.dataset.defaultImageGallery || "[]");
-    row.dataset.catalogPrice = row.dataset.defaultPrice || "";
-    row.dataset.priceTouched = "0";
-    const priceCell = row.querySelector("[data-col='price']");
-    if (priceCell) priceCell.textContent = "";
-    adjustments.setRowState(row);
+    resetInquirySelection(row, adjustments, false);
     select.focus();
   });
 };

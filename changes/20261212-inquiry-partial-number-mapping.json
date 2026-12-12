@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-12",
+  "version": "unreleased",
+  "title": "询价部分命中时可补录其余号码",
+  "entries": [
+    "同一行的多个号码中只有部分命中时，有人工映射权限的用户可在「匹配号码」列点击未命中的号码，选择目标 BLD 产品，确认后加入 OE 号或品牌号列表。"
+  ],
+  "impact": {"data": "none", "api": "compatible", "operations": "quick-update"}
+}

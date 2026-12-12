@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-from app.modules.inquiry.alias_web import register as register_aliases
-from app.modules.inquiry.download_web import register as register_downloads
-from app.modules.inquiry.match_web import register as register_matches
+from app.modules.inquiry import alias_web, download_web, match_web, price_web
 
 
 def register(app) -> None:
-    register_matches(app)
-    register_downloads(app)
-    register_aliases(app)
+    """Register inquiry previews, price confirmations, exports and alias maintenance."""
+    match_web.register(app)
+    price_web.register(app)
+    download_web.register(app)
+    alias_web.register(app)

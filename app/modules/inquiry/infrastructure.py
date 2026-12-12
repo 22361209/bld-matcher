@@ -25,6 +25,7 @@ from .domain import (
     looks_like_bld_shorthand,
 )
 from .adjustments import InquiryAdjustment
+from .excel.cleanup import WorkbookCleanupResult
 from .excel.preview import PREVIEW_WINDOW_ROWS, preview_inquiry_rows
 
 
@@ -138,7 +139,9 @@ class WorkbookInquiryEngine:
         output_path: Path | None = None,
     ) -> tuple[dict, Path | None]:
         source_path = persistent_source_path
-        if len(numbers) == 1 and looks_like_bld_shorthand(numbers[0]):
+        # Editable web previews need a physical source row, even for a single fragment.
+        editable_preview = source_path is not None and output_path is None
+        if not editable_preview and len(numbers) == 1 and looks_like_bld_shorthand(numbers[0]):
             summary = bld_fragment_summary(catalog, numbers[0])
         elif source_path is not None:
             self.write_numbers_workbook(numbers, source_path)
@@ -196,7 +199,7 @@ class WorkbookInquiryEngine:
             **options.as_kwargs(),
         )
 
-    def sanitize(self, source_path: Path) -> object:
+    def sanitize(self, source_path: Path) -> WorkbookCleanupResult:
         return sanitize_inquiry_workbook_if_needed(
             source_path,
             self.internal_upload_path(source_path.name, prefix="source-cleaned"),

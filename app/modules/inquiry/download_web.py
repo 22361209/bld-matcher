@@ -36,8 +36,7 @@ from app.modules.inquiry.web_helpers import (
 )
 from app.modules.customers.factory import get_customer_service
 from app.modules.quotes.factory import get_quote_service
-from app.security import actor_name, can, can_any, permission_required
-
+from app.security import actor_name, can, can_any, permission_required, wants_json_response
 
 logger = logging.getLogger(__name__)
 
@@ -58,14 +57,8 @@ def _write_quote_price_fields(price_cny: float, price_options: dict) -> dict:
     return {}
 
 
-def _wants_json() -> bool:
-    if request.headers.get("X-Requested-With") == "fetch":
-        return True
-    return "application/json" in request.headers.get("Accept", "")
-
-
 def _export_error(message: str, status: int = 400):
-    if _wants_json():
+    if wants_json_response():
         return jsonify({"ok": False, "error": message}), status
     flash(message, "error")
     return redirect(url_for("index"))
@@ -73,7 +66,7 @@ def _export_error(message: str, status: int = 400):
 
 def register(app) -> None:
     def _send_match_result_download(require_match_column: bool = False):
-        return_link = _wants_json()
+        return_link = wants_json_response()
         service = get_inquiry_service()
         if not service.catalog_available():
             return _export_error("请先上传产品目录。")
@@ -179,6 +172,8 @@ def register(app) -> None:
             adjustments = adjustments_from_request()
         except ValueError as exc:
             return _export_error(str(exc))
+        if adjustments and not can("edit_customer_prices"):
+            return _export_error("没有权限调整本次报价产品或单价。", 403)
         if price_options.get("price_mode") == "none":
             return _export_error("未选择单价方式，无法写入报价；请先在下载弹窗中选择含税或不含税单价。")
 
@@ -255,7 +250,7 @@ def register(app) -> None:
             return _export_error("没有可写入的报价行：需要命中有 BLD 号且带单价的条目。")
 
         quotes_url = url_for("quote_web.quotes", customer_name=customer_name, quote_no=quote_no) + "#quote-results"
-        if _wants_json():
+        if wants_json_response():
             return jsonify(
                 {
                     "ok": True,
@@ -292,12 +287,16 @@ def register(app) -> None:
             f"drawings-{datetime.now().strftime('%y%m%d')}-{user_file_label()}-{source_stem}.zip",
         )
         try:
+            adjustments = adjustments_from_request()
+            if adjustments and not can("edit_customer_prices"):
+                return _export_error("没有权限调整本次询价。", 403)
             summary = service.analyze_workbook(
                 upload_path,
                 user_output_dir() / "__drawing-match-preview.xlsx",
                 match_column=match_column_payload(match_columns),
                 header_rows=header_rows_from_request(upload_path),
                 write_output=False,
+                adjustments=adjustments,
             )
             detail_prefix = f"手动选择 {match_columns_display(match_columns)} 列；" if match_columns else ""
             service.package_drawings(

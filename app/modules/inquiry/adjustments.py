@@ -12,6 +12,8 @@ class InquiryAdjustment:
     expected_bld_no: str = ""
     target_bld_no: str = ""
     tax_price: Decimal | None = None
+    query: str = ""
+    clear_match: bool = False
 
 
 def workbook_row_adjustment_key(sheet_number: int, row_number: int) -> str:
@@ -28,6 +30,12 @@ def fragment_candidate_adjustment_key(source_key: str, candidate_number: int) ->
     return f"{source_key}:fragment:{candidate_number}"
 
 
+def corrected_query(value: object) -> str:
+    if not isinstance(value, str) or len(value) > 5000 or not value.strip():
+        raise ValueError("请填写匹配号码，最多 5000 个字符。")
+    return value.strip()
+
+
 def parse_adjustments(value: object) -> dict[str, InquiryAdjustment]:
     if not isinstance(value, Mapping):
         raise ValueError("本次报价调整数据无效，请重新查询后再试。")
@@ -37,6 +45,10 @@ def parse_adjustments(value: object) -> dict[str, InquiryAdjustment]:
             raise ValueError("本次报价调整数据无效，请重新查询后再试。")
         expected_bld_no = compact_text(raw.get("expected_bld_no"))
         target_bld_no = compact_text(raw.get("target_bld_no"))
+        query = corrected_query(raw["query"]) if "query" in raw else ""
+        clear_match = raw.get("clear_match", False)
+        if not isinstance(clear_match, bool):
+            raise ValueError("清除匹配设置无效。")
         raw_price = raw.get("tax_price")
         tax_price = None
         if raw_price not in (None, ""):
@@ -53,13 +65,17 @@ def parse_adjustments(value: object) -> dict[str, InquiryAdjustment]:
             if tax_price != quantized_price:
                 raise ValueError("报价含税单价最多保留两位小数。")
             tax_price = quantized_price
-        if target_bld_no or tax_price is not None:
-            if not expected_bld_no:
+        if clear_match and (target_bld_no or tax_price is not None):
+            raise ValueError("清除匹配时不能同时指定产品或单价。")
+        if query or clear_match or target_bld_no or tax_price is not None:
+            if not expected_bld_no and (clear_match or target_bld_no or tax_price is not None):
                 raise ValueError("本次报价调整缺少原匹配产品，请重新查询后再试。")
             parsed[str(key)] = InquiryAdjustment(
                 expected_bld_no=expected_bld_no,
                 target_bld_no=target_bld_no,
                 tax_price=tax_price,
+                query=query,
+                clear_match=clear_match,
             )
     return parsed
 
@@ -79,6 +95,8 @@ def apply_adjustment(
 ) -> tuple[CatalogMatch | None, Decimal | None, str]:
     if adjustment is None:
         return match, None, ""
+    if match is None and adjustment.query and not adjustment.expected_bld_no:
+        return None, None, ""
     if match is None:
         raise ValueError("只有唯一命中的产品可以进行本次报价调整。")
     conflict_candidates: tuple[str, ...] = ()
@@ -89,6 +107,8 @@ def apply_adjustment(
     if normalize_code(adjustment.expected_bld_no) != normalize_code(match.bld_no):
         raise ValueError("查询结果已变化，请重新查询后再调整产品或单价。")
 
+    if adjustment.clear_match:
+        return None, None, ""
     adjusted_match = match
     note = ""
     if adjustment.target_bld_no:
@@ -110,9 +130,18 @@ def apply_adjustment(
                 unmatched_codes=match.unmatched_codes,
             )
             note = f"本次报价指定：{match.bld_no} → {target_bld_no}"
-    elif conflict_candidates:
+    elif conflict_candidates and (not adjustment.query or adjustment.tax_price is not None):
         raise ValueError("多个候选 BLD 的命中行需要先选定实际产品，再调整单价。")
     if adjustment.tax_price is not None:
         price_note = f"本次报价含税单价：¥{adjustment.tax_price:.2f}"
         note = f"{note}；{price_note}" if note else price_note
     return adjusted_match, adjustment.tax_price, note
+
+
+def match_inquiry_row(catalog: ProductCatalog, name, oe, description, adjustment: InquiryAdjustment | None):
+    if adjustment and adjustment.query:
+        oe = adjustment.query
+        match = catalog.match("", oe)
+    else:
+        match = catalog.match(name, oe, description)
+    return oe, *apply_adjustment(catalog, match, adjustment)
