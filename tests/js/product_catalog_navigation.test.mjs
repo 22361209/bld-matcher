@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { setupCatalogControlChanges } from "../../static/pages/catalog_controls.js";
 
 import {
   createProductCatalogRequestGate,
@@ -9,6 +10,25 @@ import {
   productCatalogRequiresFullNavigation,
   productCatalogState,
 } from "../../static/pages/product_catalog_navigation.js";
+
+test("switching languages clears translated item choices before submitting the next search", () => {
+  let change;
+  let submitted;
+  const selected = new Set(["左控制臂", "右控制臂"]);
+  const form = {
+    querySelectorAll(selector) {
+      if (selector === "[data-catalog-language]") {
+        return [{ addEventListener(event, run) { assert.equal(event, "change"); change = run; } }];
+      }
+      assert.equal(selector, "[data-products-filter-param][name='item']");
+      return Array.from(selected, (value) => ({ remove: () => selected.delete(value) }));
+    },
+    requestSubmit() { submitted = [...selected]; },
+  };
+  setupCatalogControlChanges(form);
+  change();
+  assert.deepEqual(submitted, []);
+});
 
 test("fragment requests preserve repeated filters and drop the hash", () => {
   assert.equal(

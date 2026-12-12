@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from itsdangerous import BadData, URLSafeSerializer
 
+from app.modules.tubes.domain import TubeCodeConflict
+
 from .domain import CostingConflict, CostingValidationError, text
 
 
@@ -24,7 +26,11 @@ class CostWeightLookup:
                     "net_weight": item["net_weight"], "scrap_weight": item["scrap_weight"],
                 })
         if self.tubes is not None and kind in ("", "tube"):
-            for tube in self.tubes.costing_candidates(code):
+            try:
+                tubes = self.tubes.costing_candidates(code)
+            except TubeCodeConflict as exc:
+                raise CostingValidationError(str(exc), "product_code") from exc
+            for tube in tubes:
                 candidates.append({
                     "kind": "tube", "product_code": tube["code"], "name": tube["name"], "model": "",
                     "spec": tube["spec"], "source_id": tube["source_code"], "pieces": None,

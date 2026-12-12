@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Lock
 from uuid import uuid4
 
@@ -473,10 +474,12 @@ class ProductService:
     ) -> int:
         self.bootstrap_port()
         normalized = build_product_filters(filters)
-        try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=path.parent, prefix=".catalog-") as directory:
+            staged = Path(directory) / path.name
             with self.unit_of_work_factory() as unit_of_work:
                 exported = unit_of_work.repository.export_catalog(
-                    path,
+                    staged,
                     filters=normalized,
                     export_format=export_format,
                     language=language,
@@ -484,10 +487,14 @@ class ProductService:
                     include_price=include_price,
                 )
                 if exported:
-                    unit_of_work.commit()
-        except Exception:
-            path.unlink(missing_ok=True)
-            raise
+                    # A completed workbook is published exactly once, never over another request.
+                    path.hardlink_to(staged)
+                    try:
+                        unit_of_work.commit()
+                    except BaseException:
+                        if path.exists() and path.samefile(staged):
+                            path.unlink()
+                        raise
         return exported
 
     def preview_inquiry_prices(self, model: str, price: str) -> dict:

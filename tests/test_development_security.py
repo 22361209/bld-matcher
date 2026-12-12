@@ -260,8 +260,9 @@ class DevelopmentServiceSecurityTest(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory(prefix="bld-development-service-security-")
         self.addCleanup(self.temporary.cleanup)
         self.database = Path(self.temporary.name) / "synthetic.sqlite3"
-        with connect(self.database):
-            pass
+        with connect(self.database) as db:
+            db.execute("INSERT INTO users(username,password_hash,created_at,updated_at) VALUES ('owner','unused','old','old')")
+            db.commit()
         self.service = DevelopmentService(lambda: SQLiteDevelopmentUnitOfWork(self.database))
         self.detail = self.service.create_project({"title": "Synthetic", "core_number": "8461"}, actor="owner")
         self.project_id = self.detail["project"]["id"]

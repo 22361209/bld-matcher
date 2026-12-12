@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 
-from .domain import ProductRecord
+from .domain import ProductRecord, validated_price_value
 from .ports import ProductRepository
 
 
@@ -26,7 +26,8 @@ def _snapshot(product: ProductRecord) -> dict:
 
 def preview_prices(repository: ProductRepository, model: str, price: str) -> dict:
     if not re.fullmatch(r"[0-9]{1,8}(?:\.[0-9]{1,2})?", price):
-        raise ValueError("含税单价应为 0 到 99999999.99 之间的数字，最多两位小数。")
+        raise ValueError("含税单价应为非负数字，最多两位小数。")
+    target = validated_price_value(price)
     product = repository.get_by_bld(model)
     if not product or not product.active:
         raise ValueError("产品不存在或已停用，请重新选择。")
@@ -36,7 +37,7 @@ def preview_prices(repository: ProductRepository, model: str, price: str) -> dic
         peer = repository.get_by_bld(opposite)
         if peer and peer.active:
             rows.append(_snapshot(peer))
-    return {"price": float(price), "rows": rows}
+    return {"price": target, "rows": rows}
 
 
 def save_prices(repository: ProductRepository, preview: dict, paired: bool, actor: str) -> list[str]:

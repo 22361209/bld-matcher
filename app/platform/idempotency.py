@@ -36,11 +36,14 @@ class IdempotencyClaim:
     headers: tuple[tuple[str, str], ...] = ()
 
 
+LegacyReplayCheck = Callable[[IdempotencyClaim], bool]
+
+
 def _timestamp(value: datetime) -> str:
     return value.strftime("%Y-%m-%d %H:%M:%S")
 
 
-def _request_hash() -> str:
+def _request_hash(*, include_if_match: bool = False) -> str:
     digest = hashlib.sha256()
     digest.update(request.method.encode("ascii"))
     digest.update(b"\0")
@@ -48,6 +51,10 @@ def _request_hash() -> str:
     digest.update(b"?")
     digest.update(request.query_string)
     digest.update(b"\0")
+    if include_if_match:
+        digest.update(b"If-Match:")
+        digest.update(request.headers.get("If-Match", "").strip().encode("utf-8"))
+        digest.update(b"\0")
     digest.update(request.get_data(cache=True))
     return digest.hexdigest()
 
@@ -61,6 +68,7 @@ def _claim(
     key: str,
     request_hash: str,
     atomic: bool = False,
+    legacy: tuple[str, LegacyReplayCheck] | None = None,
 ) -> IdempotencyClaim:
     now = datetime.now()
     conn.execute("BEGIN IMMEDIATE")
@@ -75,24 +83,30 @@ def _claim(
     ).fetchone()
     if row:
         conn.commit()
-        if not hmac.compare_digest(str(row["request_hash"]), request_hash):
-            return IdempotencyClaim("conflict")
+        previous_hash = str(row["request_hash"])
+        same_request = hmac.compare_digest(previous_hash, request_hash)
+        if not same_request:
+            if not legacy or row["state"] != "completed" or not hmac.compare_digest(previous_hash, legacy[0]):
+                return IdempotencyClaim("conflict")
         if row["state"] == "completed":
             try:
                 stored_headers = json.loads(str(row["response_headers"] or "{}"))
             except (TypeError, json.JSONDecodeError):
                 stored_headers = {}
-            return IdempotencyClaim(
+            replay = IdempotencyClaim(
                 "replay",
                 int(row["response_status"]),
                 str(row["response_body"]),
                 str(row["response_content_type"] or "application/json"),
                 tuple(
                     (str(name), str(value))
-                    for name, value in stored_headers.items()
+                    for name, value in (stored_headers.items() if isinstance(stored_headers, dict) else ())
                     if name in {"ETag", "Location"}
                 ),
             )
+            if not same_request and (not legacy or not legacy[1](replay)):
+                return IdempotencyClaim("conflict")
+            return replay
         return IdempotencyClaim("in_progress")
     timestamp = _timestamp(now)
     conn.execute(
@@ -188,19 +202,21 @@ def _complete(
 
 
 @overload
-def idempotency_required(fn: Callable, *, atomic: bool = False) -> Callable[..., Response]: ...
+def idempotency_required(fn: Callable, *, atomic: bool = False,
+                         legacy_replay: LegacyReplayCheck | None = None) -> Callable[..., Response]: ...
 
 
 @overload
-def idempotency_required(*, atomic: bool) -> Callable[[Callable], Callable[..., Response]]: ...
+def idempotency_required(*, atomic: bool,
+                         legacy_replay: LegacyReplayCheck | None = None) -> Callable[[Callable], Callable[..., Response]]: ...
 
 
 def idempotency_required(
-    fn: Callable | None = None, *, atomic: bool = False,
+    fn: Callable | None = None, *, atomic: bool = False, legacy_replay: LegacyReplayCheck | None = None,
 ) -> Callable[..., Response] | Callable[[Callable], Callable[..., Response]]:
     """Atomic handlers must join the supplied transaction and leave commit to this guard."""
     if fn is None:
-        return lambda handler: idempotency_required(handler, atomic=atomic)
+        return lambda handler: idempotency_required(handler, atomic=atomic, legacy_replay=legacy_replay)
 
     @wraps(fn)
     def wrapper(*args, **kwargs):
@@ -222,7 +238,9 @@ def idempotency_required(
         principal_id = principal.subject
         identity = dict(principal_id=principal_id, endpoint=endpoint, method=method, key=key)
         with connect(DB_PATH) as conn:
-            claim = _claim(conn, **identity, request_hash=_request_hash(), atomic=atomic)
+            fingerprint = _request_hash(include_if_match=getattr(fn, "__if_match_required__", False))
+            legacy = (_request_hash(), legacy_replay) if legacy_replay else None
+            claim = _claim(conn, **identity, request_hash=fingerprint, atomic=atomic, legacy=legacy)
             if atomic and claim.state == "claimed":
                 response = make_response(fn(*args, transaction=conn, **kwargs))
                 if response.status_code >= 500:

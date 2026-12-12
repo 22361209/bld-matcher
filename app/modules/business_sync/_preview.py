@@ -34,6 +34,7 @@ from ._comparison import (
 from ._date_changes import check_product_identities, local_deletions, preview_deletions
 from ._package_archive import Manifest, PackageReader, Payload
 from ._package_snapshot import prepared_package
+from ._product_drawings import drawing_import_problem
 from ._product_image_transfer import product_image_entries
 from ._quote_numbers import plan_quote_numbers
 from ._schema import DATASETS
@@ -212,6 +213,7 @@ def _preview_package(
                     raise
                 check_discovered_image_ownership(connection, new_products, images, filled=filled)
                 images_required = True
+        drawing_problem = drawing_import_problem(connection, manifest, payload.get("products", []))
         media_state = local_media_state(connection, manifest, media_dirs)
         token = state_token(connection, package_path, tuple(payload), material_sources=material_sources, deletions=deletions,
                             media_state=media_state,
@@ -249,6 +251,7 @@ def _preview_package(
         "customer_options": customer_options,
         "media": media_summary_fn(manifest),
         "images_required": images_required,
+        "drawing_import_problem": drawing_problem,
         "existing_drawings": {key: sorted(name for name, digest in media_state.get(key, {}).items() if digest)
                               for key in ("drawings", "material_drawings")},
     }

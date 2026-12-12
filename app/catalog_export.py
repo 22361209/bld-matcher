@@ -18,6 +18,7 @@ from app.product_media import resolve_product_image_thumb_path
 from app.product_status import format_product_status
 from app.modules.products.catalog_language import CATALOG_IMPORT_HEADERS
 from app.modules.products.catalog_brands import format_catalog_brands
+from app.modules.products.domain import catalog_price_text
 
 
 BLD_HEADERS = ["BLD NO.", "品牌", "产品名称", "OE Reference", "Other Reference", "车型", "Product Image", "Unit Price", "产品状态", "启用状态", "更新时间"]
@@ -227,7 +228,13 @@ def export_products_xlsx(
         missing_chinese_models += int(language == "zh" and not str(models or "").strip())
         missing_chinese_names += int(language == "zh" and not str(item or "").strip())
         image_path = _image_path(row)
-        price_values = [row["price_cny"]] if include_price else []
+        price_values = []
+        if include_price:
+            price = row["price_cny"]
+            if price is not None and not include_source_fields:
+                text = catalog_price_text(price)
+                price = float(text) if text else None
+            price_values.append(price)
         if export_format == "brand":
             sheet.append(
                 [

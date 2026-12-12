@@ -19,6 +19,7 @@ from .item_store import (
     material_filter_options,
     upsert_material_item,
 )
+from .bom_pending import check_pending
 from .bom_query import MaterialBOM
 from .bom_store import migrate_rows, update_bom
 from app.platform.audit_store import log_event
@@ -145,6 +146,7 @@ class SQLiteMaterialRepository:
         saved = upsert_material_item(self.connection, dict(data), actor=actor, commit=False)
         if data.get("resolve_bom"):
             migrate_rows(self.connection)
+        check_pending(self.connection, item_id=saved, overlap=True)
         return saved
 
     def deactivate(self, item_id: int, *, actor: str, expected_revision: str | None = None) -> None:
@@ -156,7 +158,7 @@ class SQLiteMaterialRepository:
             raise ValueError("此原始记录已归档，请在 BOM 中修改当前母件的关系状态。")
         deactivate_material_item(self.connection, item_id, actor=actor, commit=False)
 
-    def sheet_rows(self, models: set[str] | None = None) -> dict[str, list[dict]]:
+    def sheet_rows(self, models: Mapping[str, float] | set[str] | None = None) -> dict[str, list[dict]]:
         return MaterialBOM(self.connection).production(models)
 
     def preview_import(self, path) -> dict[str, Any]:

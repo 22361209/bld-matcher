@@ -41,6 +41,12 @@ The product list no longer offers a visibility scope selector. Both `/products` 
 
 Both catalog visibility flags remain editable, and products with both flags disabled remain in the list after refresh. Display exports still require the selected language's visibility flag, as in decision 5. Domain filtering, export request parsing, API v1 and stored product data are unchanged.
 
+## Item filters and initial catalog import (2026-12-13)
+
+Item filter values and counts now use the page language. Blank Chinese names have a separate blank choice. Switching the list language clears only the item selection. Changing the export language preserves the selection and applies the destination language's visibility flag. This supersedes the canonical item key in decision 3. Brand and status keys stay unchanged.
+
+Automatic Excel seeding checks the persistent product ID sequence under a write lock. Once any product has been created, deleting all products leaves the catalog empty across restarts and workbook replacements. Explicit Excel imports remain available.
+
 ## Verification
 
 Cover historical/default migration, all four visibility combinations, independent Chinese descriptions, blank values, form edits, canonical filters, both export formats, Chinese export import rejection, source workbook recovery, optional/legacy template imports and v4/v1 business package compatibility. Run the complete project verification and desktop/mobile browser checks with isolated data.

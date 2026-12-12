@@ -97,9 +97,9 @@ def _option_values(
             seen_tokens.add(key)
             values.append((token, catalog_brand_label(token, language)))
     elif field == "item":
-        item = str(row["item"] or "").strip()
+        item = str(row["item_zh" if language == "zh" else "item"] or "").strip()
         if item:
-            values.append((item, (str(row["item_zh"] or "") or "未填写中文名称") if language == "zh" else item))
+            values.append((item, item))
     else:
         status = canonical_product_status(row["product_status"])
         if status:

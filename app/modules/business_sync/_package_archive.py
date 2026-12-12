@@ -26,6 +26,7 @@ from ._development_files import MEMBER_PREFIX, add_archive_files, validate_archi
 from ._comparison import columns
 from ._tube_weights import TUBE_WEIGHT_FIELDS, has_tube_weight_fields, normalize_synced_tube, prepare_tube_export
 from ._media_transaction import CheckedManifest, media_relative_path, normalized_media_target
+from ._product_media_snapshot import stage_product_media
 from ._product_image_transfer import (
     PRODUCT_IMAGE_MEMBER_PREFIX,
     PRODUCT_IMAGE_SLOTS_FIELD,
@@ -400,6 +401,7 @@ def export_package(
     include_images: bool,
     include_material_drawings: bool,
     product_image_dir: Path | None,
+    product_drawing_dir: Path | None = None,
     development_file_dir: Path | None = None,
     add_media_directory_fn: MediaAdder,
     read_package_fn: PackageReader,
@@ -451,9 +453,6 @@ def export_package(
         "product_images": bool("products" in selected and include_images),
         "material_drawings": bool("materials" in selected and include_material_drawings),
     }
-    product_image_entries, product_image_sources = (
-        collect_product_image_exports(product_rows, product_image_dir) if includes["product_images"] else ([], {})
-    )
     version = 5
     if costing is not None:
         version = {1: COSTING_PACKAGE_VERSION, 2: PAIRED_COSTING_PACKAGE_VERSION,
@@ -475,7 +474,7 @@ def export_package(
         "media": {
             **includes,
             "files": {key: 0 for key in MEDIA_DIRECTORIES},
-            PRODUCT_IMAGE_SLOTS_FIELD: product_image_entries,
+            PRODUCT_IMAGE_SLOTS_FIELD: [],
         },
     }
     if date_range is not None:
@@ -491,7 +490,17 @@ def export_package(
     try:
         with tempfile.TemporaryDirectory(prefix="bld-business-sync-") as directory:
             root = Path(directory)
-            (root / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+            identities, omitted = stage_product_media(
+                database_path, product_rows, root,
+                image_dir=product_image_dir if includes["product_images"] else None,
+                drawing_dir=product_drawing_dir if includes["drawings"] else None,
+            )
+            if includes["drawings"]:
+                manifest["product_drawing_owners"] = identities
+            staged_images = root / "product_images" if product_image_dir is not None else None
+            product_image_entries, product_image_sources = (
+                collect_product_image_exports(product_rows, staged_images) if includes["product_images"] else ([], {})
+            )
             (root / "data.json").write_text(json.dumps(payload, ensure_ascii=False, default=str), encoding="utf-8")
             with tarfile.open(temporary, "w:gz") as archive:
                 archive.add(root / "data.json", arcname="data.json")
@@ -504,16 +513,19 @@ def export_package(
                 media = manifest["media"]
                 if not isinstance(media, dict):
                     raise RuntimeError("Business package manifest is invalid.")
+                media[PRODUCT_IMAGE_SLOTS_FIELD] = product_image_entries
                 files = media["files"]
                 if not isinstance(files, dict):
                     raise RuntimeError("Business package media manifest is invalid.")
                 for key, include in includes.items():
-                    if include:
-                        files[key] = (
-                            add_product_images(archive, product_image_sources)
-                            if key == "product_images"
-                            else add_media_directory_fn(archive, key)
-                        )
+                    if not include:
+                        continue
+                    if key == "product_images":
+                        files[key] = add_product_images(archive, product_image_sources)
+                    elif key == "drawings":
+                        files[key] = add_media_directory(archive, key, {key: root / key})
+                    else:
+                        files[key] = add_media_directory_fn(archive, key)
                 (root / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
                 archive.add(root / "manifest.json", arcname="manifest.json")
         read_package_fn(temporary)
@@ -541,6 +553,8 @@ def export_package(
             f"包含：{'、'.join(DATASETS[key][2] for key in selected)}；"
             f"媒体：{'、'.join(included_media) if included_media else '无'}"
         )
+        if omitted:
+            detail += f"；未归属启用产品的旧图纸 {omitted} 个未打包"
         if date_range is not None:
             detail += f"；日期：{date_range[0]} 至 {date_range[1]}；删除 {len(deletions)} 条"
         with connect(database_path) as connection:

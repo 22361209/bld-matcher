@@ -9,6 +9,11 @@ from typing import Any
 TUBE_TYPES = ("普通管", "单法兰管", "双法兰管", "双喇叭管", "拉杆轴", "其他管件")
 
 
+class TubeCodeConflict(ValueError):
+    def __init__(self, code: str):
+        super().__init__(f"管件编号 {code} 存在大小写冲突，请先核对管件编号和规格。")
+
+
 def normalize_spec_search(value: object) -> str:
     return clean_text(value).replace(" ", "").replace("*", "×").replace("x", "×").replace("X", "×")
 

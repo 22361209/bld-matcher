@@ -12,7 +12,8 @@ from .weight_cost import automatic_scrap_credit
 
 
 OPTIONS = {"ecoat": "电泳", "inner": "内包装", "outer": "外包装", "freight": "运费"}
-_ROLE_LABEL = {**QUOTE_ROLES, "unknown": "待归类", "packing_unassigned": "包装费（归属待确认）"}
+_ROLE_LABEL = {**QUOTE_ROLES, "unknown": "待归类", "packing_unassigned": "包装费（归属待确认）",
+               "mixed_body": "零件与可选费用合计"}
 _OPTION_WORDS = {
     "ecoat": ("电泳", "表面处理", "表明处理"),
     "inner": ("包装", "内袋", "袋子", "内箱", "内盒", "内衬"),
@@ -49,6 +50,9 @@ def _problem_rows(prefix: str, rows: list[dict]) -> str:
 
 def _selection(scope: Scope, rows: list[dict], chosen: set[str]) -> tuple[list[dict], str]:
     roles = {row["role"] for row in rows}
+    combined = [row for row in rows if row["role"] == "mixed_body"]
+    if combined:
+        return [], _problem_rows("请拆分零件与可选费用，或手工指定报价归类", combined)
     # For a whole product, unclassified components still belong to the selected
     # scope unless their description overlaps an omitted option. A welded stage
     # needs a positive distinction between the body and finished assemblies.

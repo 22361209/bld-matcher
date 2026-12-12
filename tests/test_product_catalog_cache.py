@@ -36,6 +36,32 @@ class _UnitOfWork:
 
 
 class ProductCatalogCacheTests(unittest.TestCase):
+    def test_excel_only_bootstraps_before_first_product_even_after_restart_and_workbook_change(self) -> None:
+        from openpyxl import Workbook
+        from app.modules.products import persistence
+
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "db.sqlite3"
+            path = Path(directory) / "catalog.xlsx"
+            workbook = Workbook()
+            sheet = workbook.active
+            sheet.append(["BLD NO.", "ITEM", "OE NO.1"])
+            sheet.append(["K9198", "Arm", "123"])
+            workbook.save(path)
+            with patch.object(persistence, "_BOOTSTRAPPED_SOURCES", set()):
+                persistence.bootstrap_from_excel(database, path)
+                with connect(database) as connection:
+                    self.assertEqual(connection.execute("SELECT bld_no FROM products").fetchone()[0], "K9198")
+                    connection.execute("DELETE FROM products")
+            with patch.object(persistence, "_BOOTSTRAPPED_SOURCES", set()):
+                persistence.bootstrap_from_excel(database, path)
+                sheet.cell(2, 1).value = "K9201"
+                workbook.save(path)
+                workbook.close()
+                persistence.bootstrap_from_excel(database, path)
+                with connect(database) as connection:
+                    self.assertEqual(connection.execute("SELECT COUNT(*) FROM products").fetchone()[0], 0)
+
     def test_concurrent_price_change_cannot_publish_old_rows_under_the_new_version(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             database = Path(directory) / "catalog.sqlite3"

@@ -15,7 +15,6 @@ from app.modules.products.brand_normalization import (
     BrandNormalizationConflictError,
     BrandNormalizationPreviewChangedError,
 )
-from app.modules.products.domain import validated_price_value
 from app.modules.products.factory import get_product_service
 from app.modules.products.presentation import product_web_payload
 from app.modules.products.service import ProductNotFoundError
@@ -161,7 +160,7 @@ def register(app) -> None:
                 "oe_no_1": request.form.get("oe_no_1", ""),
                 "oe_no_2": request.form.get("oe_no_2", ""),
                 "models": request.form.get("models", ""),
-                "price_cny": validated_price_value(request.form.get("price_cny", "")),
+                "price_cny": request.form.get("price_cny", ""),
                 "product_status": request.form.get("product_status", ""),
                 "image_path": request.form.get("image_path", ""),
                 "active": request.form.get("active", "0"),
@@ -189,7 +188,7 @@ def register(app) -> None:
                     actor=actor_name(),
                     image_files=image_files,
                     drawing_file=drawing_file if drawing_file and drawing_file.filename else None,
-                    preserve_blank_price=not can("edit_catalog_prices"),
+                    preserve_blank_price="price_cny" not in request.form or not can("edit_catalog_prices"),
                     expected_revision=request.form.get("revision", ""),
                 )
         except EditConflict as exc:

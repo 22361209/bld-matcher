@@ -9,6 +9,7 @@ from typing import cast
 from app.database import connect
 from app.modules.costing.business_sync import apply_costing, current_stamping_source_ids
 from app.modules.customers.service import customer_sync_id
+from app.modules.materials.bom_pending import check_pending, pending_overlaps
 from app.modules.materials.tube_references import bom_tube_references, validate_tube_import
 from app.modules.products.option_values import register_product_option_values
 from app.modules.quotes.service import ensure_drawing_customer
@@ -36,7 +37,7 @@ from ._date_changes import Selection, apply_deletions, check_product_identities,
 from ._media_transaction import archive_media_files
 from ._package_archive import Manifest, PackageReader, Payload
 from ._package_snapshot import prepared_package
-from ._product_drawings import archive_deleted_drawings, check_imported_drawings, deletion_paths
+from ._product_drawings import archive_deleted_drawings, check_imported_drawings, deletion_paths, drawing_import_problem
 from ._product_image_transfer import PRODUCT_IMAGE_SLOTS_FIELD, product_image_entries
 from ._quote_numbers import plan_quote_numbers, reserve_imported_numbers
 from ._schema import DATASETS, LOCAL_MEDIA_COLUMNS, MEDIA_DATASETS
@@ -270,6 +271,10 @@ def _apply_package(
         legacy_media_requests = dict(requested_media)
         if structured_product_images:
             legacy_media_requests["product_images"] = False
+        if requested_media.get("drawings"):
+            problem = drawing_import_problem(connection, manifest, payload["products"])
+            if problem:
+                raise ValueError(problem)
         media_copy_fn(package_path, manifest, legacy_media_requests, media_backup_root, media_changes)
         imported_quotes: dict[int, dict[str, object]] = {}
         renamed: dict[int, str] = {}
@@ -280,6 +285,8 @@ def _apply_package(
         new_products: set[str] = set()
         kept_deleted_products: set[str] = set()
         previous_tubes = bom_tube_references(connection) if payload.get("tubes") else {}
+        check_bom = bool({"bom_parts", "bom_links", "materials"}.intersection(payload))
+        previous_overlaps = pending_overlaps(connection) if check_bom else set()
         for key, incoming_rows in payload.items():
             if key == "costing":
                 result[key] = apply_costing(connection, incoming_rows[0], selected_conflicts.get(key, set()))
@@ -397,13 +404,14 @@ def _apply_package(
             result[key] = counts
         if imported_numbers:
             reserve_imported_numbers(connection, imported_numbers)
-        if {"bom_parts", "bom_links", "materials"}.intersection(payload):
+        if check_bom:
             from app.modules.materials.bom_store import validate_graph, migrate_rows
             _reconcile_bom_removals(connection, payload)
-            validate_graph(connection)
+            validate_graph(connection, previous_overlaps=previous_overlaps)
             material_counts = result.get("materials", {})
             if material_counts.get("new") or material_counts.get("updated"):
                 migrate_rows(connection)
+                check_pending(connection, overlap=True, previous=previous_overlaps)
         if imported_tubes:
             normalize_imported_borrows(connection, imported_tubes)
         if previous_tubes:

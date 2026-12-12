@@ -29,7 +29,8 @@ def validate_tube_import(connection: sqlite3.Connection, previous: dict[str, boo
 def protect_tube_reference(connection: sqlite3.Connection, code: str) -> None:
     placeholders = ", ".join("?" for _ in TUBE_KINDS)
     if connection.execute(
-        f"SELECT 1 FROM bom_parts WHERE code = ? AND kind IN ({placeholders})", (code, *TUBE_KINDS)
+        # Tube references resolve the literal code. Permit repair of an unreferenced case variant.
+        f"SELECT 1 FROM bom_parts WHERE code = ? COLLATE BINARY AND kind IN ({placeholders})", (code, *TUBE_KINDS)
     ).fetchone():
         raise ValueError(f"管件 {code} 已在生产 BOM 中建档，请先处理对应物料和借用关系，再改号或停用。")
 

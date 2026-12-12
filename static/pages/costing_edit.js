@@ -353,7 +353,7 @@ export const initializeCostEditor = (form) => {
       url.searchParams.set("code", code);
       if (kind) url.searchParams.set("kind", kind);
       const response = await fetch(url, {headers: {Accept: "application/json"}, signal: AbortSignal.timeout(15000)});
-      if (!response.ok) throw new Error("取重失败");
+      if (!response.ok && response.status !== 422) throw new Error("取重失败");
       return response.json();
     },
     notify: (item, reason) => {

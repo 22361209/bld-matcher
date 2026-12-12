@@ -30,7 +30,7 @@
               <select name="owner_username" aria-label="负责人">
                 <option value="">未指定</option>
                 {% for owner in owners %}
-                  <option value="{{ owner.username }}" {% if customer.owner_username == owner.username %}selected{% endif %}>{{ owner.display_name or owner.username }}（{{ owner.username }}）{% if owner.missing %} · 账号不可用{% elif not owner.active %} · 账号已停用{% endif %}</option>
+                  <option value="{{ owner.id|default('') }}:{{ owner.username }}" {% if customer.owner_username == owner.username %}selected{% endif %}>{{ owner.display_name or owner.username }}（{{ owner.username }}）{% if owner.missing %} · 账号不可用{% elif not owner.active %} · 账号已停用{% endif %}</option>
                 {% endfor %}
               </select>
               <button class="linear-button primary" type="submit">保存负责人</button>

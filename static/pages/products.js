@@ -1,4 +1,4 @@
-import { syncCatalogControls, setupCatalogControlChanges } from "./catalog_controls.js?v=20261107-1";
+import { syncCatalogControls, setupCatalogControlChanges } from "./catalog_controls.js?v=20261213-1";
 import { setupCatalogVisibility } from "./catalog_visibility.js?v=20261002-1";
 import {
   createProductCatalogRequestGate,

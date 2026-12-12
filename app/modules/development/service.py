@@ -90,6 +90,11 @@ class DevelopmentService(DevelopmentCopyMixin, DevelopmentGridMixin):
         with self.unit_of_work_factory() as unit:
             unit.begin(write=False)
             data = unit.repository.export_aggregate(project_id)
+            for branch in data["branches"]:
+                name = branch["owner_username"]
+                branch["owner_unverified"] = bool(name and not unit.repository.matches_owner(branch["id"], name, None))
+                if branch["owner_unverified"]:
+                    branch["candidate_owner_id"] = unit.repository.active_owner_id(name)
             return self._decorate(data, unit.repository)
 
     def _decorate(self, data, repo):
@@ -164,15 +169,23 @@ class DevelopmentService(DevelopmentCopyMixin, DevelopmentGridMixin):
     def add_branch(self, project_id, data, *, expected_version, actor):
         values = clean_fields("branch", dict(data))
         with self._mutation(project_id, expected_version=expected_version, actor=actor, action="新增开发成品") as repo:
-            repo.insert("branches", new_record({**values, "project_id": project_id}, actor=actor))
+            branch = new_record({**values, "project_id": project_id}, actor=actor)
+            repo.insert("branches", branch)
+            repo.bind_owner(branch["id"])
         return self.detail(project_id)
 
-    def update_branch(self, project_id, branch_id, data, *, expected_version, actor):
+    def update_branch(self, project_id, branch_id, data, *, expected_version, actor, confirm_owner_id=""):
         with self._mutation(project_id, expected_version=expected_version, actor=actor, action="更新开发成品") as repo:
             current = require_record(repo, "branches", branch_id, project_id)
             values = clean_fields("branch", dict(data), current=current)
+            if confirm_owner_id:
+                owner_id = repo.active_owner_id(current["owner_username"])
+                if not owner_id or str(owner_id) != confirm_owner_id or values.get("owner_username") != current["owner_username"]:
+                    fail("负责人账号已变化，请刷新后重新核对。", code="development.owner_conflict")
             repo.invalidate_confirmations(project_id, [branch_id])
             repo.update("branches", branch_id, {**values, "updated_at": now_text()})
+            if "owner_username" in values and (values["owner_username"] != current["owner_username"] or confirm_owner_id):
+                repo.bind_owner(branch_id)
         return self.detail(project_id)
 
     def add_component(self, project_id, branch_id, data, *, expected_version, actor):
@@ -264,11 +277,13 @@ class DevelopmentService(DevelopmentCopyMixin, DevelopmentGridMixin):
             repo.invalidate_for_target(project_id, "task", current["task_id"])
         return self.detail(project_id)
 
-    def confirm_branch(self, project_id, branch_id, *, expected_version, actor):
+    def confirm_branch(self, project_id, branch_id, *, expected_version, actor, actor_user_id=None):
         with self._mutation(project_id, expected_version=expected_version, actor=actor, action="负责人确认成品量产完成") as repo:
             branch = require_record(repo, "branches", branch_id, project_id)
             if not branch["owner_username"] or branch["owner_username"] != actor:
                 fail("请由该成品负责人本人确认完成。", code="development.owner_confirmation_required")
+            if not repo.matches_owner(branch_id, actor, actor_user_id):
+                fail("本机负责人账号尚未核实，请核对负责人并保存成品资料后再确认。", code="development.owner_unbound")
             if not branch["production_ready"]:
                 fail("量产条件具备后才能确认完成。")
             if branch["drawing_required"] and not self._has_drawing(project_id, "branch", branch_id):

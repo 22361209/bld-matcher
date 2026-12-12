@@ -8,6 +8,7 @@ from app.platform.audit_store import log_event
 from app.platform.clock import now_text
 
 from .domain import fail, validate_aggregate
+from .ownership import has_accounts
 
 TABLES = {name: f"development_{name}" for name in
           ("projects", "branches", "tasks", "components", "operations", "suppliers", "sources")}
@@ -16,6 +17,25 @@ TABLES = {name: f"development_{name}" for name in
 class SQLiteDevelopmentRepository:
     def __init__(self, connection):
         self.connection = connection
+
+    def bind_owner(self, branch_id):
+        if not has_accounts(self.connection):
+            return
+        self.connection.execute("DELETE FROM development_branch_owners WHERE branch_id=?", (branch_id,))
+        self.connection.execute("""INSERT INTO development_branch_owners(branch_id,user_id)
+            SELECT b.id,u.id FROM development_branches b JOIN users u ON u.username=b.owner_username
+            WHERE b.id=? AND u.active=1""", (branch_id,))
+
+    def matches_owner(self, branch_id, actor, actor_user_id):
+        if not has_accounts(self.connection):
+            return actor_user_id is None
+        return self.connection.execute("""SELECT 1 FROM development_branch_owners o JOIN users u ON o.user_id=u.id
+            WHERE o.branch_id=? AND u.username=? AND u.active=1 AND (? IS NULL OR u.id=?)""",
+            (branch_id, actor, actor_user_id, actor_user_id)).fetchone() is not None
+
+    def active_owner_id(self, username):
+        row = self.connection.execute("SELECT id FROM users WHERE username=? AND active=1", (username,)).fetchone()
+        return row["id"] if row else None
 
     def get(self, kind, identifier):
         row = self.connection.execute(f"SELECT * FROM {TABLES[kind]} WHERE id=?", (identifier,)).fetchone()
@@ -145,7 +165,7 @@ class SQLiteDevelopmentRepository:
         SQLiteDevelopmentDocumentRepository(self.connection).copy_target_links(
             project_id, target_type, source_id, target_id, actor=actor)
 
-    def import_aggregate(self, data, *, allowed_supplier_updates=()):
+    def import_aggregate(self, data, *, allowed_supplier_updates=(), invalidate_branches=()):
         validate_aggregate(data)
         project_id = data["project"]["id"]
         # A UUID has one owning aggregate forever. Never let an imported row steal it.
@@ -172,12 +192,18 @@ class SQLiteDevelopmentRepository:
         for kind, rows in (("suppliers", data.get("suppliers", [])), ("sources", data.get("sources", [])), ("projects", [incoming_project]),
                            *((kind, data.get(kind, [])) for kind in ("branches", "tasks", "components", "operations"))):
             for row in rows:
-                if self.get(kind, row["id"]):
+                existing = self.get(kind, row["id"])
+                if existing:
+                    if (kind == "branches" and existing["owner_username"] != row["owner_username"]
+                            and has_accounts(self.connection)):
+                        self.connection.execute("DELETE FROM development_branch_owners WHERE branch_id=?", (row["id"],))
                     self.update(kind, row["id"], {key: value for key, value in row.items() if key != "id"})
                 else:
                     self.insert(kind, row)
         if "worksheet" in data:
             self.save_worksheet(project_id, data["worksheet"])
+        if invalidate_branches:
+            self.invalidate_confirmations(project_id, invalidate_branches)
         validate_aggregate(self.export_aggregate(project_id))
 
 
@@ -229,5 +255,7 @@ def sync_validate_aggregate(data):
     validate_aggregate(data)
 
 
-def sync_import_aggregate(connection, data, *, allowed_supplier_updates=()):
-    SQLiteDevelopmentRepository(connection).import_aggregate(data, allowed_supplier_updates=allowed_supplier_updates)
+def sync_import_aggregate(connection, data, *, allowed_supplier_updates=(), invalidate_branches=()):
+    SQLiteDevelopmentRepository(connection).import_aggregate(
+        data, allowed_supplier_updates=allowed_supplier_updates, invalidate_branches=invalidate_branches,
+    )

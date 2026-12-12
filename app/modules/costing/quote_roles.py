@@ -39,6 +39,8 @@ _OPTION_TERMS = {
 _OPTION_TERM = re.compile("|".join(map(re.escape, _OPTION_TERMS)))
 _EXCLUDED_TERM = re.compile(rf"(?:不包含|不包括|不含|不带|未含)(?:{_OPTION_TERM.pattern})")
 _BUNDLE_WORDS = re.compile(r"(?:[+&/、,()（）]|及|和|与|含|包含|包括|带|费|合计|总计|费用|的)*")
+_BODY_TERM = re.compile(r"主板|副板|加强板|球头|球销|球座|衬套|胶套|防尘罩|焊接管|焊接件|冲压件|本体|零件")
+_COMBINED = re.compile(r"[+&/、,]|及|和|与|含|包括|带")
 _CATEGORY_OPTION = {"内包装": "inner", "外包装": "outer", "外箱": "outer", "纸箱": "outer",
                     "运费": "freight", "运输费": "freight", "电泳": "ecoat"}
 _SHIPPING = {"运费", "运输费", "成品运费", "出货运费", "发货运费", "运费分摊"}
@@ -61,16 +63,24 @@ def line_quote_role(item: dict) -> str | frozenset[str]:
     # A total covering several optional charges cannot be assigned to just
     # the column it came from. Only a name made up of those charges and their
     # connectors can safely be dropped when all of them are omitted.
+    original = name
     name = _EXCLUDED_TERM.sub("", name).replace("()", "")
+    if name != original and name in _WELD_NAMES:
+        return "weld"
     terms = _OPTION_TERM.findall(name)
     options = frozenset(option for term in terms for option in _OPTION_TERMS[term])
+    # A product together with even one optional charge cannot be apportioned by its section.
+    remainder = _OPTION_TERM.sub("", name)
+    if (options and _COMBINED.search(name) and not _BUNDLE_WORDS.fullmatch(remainder)
+            or (options - {"ecoat"} or "包装" in name) and _BODY_TERM.search(remainder)):
+        return "mixed_body"
     section = _CATEGORY_OPTION.get(category)
     if options and section and section not in options:
         return "unknown"
-    if options - {"inner", "outer"} and re.search("包装|打包", _OPTION_TERM.sub("", name)):
+    if options - {"inner", "outer"} and re.search("包装|打包", remainder):
         return "unknown"
     if len(options) > 1:
-        return options if _BUNDLE_WORDS.fullmatch(_OPTION_TERM.sub("", name)) else "unknown"
+        return options if _BUNDLE_WORDS.fullmatch(remainder) else "unknown"
     if name in _INNER_NAMES or category == "内包装":
         return "inner"
     if name in _OUTER_NAMES or line_identity_changes(item).get("name") == "纸箱":

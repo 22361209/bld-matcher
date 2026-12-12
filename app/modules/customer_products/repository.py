@@ -75,6 +75,11 @@ class SQLiteCustomerProductRepository:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self.connection = connection
 
+    def drawing_path_in_use(self, path: str) -> bool:
+        return self.connection.execute(
+            "SELECT 1 FROM customer_drawing_files WHERE storage_path = ? LIMIT 1", (path,)
+        ).fetchone() is not None
+
     def begin_write(self) -> None:
         self.connection.execute("BEGIN IMMEDIATE")
 

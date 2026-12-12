@@ -16,6 +16,10 @@ DOCUMENT_TABLES = {
 }
 
 
+def link_key(row) -> tuple[str, str, str, str]:
+    return row["project_id"], row["target_type"], row["target_id"], row["document_id"]
+
+
 def export_documents(connection: sqlite3.Connection, project_id: str) -> dict:
     return {
         key: [dict(row) for row in connection.execute(f"SELECT * FROM {table} WHERE project_id = ? ORDER BY id", (project_id,))]
@@ -47,6 +51,8 @@ def validate_documents(aggregate: dict, connection: sqlite3.Connection | None = 
                 existing = connection.execute(f"SELECT * FROM {table} WHERE id = ?", (row["id"],)).fetchone()
                 if existing is not None and existing["project_id"] != project_id:
                     raise ValueError("开发文件 UUID 已属于另一开发单。")
+                if existing is not None and key == "links" and link_key(existing) != link_key(row):
+                    raise ValueError("开发文件关联编号已用于另一对象或文档。")
                 if existing is not None and key == "revisions" and dict(existing) != row:
                     raise ValueError("同一开发修订 ID 的内容或元数据不同，拒绝修改不可变历史。")
     documents = indexes["documents"]
@@ -75,7 +81,11 @@ def validate_documents(aggregate: dict, connection: sqlite3.Connection | None = 
     targets = {"project": {project_id}}
     for kind, key in (("branch", "branches"), ("task", "tasks"), ("operation", "operations")):
         targets[kind] = {row["id"] for row in aggregate[key]}
+    seen_links = set()
     for row in indexes["links"].values():
+        if link_key(row) in seen_links:
+            raise ValueError("同一对象和文档不能重复指定采用版本。")
+        seen_links.add(link_key(row))
         revision = revisions.get(row["revision_id"])
         if (
             revision is None or revision["document_id"] != row["document_id"]
@@ -99,6 +109,16 @@ def import_documents(connection: sqlite3.Connection, aggregate: dict) -> None:
                 saved = connection.execute(f"SELECT * FROM {table} WHERE id=?", (row["id"],)).fetchone()
                 if saved is None or dict(saved) != row:
                     raise ValueError("开发修订未完整写入，已取消导入。")
+            elif key == "links":
+                # Two machines may have independently adopted the same drawing.
+                # Keep this machine's link ID and audit metadata on an identical adoption.
+                connection.execute(
+                    f"""INSERT INTO {table} ({','.join(names)}) VALUES ({placeholders})
+                        ON CONFLICT(project_id,target_type,target_id,document_id) DO UPDATE SET
+                            revision_id=excluded.revision_id, updated_by=excluded.updated_by, updated_at=excluded.updated_at
+                        WHERE revision_id <> excluded.revision_id""",
+                    list(row.values()),
+                )
             else:
                 assignments = ",".join(f"{name}=excluded.{name}" for name in names if name != "id")
                 connection.execute(

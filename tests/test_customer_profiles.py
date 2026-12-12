@@ -85,7 +85,7 @@ class CustomerProfileTest(unittest.TestCase):
         guarded_service = CustomerService(
             self.connection_factory,
             self.service.business_reader,
-            owner_validator=lambda username: username == "active-owner",
+            owner_validator=lambda username, _expected_id: username == "active-owner",
         )
 
         updated = guarded_service.rename(

@@ -2,10 +2,11 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Any
+from uuid import uuid4
 
 from flask import flash, make_response, redirect, render_template, request, send_file
 
-from app.helpers import unique_prefixed_path, user_file_label, user_output_dir
+from app.helpers import user_file_label, user_output_dir
 from app.modules.products.domain import ProductFilterValidationError
 from app.modules.products.factory import get_product_service
 from app.modules.products.catalog_navigation import (
@@ -120,10 +121,8 @@ def register(app) -> None:
         if export_format not in {"bld", "brand"}:
             export_format = "bld"
         format_label = "brand" if export_format == "brand" else "bld"
-        output_path = unique_prefixed_path(
-            user_output_dir(),
-            f"catalog-export-{format_label}-{user_file_label()}-{datetime.now().strftime('%y%m%d')}.xlsx",
-        )
+        stem = f"catalog-export-{format_label}-{user_file_label()}-{datetime.now().strftime('%y%m%d')}"
+        output_path = user_output_dir() / f"{stem}-{uuid4().hex}.xlsx"
         exported = get_product_service().export_catalog(
             output_path,
             filters=filters,
@@ -135,4 +134,4 @@ def register(app) -> None:
         if not exported:
             flash("当前筛选条件下没有可导出的产品。", "error")
             return redirect(_product_page_url(filters, 1))
-        return send_file(output_path, as_attachment=True)
+        return send_file(output_path, as_attachment=True, download_name=f"{stem}.xlsx")

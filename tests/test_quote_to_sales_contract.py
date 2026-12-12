@@ -334,6 +334,26 @@ class QuoteToSalesContractTest(unittest.TestCase):
             with self.assertRaisesRegex(QuoteValidationError, message):
                 self.quote_service.sales_contract_draft(record.quote_no, [record.id], "zh-CN")
 
+    def test_editing_remark_preserves_legacy_price_and_explicit_price_uses_contract_rounding(self):
+        for field in ("tax_price", "net_price"):
+            with self.subTest(field=field):
+                record = self.quote_service.create(
+                    self._quote(bld_no="BLD-LEGACY", currency="CNY", **{field: 10}), actor="sales-user",
+                )
+                with connect(self.database_path) as connection:
+                    connection.execute(f"UPDATE quote_records SET {field} = ? WHERE id = ?", (123.45675, record.id))
+                    connection.commit()
+                for patch_data in ({"remark": "包装"}, {"remark": "包装更新", field: "123.45675"}):
+                    record = self.quote_service.update(record.id, patch_data, actor="sales-user",
+                                                       expected_version=record.version)
+                    self.assertEqual(getattr(record, field), 123.45675)
+                    draft = self.quote_service.sales_contract_draft(record.quote_no, [record.id], "zh-CN")
+                    self.assertEqual(draft["items"][0]["unit_price"], "123.4568")
+                    self.assertEqual(draft["items"][0]["original_unit_price"], "123.45675")
+                revised = self.quote_service.update(record.id, {field: "123.45665"}, actor="sales-user",
+                                                    expected_version=record.version)
+                self.assertEqual(getattr(revised, field), 123.4567)
+
     def test_legacy_price_is_rounded_for_review_and_signed_without_changing_the_quote(self) -> None:
         record = self.quote_service.create(
             self._quote(bld_no="BLD-LEGACY", currency="CNY", tax_price="1"),

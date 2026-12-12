@@ -101,7 +101,8 @@ class CostingQuoteScenariosTest(TestCase):
                 self.assertEqual(quote(sheet, **flags)["minimum_tax_price"], "13.75")
                 self.assertEqual(quote(sheet, **{**flags, first: True, second: True})["minimum_tax_price"], "22")
                 for partial in (first, second):
-                    scope = Scope(**{**flags, partial: True})
+                    scope = Scope(ecoat=partial == "ecoat", inner=partial == "inner",
+                                  outer=partial == "outer", freight=partial == "freight")
                     self.assertIn("第2行", scope_quote(sheet, scope, details=True)["problem"])
                     public = scope_quote(sheet, scope, details=False)
                     self.assertIsNone(public["minimum_tax_price"])
@@ -115,6 +116,26 @@ class CostingQuoteScenariosTest(TestCase):
         self.assertEqual(quote(model(items=items), **flags)["minimum_tax_price"], "22")
         items.append({"category": "外包装", "name": "主板+外箱+运费", "amount": "2"})
         self.assertIn("第4行", quote(model(items=items), **dict.fromkeys(OPTIONS, False))["problem"])
+
+    def test_body_and_one_optional_charge_require_a_split_or_an_explicit_assignment(self):
+        flags = dict.fromkeys(OPTIONS, False)
+        for name, category in (("球头含内盒", "内包装"), ("球头含内盒", "球头"), ("主板+外箱", "外包装"),
+                               ("主板含运费", "运费"), ("焊接管含电泳", "焊接组件"), ("内袋＋衬套", "内包装"),
+                               ("控制臂含纸箱", "外包装")):
+            with self.subTest(name=name, category=category):
+                item = {"category": category, "name": name, "amount": "90"}
+                data = [{"name": "副板", "amount": "10"}, item]
+                mixed = model(items=data, approved_cost=None)
+                result = quote(mixed, **flags)
+                self.assertIn("第2行", result["problem"])
+                self.assertIsNone(result["minimum_tax_price"])
+                omitted = Scope(ecoat=False, inner=False, outer=False, freight=False)
+                self.assertIsNone(scope_quote(mixed, omitted, details=False)["minimum_tax_price"])
+                item["quote_role"] = "assembly"
+                self.assertEqual(quote(model(items=data), **flags)["net_cost"], "100")
+        for name in ("主板不含运费", "主板（不含运费）", "主板不含内盒"):
+            sheet = model(items=[{"name": name, "category": "焊接组件", "amount": "10"}])
+            self.assertEqual(quote(sheet, **flags)["net_cost"], "10")
 
     def test_conflicting_named_charge_and_category_cannot_be_priced_as_one_option(self):
         for name, category in (("外箱", "内包装"), ("成品运费", "内包装"), ("包装费含运费", "运费")):

@@ -35,8 +35,10 @@ class ProductCatalogRepositoryMixin(ProductRepositoryContext):
         language: str | None = None,
         include_price: bool = True,
     ) -> int:
-        if language is not None:
-            filters = replace(filters, language=language)
+        # Item selections use the page language even when the workbook is
+        # translated. Apply visibility for the export language below.
+        if language is not None and filters.visibility == "visible":
+            filters = replace(filters, visibility="all")
         rows = self._rows(
             filters,
             limit=None,

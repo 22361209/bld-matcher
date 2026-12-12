@@ -51,12 +51,12 @@ class CustomerIdentityRouteTest(unittest.TestCase):
         with patch.object(identity_web, "get_customer_service", return_value=service):
             response = app.test_client().post(
                 "/customers/1/owner",
-                data={"owner_username": "008", "version": "original"},
+                data={"owner_username": "2:008", "version": "original"},
                 headers={"Accept": "application/json"},
             )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.get_json(), {"ok": True, "customer": {"id": 1, "name": "测试客户"}})
-        self.assertEqual(calls, [((1, "008"), {"actor": "tester", "expected_version": "original"})])
+        self.assertEqual(calls, [((1, "008"), {"actor": "tester", "expected_version": "original", "expected_owner_id": "2"})])
 
     def test_identity_routes_require_the_dedicated_permission(self) -> None:
         denied_app = self._route_app({"edit_customers"})

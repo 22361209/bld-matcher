@@ -61,8 +61,8 @@
           <td>{{ record.customer_name }}</td>
           <td>{{ record.bld_no or record.product_model }}</td>
           <td>{{ record.customer_product_code }}</td>
-          <td>{% if record.tax_price is not none %}{{ "%.4f"|format(record.tax_price) }}{% endif %}</td>
-          <td>{% if record.net_price is not none %}{{ "%.4f"|format(record.net_price) }}{% endif %}</td>
+          <td>{% if record.tax_price is not none %}{{ record.tax_price|quote_price }}{% endif %}</td>
+          <td>{% if record.net_price is not none %}{{ record.net_price|quote_price }}{% endif %}</td>
           <td>{{ record.currency }}</td>
           <td>{{ record.quoted_by }}</td>
           <td>{{ record.remark }}</td>

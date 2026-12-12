@@ -115,6 +115,71 @@ class DevelopmentSyncTest(unittest.TestCase):
         with connect(self.target) as connection:
             self.assertEqual(connection.execute("SELECT count(*) FROM development_document_revisions").fetchone()[0], 1)
 
+    def test_independent_adoption_of_same_document_is_idempotent_and_revision_can_advance(self):
+        i = self.ids
+        self.apply(self.package())
+        local_id = str(uuid4())
+        with connect(self.target) as db:
+            db.execute("UPDATE development_document_links SET id=?, updated_by='local'", (local_id,))
+            db.commit()
+        self.assertEqual(self.apply(self.package())["development"]["unchanged"], 1)
+        second = str(uuid4())
+        with connect(self.source) as db:
+            revision = dict(db.execute("SELECT * FROM development_document_revisions").fetchone())
+            revision.update(id=second, revision_no=2, label="B", storage_path=self.relative.replace(i["revision"], second))
+            db.execute(f"INSERT INTO development_document_revisions ({','.join(revision)}) "
+                       f"VALUES ({','.join('?' for _ in revision)})", tuple(revision.values()))
+            db.execute("UPDATE development_document_links SET revision_id=?", (second,))
+            db.commit()
+        file = self.source_files / revision["storage_path"]
+        file.parent.mkdir(parents=True)
+        file.write_bytes(PDF)
+        package = self.package()
+        self.assertEqual(self.apply(package, selected=True)["development"]["updated"], 1)
+        self.assertEqual(self.apply(package)["development"]["unchanged"], 1)
+        with connect(self.target) as db:
+            self.assertEqual([tuple(row) for row in db.execute("SELECT id,revision_id FROM development_document_links")],
+                             [(local_id, second)])
+            self.assertEqual(db.execute("SELECT count(*) FROM development_document_revisions").fetchone()[0], 2)
+
+    def test_retained_operation_requires_reconfirmation_only_on_the_affected_side(self):
+        i = self.ids
+        other = str(uuid4())
+        with connect(self.source) as db:
+            db.execute("""UPDATE development_tasks SET owner_username='alice', status='completed',
+                          actual_date='2026-10-01', drawing_required=0, drawing_reason='免图'""")
+            db.execute("""UPDATE development_operations SET owner_username='alice', status='completed',
+                          actual_date='2026-10-01'""")
+            task = dict(db.execute("SELECT * FROM development_tasks").fetchone())
+            task.update(id=other, name="右侧独立任务")
+            db.execute(f"INSERT INTO development_tasks ({','.join(task)}) VALUES ({','.join('?' for _ in task)})",
+                       tuple(task.values()))
+            db.execute("UPDATE development_components SET task_id=? WHERE id=?", (other, i["rightpin"]))
+            db.execute("""UPDATE development_branches SET owner_username='alice',production_ready=1,
+                        actual_date='2026-10-02',confirmed_by='alice',confirmed_at=?,drawing_required=0,
+                        drawing_reason='免图'""", (NOW,))
+            db.commit()
+        self.apply(self.package())
+        target = DevelopmentService(lambda: SQLiteDevelopmentUnitOfWork(self.target))
+        state = target.detail(i["project"])
+        target.add_operation(i["project"], i["task"], {"name": "新增热处理", "sequence": 2,
+                             "owner_username": "bob", "status": "completed", "actual_date": "2026-10-02"},
+                             actor="bob", expected_version=state["project"]["version"])
+        with connect(self.source) as db:
+            db.execute("UPDATE development_projects SET title='修改标题'")
+            db.commit()
+        package = self.package()
+        conflict, = self.dst.preview(package)["summary"]["development"]["conflicts"]
+        self.assertIn("新增热处理", str(conflict["fields"]))
+        self.assertIn("重新确认", str(conflict["fields"]))
+        self.apply(package, selected=True)
+        detail = target.detail(i["project"])
+        branches = {row["side"]: row for row in detail["branches"]}
+        self.assertEqual(branches["left"]["confirmed_by"], "")
+        self.assertEqual(branches["left"]["actual_date"], "")
+        self.assertEqual(branches["right"]["confirmed_by"], "alice")
+        self.assertEqual({row["name"] for row in detail["operations"]}, {"试制", "新增热处理"})
+
     def create_worksheet(self, *, material="锻打"):
         service = DevelopmentService(lambda: SQLiteDevelopmentUnitOfWork(self.source))
         sheet = {"core_code": "8274", "started": True, "rows": [

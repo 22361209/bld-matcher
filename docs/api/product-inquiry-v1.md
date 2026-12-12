@@ -24,6 +24,10 @@ Authorization: Bearer <key>
 
 响应只包含稳定产品字段，不包含服务器图片路径或数据库实现字段。
 
+## Product Price
+
+`POST /api/v1/products/{product_id}/price` 需要 `products:write` 和 `Idempotency-Key`。请求体携带查询结果中的 `expected_updated_at` 与新的 `price_cny`。单价必须是 0 到 10,000,000 之间的有限数字，写入时按十进制四舍五入到分，例如 2.675 元保存为 2.68 元。读取历史产品时仍可返回原有的高精度单价。版本过期会返回 `412 product.version_conflict`。
+
 ## Product BLD NO. Rename
 
 ```http
@@ -78,6 +82,8 @@ Content-Type: application/json
 ```
 
 号码匹配保留人工映射。输入完整 BLD 时优先匹配原编号。多个产品的编号去掉标点后相同且原编号无法区分，或同一 OE 指向不同型号时，结果提示人工确认，不会用目录中的第一条给出单价。仅末尾状态字母 A–E 不同的同型号沿用状态优选。
+
+单个 K 开头的号码与批量查询采用相同匹配顺序，包括完整型号和品牌别名。未命中时再查 BLD 片段。单个四位纯数字仍优先作为 BLD 片段查询。响应的 `rows_limit` 只限制返回的明细数，Excel 包含全部匹配行。
 
 运行询价需要 `inquiries:run`，该权限包括含税、未税和美金价模式。也可以使用 `text` 传入逗号、分号、斜杠、换行或空格分隔的号码。`numbers` 与 `text` 至少有一项。
 

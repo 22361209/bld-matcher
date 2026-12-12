@@ -82,6 +82,11 @@ def _source_for_slot(image_dir: Path, row: dict[str, object], field: str, slot: 
     return None
 
 
+def selected_image_sources(product_rows: list[dict[str, object]], image_dir: Path) -> set[Path]:
+    return {source for row in product_rows for slot, field in enumerate(IMAGE_SLOT_FIELDS, 1)
+            if (source := _source_for_slot(image_dir, row, field, slot)) is not None}
+
+
 def collect_product_image_exports(
     product_rows: list[dict[str, object]],
     image_dir: Path | None,

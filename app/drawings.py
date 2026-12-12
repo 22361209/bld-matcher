@@ -67,13 +67,14 @@ def resolve_drawing_path(relative_path: object) -> Path | None:
     return path if path.exists() and path.is_file() else None
 
 
-def drawing_owners(connection: sqlite3.Connection) -> dict[str, set[str]]:
+def drawing_owners(connection: sqlite3.Connection, *, include_legacy_root: bool = False) -> dict[str, set[str]]:
     owners: dict[str, set[str]] = {}
     for row in connection.execute("SELECT bld_no, drawing_path FROM products"):
         code = row["bld_no"]
         owners.setdefault(media_name_key(drawing_storage_name(code)), set()).add(code)
         reference = Path(row["drawing_path"] or "")
-        if reference.parent == Path("drawings/pdf"):
+        parent = media_name_key(reference.parent.as_posix())
+        if parent == "drawings/pdf" or (include_legacy_root and parent == "drawings"):
             owners.setdefault(media_name_key(reference.name), set()).add(code)
     return owners
 

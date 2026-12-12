@@ -8,6 +8,7 @@ from .bom_common import (
     assembly_revision, link_id, part, plate_code, positive, revision_time,
 )
 from .bom_parts import PlateConflict, reserved_plate_code, save_part, stock
+from .bom_pending import check_pending, pending_rows
 from .bom_removal import delete_part, install_removals, remove_link, restore_link
 from .domain import material_grade_for_code
 from .specification import _parse_material_spec_text
@@ -48,6 +49,7 @@ def add_link(conn, parent, child, qty: float = 1, active=1, origin=None):
     if conn.execute("SELECT 1 FROM bom_removed_links WHERE parent=? AND child=?", (parent, child)).fetchone():
         raise ValueError("这条关系已移除，请在“已移除”中恢复。")
     if active and not origin:
+        check_pending(conn, parent=parent, child=child)
         check_assembly_tubes(conn, child)
     if parent == child or conn.execute("""WITH RECURSIVE descendants(code) AS
         (SELECT child FROM bom_links WHERE parent=? UNION SELECT b.child FROM bom_links b
@@ -55,13 +57,6 @@ def add_link(conn, parent, child, qty: float = 1, active=1, origin=None):
         raise ValueError("这条关系会形成循环 BOM。")
     conn.execute("INSERT INTO bom_links VALUES (?,?,?,?,?,?,?)",
                  (link_id(parent, child), parent, child, positive(qty, "装配用量"), active, origin, revision_time()))
-
-
-def pending_rows(conn):
-    return [dict(r) for r in conn.execute("""SELECT m.* FROM material_items m
-        LEFT JOIN bom_links b ON b.origin=m.sync_id LEFT JOIN bom_source_aliases a ON a.origin=m.sync_id
-        LEFT JOIN bom_removed_sources r ON r.origin=m.sync_id
-        WHERE b.sync_id IS NULL AND a.origin IS NULL AND r.origin IS NULL ORDER BY m.model,m.code,m.id""")]
 
 
 def migrate_rows(conn):
@@ -194,6 +189,7 @@ def save_assembly(conn, data, actor):
         link = conn.execute("SELECT qty,active FROM bom_links WHERE parent=? AND child=?", (code, child_code)).fetchone()
         if link:
             if link["active"]:
+                check_pending(conn, parent=code, child=child_code)
                 check_assembly_tubes(conn, child_code)
             if link["qty"] != qty:
                 conn.execute("UPDATE bom_links SET qty=?,updated_at=? WHERE parent=? AND child=?",
@@ -253,6 +249,7 @@ def update_bom(conn, data, actor="local"):
             if data.get("revision") and (not original or original[0] != data["revision"]):
                 raise ValueError("装配关系已变更，请重新核对。")
             if data.get("active") == "1":
+                check_pending(conn, parent=parent["code"], child=current["code"])
                 check_assembly_tubes(conn, current["code"])
             cursor = conn.execute("""UPDATE bom_links SET qty=?,active=?,updated_at=? WHERE parent=? AND child=?""",
                 (positive(data.get("qty"), "装配用量"), int(data.get("active") == "1"), revision_time(), parent["code"], current["code"]))
@@ -277,6 +274,8 @@ def update_bom(conn, data, actor="local"):
     source = part(conn, data.get("source", "")) if action == "copy" else None
     if action == "copy" and (not source or source["kind"] != kind):
         raise ValueError("请选择有效的复制来源。")
+    if source and data.get("copy_children") == "1":
+        check_pending(conn, parent=source["code"])
     name = str(data.get("name", "")).strip()
     if kind not in KINDS or not name:
         raise ValueError("请填写物料类型和名称。")
@@ -297,8 +296,9 @@ def update_bom(conn, data, actor="local"):
     if parent and action != "edit":
         add_link(conn, parent["code"], code, data.get("qty"))
 
-def validate_graph(conn):
+def validate_graph(conn, *, previous_overlaps=()):
     """Check the merged local graph after applying a cross-device package."""
+    check_pending(conn, overlap=True, previous=previous_overlaps)
     rows = {r["code"]: dict(r) for r in conn.execute("SELECT * FROM bom_parts")}
     for code, r in rows.items():
         if not code.strip() or not r["name"] or r["kind"] not in (*KINDS, PLATE):

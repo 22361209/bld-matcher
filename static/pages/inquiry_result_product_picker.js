@@ -1,11 +1,12 @@
 import { renderInquiryProductImage } from "./inquiry_result_images.js?v=20260808-1";
-import { applyInquiryRowProduct, resetInquirySelection } from "./inquiry_result_options.js?v=20261212-1";
+import { applyInquiryRowProduct, resetInquirySelection } from "./inquiry_result_options.js?v=20261213-3";
 import {
   createInquiryRequestGate,
+  formatCatalogPrice,
   inquiryProductDisplay,
   rankInquiryProducts,
   validateInquiryPrice,
-} from "./inquiry_result_rules.js?v=20260808-1";
+} from "./inquiry_result_rules.js?v=20261213-3";
 
 export const setupInquiryProductPicker = (root, adjustments) => {
   const doc = root.nodeType === 9 ? root : root.ownerDocument;
@@ -148,7 +149,7 @@ export const setupInquiryProductPicker = (root, adjustments) => {
     if (statusRegion instanceof HTMLElement) {
       const priceMessage = catalogPrice === ""
         ? "目录含税价未填写"
-        : `含税单价更新为 ¥${Number(catalogPrice).toFixed(2)}`;
+        : `含税单价更新为 ¥${formatCatalogPrice(catalogPrice)}`;
       statusRegion.textContent = `已改为 ${display.bldNo}，${priceMessage}。`;
     }
     close();
@@ -317,7 +318,7 @@ export const setupInquiryProductPicker = (root, adjustments) => {
       const price = row.querySelector("[data-inquiry-tax-price]");
       if (price instanceof HTMLInputElement) {
         price.disabled = false;
-        price.value = row.dataset.defaultPrice ? Number(row.dataset.defaultPrice).toFixed(2) : "";
+        price.value = row.dataset.defaultPrice ? formatCatalogPrice(row.dataset.defaultPrice) : "";
         adjustments.setPriceError(
           price,
           validateInquiryPrice(price.value, { allowBlank: true }),

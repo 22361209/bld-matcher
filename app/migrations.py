@@ -1271,6 +1271,14 @@ def _add_user_session_version(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 0")
 
 
+def _add_development_branch_owners(conn: sqlite3.Connection) -> None:
+    from .modules.development.ownership import install_local_owners
+
+    # Partial historical databases for individual modules can omit either directory.
+    if {"username", "created_at", "updated_at"} <= _columns(conn, "users") and _columns(conn, "development_branches"):
+        install_local_owners(conn)
+
+
 def _add_bilingual_catalog(conn: sqlite3.Connection) -> None:
     from .modules.products.catalog_language import ITEM_TRANSLATIONS
 
@@ -1498,6 +1506,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     ("055_business_date_changes", _track_business_date_changes),
     ("056_catalog_price_permissions", migrate_catalog_price_permissions),
     ("057_user_session_version", _add_user_session_version),
+    ("058_development_branch_owners", _add_development_branch_owners),
 )
 
 

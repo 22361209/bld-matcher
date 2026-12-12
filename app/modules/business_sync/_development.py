@@ -6,6 +6,7 @@ from pathlib import Path
 
 from ._development_documents import export_documents, import_documents, validate_documents
 from ._development_files import copy_accepted_files, file_snapshot
+from ._development_merge import row_index, stale_confirmations
 
 
 AGGREGATE_KEYS = ("branches", "tasks", "components", "operations", "suppliers", "sources", "documents", "revisions", "links")
@@ -44,9 +45,14 @@ def aggregate_status(local: dict | None, incoming: dict) -> str:
     if _comparable(local["project"]) != _comparable(incoming["project"]):
         return "conflict"
     for key in AGGREGATE_KEYS:
-        local_rows = {row["id"]: row for row in local[key]}
-        if any(_comparable(local_rows.get(row["id"], {})) != _comparable(row) for row in incoming[key]):
-            return "conflict"
+        local_rows = row_index(key, local[key])
+        for identity, row in row_index(key, incoming[key]).items():
+            old = local_rows.get(identity, {})
+            if key == "links":
+                if old.get("revision_id") != row["revision_id"]:
+                    return "conflict"
+            elif _comparable(old) != _comparable(row):
+                return "conflict"
     return "unchanged"
 
 
@@ -151,7 +157,10 @@ def apply_aggregates(connection: sqlite3.Connection, package_path: Path, incomin
         expected.update({row["storage_path"]: row["sha256"] for row in aggregate["revisions"]})
     allowed_suppliers = accepted_supplier_updates(connection, accepted)
     for aggregate in accepted:
-        sync_import_aggregate(connection, aggregate, allowed_supplier_updates=allowed_suppliers)
+        before = local.get(aggregate["id"])
+        stale = stale_confirmations(before, aggregate) if before else {}
+        sync_import_aggregate(connection, aggregate, allowed_supplier_updates=allowed_suppliers,
+                              invalidate_branches=list(stale))
         import_documents(connection, aggregate)
     accepted_ids = {aggregate["id"] for aggregate in accepted}
     for aggregate in export_aggregates(connection):
@@ -196,14 +205,27 @@ def aggregate_fields(local: dict, incoming: dict) -> list[dict]:
     labels = {"project": "开发单", "branches": "成品", "tasks": "任务", "components": "组件", "operations": "工序", "suppliers": "供应商", "sources": "借用来源", "documents": "文档", "revisions": "文件修订", "links": "采用版本"}
     field_labels = {**FIELD_LABELS, "title": "名称", "owner_username": "负责人", "planned_date": "计划日期", "actual_date": "实际日期", "status": "进度", "task_id": "共用任务", "borrowed_code": "借用编号", "code": "本型号编码", "notes": "备注", "revision_id": "采用修订", "sha256": "文件摘要", "label": "修订版本"}
     result = []
+    stale = stale_confirmations(local, incoming)
+    for code in stale.values():
+        result.append({"label": f"成品 {code} · 量产确认", "before": "确认依据与合并结果不同",
+                       "after": "合并后须由负责人重新确认", "changed": True})
     if "worksheet" in incoming:
         result.extend(_worksheet_fields(local["worksheet"], incoming["worksheet"]))
     for key in ("project", *AGGREGATE_KEYS):
         old_rows = [local["project"]] if key == "project" else local[key]
         new_rows = [incoming["project"]] if key == "project" else incoming[key]
-        old_index = {row["id"]: row for row in old_rows}
-        for row in new_rows:
-            before = old_index.get(row["id"], {})
+        old_index = row_index(key, old_rows)
+        new_index = row_index(key, new_rows)
+        for identity, row in old_index.items():
+            if identity not in new_index:
+                label = row.get("code") or row.get("name") or row.get("title") or row["id"]
+                result.append({"label": f"{labels[key]} {label}", "before": "仅本机有", "after": "保留本机记录", "changed": True})
+        for identity, row in new_index.items():
+            before = old_index.get(identity, {})
+            if key == "branches" and identity in stale:
+                row = dict(row, confirmed_by="", confirmed_at="", actual_date="")
+            if key == "links" and before.get("revision_id") == row["revision_id"]:
+                continue
             record_label = row.get("code") or row.get("name") or row.get("title") or row.get("number") or row["id"]
             for field, value in row.items():
                 if field in {"id", "version"} or before.get(field) == value:

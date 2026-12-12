@@ -100,6 +100,31 @@ def sales_form() -> MultiDict[str, str]:
 
 
 class ContractDocumentModuleTest(unittest.TestCase):
+    def test_clearing_contract_terms_does_not_restore_defaults_in_pdf(self) -> None:
+        for form, parse, module, generate in (
+            (purchase_form(), form_parser.purchase_contract_from_form, purchase_pdf, purchase_pdf.generate_purchase_contract_pdf),
+            (sales_form(), form_parser.sales_contract_from_form, sales_pdf, sales_pdf.generate_sales_contract_pdf),
+        ):
+            with self.subTest(kind=generate.__name__), tempfile.TemporaryDirectory() as directory:
+                fields = ("price_note", "quality_terms", "delivery_address", "payment_terms")
+                for field in fields:
+                    form.pop(field, None)
+                defaults = parse(form)
+                self.assertTrue(defaults["payment_terms"])
+                self.assertTrue(defaults["quality_terms"])
+                for field in fields:
+                    form[field] = "  "
+                form["remark"] = "货到即付，送乙方提货点，未税"
+                contract = parse(form)
+                self.assertTrue(all(contract[field] == "" for field in fields))
+                with patch.object(module, "_p", wraps=module._p) as paragraph:
+                    generate(contract, Path(directory) / "contract.pdf")
+                text = "\n".join(str(call.args[0]) for call in paragraph.call_args_list)
+                self.assertIn(form["remark"], text)
+                for field in fields:
+                    if defaults[field]:
+                        self.assertNotIn(defaults[field].splitlines()[0], text)
+
     @unittest.skipUnless(shutil.which("node"), "Node.js is unavailable.")
     def test_contract_preview(self) -> None:
         root = Path(__file__).resolve().parents[1]

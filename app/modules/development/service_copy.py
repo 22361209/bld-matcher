@@ -25,6 +25,8 @@ class DevelopmentCopyMixin:
         with self._mutation(project_id, expected_version=expected_version, actor=actor, action="复制另一手开发结构") as repo:
             original_branch = require_record(repo, "branches", source_branch_id, project_id)
             inherited = {key: original_branch[key] for key in FIELDS["branch"]}
+            if not repo.matches_owner(source_branch_id, actor=original_branch["owner_username"], actor_user_id=None):
+                inherited["owner_username"] = ""
             values = {**inherited, **values}
             if not copy_drawings:
                 values["drawing_status"] = "not_started"
@@ -42,6 +44,7 @@ class DevelopmentCopyMixin:
                 component_codes[identifier] = clean_fields("component", overrides, current=source_by_id[identifier])
             branch = new_record({**values, "project_id": project_id}, actor=actor)
             repo.insert("branches", branch)
+            repo.bind_owner(branch["id"])
             mapping, pending = {}, list(source)
             task_map, operation_map = {}, {}
             while pending:

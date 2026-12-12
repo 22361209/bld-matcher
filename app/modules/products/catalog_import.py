@@ -6,7 +6,6 @@ import os
 import shutil
 import uuid
 from dataclasses import dataclass, field as dataclass_field
-from decimal import Decimal, InvalidOperation
 from io import BytesIO
 from pathlib import Path
 from typing import Iterable
@@ -18,7 +17,7 @@ from app.matcher import compact_text, find_catalog_header_row
 from app.product_media import product_image_storage_name, validate_product_image_file
 from app.product_image_processing import PRODUCT_IMAGE_OUTPUT_SUFFIX, process_product_image
 
-from .domain import ProductRecord
+from .domain import ProductRecord, validated_price_value
 from .catalog_language import CATALOG_IMPORT_HEADERS, catalog_values
 
 
@@ -142,12 +141,9 @@ class CatalogImportStorage:
 def _price(value: object, *, row_number: int) -> float:
     text = compact_text(value).replace(",", "").removeprefix("¥")
     try:
-        parsed = Decimal(text)
-    except InvalidOperation as exc:
-        raise ValueError(f"第 {row_number} 行“导入单价”必须是数字。") from exc
-    if not parsed.is_finite() or parsed < 0:
-        raise ValueError(f"第 {row_number} 行“导入单价”必须大于或等于 0。")
-    return float(parsed)
+        return validated_price_value(text)
+    except ValueError as exc:
+        raise ValueError(f"第 {row_number} 行“导入单价”无效。{exc}") from exc
 
 
 def _nonempty_row(row: tuple[object, ...]) -> bool:

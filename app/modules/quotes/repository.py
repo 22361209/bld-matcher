@@ -20,6 +20,7 @@ from .domain import (
     QuoteFilters,
     QuoteRecord,
     QuoteStats,
+    quote_price_text,
 )
 
 
@@ -29,8 +30,8 @@ QUOTE_COLUMN_EXPRESSIONS = {
     "customer_name": "COALESCE(customer_name, '')",
     "bld_no": "COALESCE(NULLIF(bld_no, ''), product_model, '')",
     "customer_product_code": "COALESCE(customer_product_code, '')",
-    "tax_price": "CASE WHEN tax_price IS NULL THEN '' ELSE printf('%.4f', tax_price) END",
-    "net_price": "CASE WHEN net_price IS NULL THEN '' ELSE printf('%.4f', net_price) END",
+    "tax_price": "QUOTE_PRICE_TEXT(tax_price)",
+    "net_price": "QUOTE_PRICE_TEXT(net_price)",
     "currency": "COALESCE(currency, '')",
     "quoted_by": "COALESCE(quoted_by, '')",
     "source_type": "COALESCE(source_type, '')",
@@ -125,6 +126,7 @@ def _filter_clauses(filters: QuoteFilters) -> tuple[list[str], list[object]]:
 class SQLiteQuoteRepository:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self.connection = connection
+        connection.create_function("QUOTE_PRICE_TEXT", 1, quote_price_text, deterministic=True)
 
     def add(self, draft: QuoteDraft) -> QuoteRecord:
         values = draft.storage_values()

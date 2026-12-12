@@ -37,6 +37,43 @@ class ExportFormParser(HTMLParser):
 
 
 class ProductCatalogExportFormTest(WebAppTestBase):
+    def test_chinese_item_counts_and_selection_follow_the_page_in_both_export_languages(self) -> None:
+        from app.modules.products.factory import get_product_service
+
+        service = get_product_service()
+        for code, en, zh in (
+            ("L", "Control Arm", "左控制臂"), ("R", "Control Arm", "右控制臂"),
+            ("R2", "Right Arm", "右控制臂"), ("B", "Control Arm", ""),
+        ):
+            service.save({"bld_no": f"K7432-{code}", "item": en, "item_zh": zh, "series": code}, actor="test")
+        filters = {"bld": "K7432-", "language": "zh"}
+        options = service.filter_options(filters)
+        self.assertEqual({option.value: option.count for option in options.item},
+                         {"左控制臂": 1, "右控制臂": 2, "": 1})
+        self.assertEqual({option.value for option in service.filter_options({**filters, "item": "右控制臂"}).brand},
+                         {"R", "R2"})
+        self.assertEqual(service.search({**filters, "item": ""}).total, 1)
+        self.assertEqual(service.search({**filters, "language": "en", "item": "Control Arm"}).total, 3)
+        self.client.post("/login", data={"username": "007", "password": "test-admin-pw", "next": "/"})
+        page = self.client.get("/products", query_string={"bld": "K7432-", "lang": "zh", "item": "右控制臂"})
+        html = page.get_data(as_text=True)
+        self.assertIn("K7432-R2", html)
+        self.assertNotIn("K7432-L", html)
+        parser = ExportFormParser()
+        parser.feed(html)
+        for language in ("zh", "en"):
+            form = MultiDict(parser.fields)
+            form["export_language"] = language
+            response = self.client.post(parser.action, data=form)
+            self.assertEqual(response.status_code, 200)
+            workbook = load_workbook(io.BytesIO(response.data), read_only=True, data_only=True)
+            try:
+                self.assertEqual([row[0] for row in workbook.worksheets[0].iter_rows(min_row=2, values_only=True)],
+                                 ["K7432-R", "K7432-R2"])
+            finally:
+                workbook.close()
+                response.close()
+
     def test_rendered_export_form_submits_current_multiselect_filters(self) -> None:
         from app.modules.products.persistence import upsert_product
 

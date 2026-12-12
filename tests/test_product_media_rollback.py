@@ -90,6 +90,65 @@ class ProductMediaRollbackTests(WebAppTestBase):
         self.assertEqual(self.service.get(old.id), old)
         self.assertEqual(self.files(), before)
 
+    def _legacy_images(self):
+        images = self.root / "data" / "product_images"
+        for directory in (images, images / "thumbs"):
+            (directory / f"{self.code}_2.webp").rename(directory / f"{self.code}-2.webp")
+        with self.web.connect(self.web.DB_PATH) as connection:
+            connection.execute("UPDATE products SET image_path='', image_path_2='' WHERE id=?", (self.original.id,))
+        return images
+
+    def test_empty_slots_copy_and_rename_legacy_images_and_thumbnails(self):
+        from app.helpers import _data_product_image_name
+
+        images = self._legacy_images()
+        copied = self.service.copy_as_new(self.original.id, {"bld_no": "K9011"}, actor="tester")
+        self.assertEqual(_data_product_image_name(self.code, 2), f"{self.code}-2.webp")
+        backup = self.root / "legacy-rename.sqlite3"
+        self.service.rename_bld_no(self.code, "K9020", actor="tester", backup_path=backup)
+        renamed = self.service.get(self.original.id)
+        for product in (copied, renamed):
+            for slot, reference in enumerate((product.image_path, product.image_path_2), 1):
+                name = f"{product.bld_no}_{slot}.webp"
+                self.assertEqual(reference, f"data_product_images/{name}")
+                for folder in (images, images / "thumbs"):
+                    with Image.open(folder / name) as photo:
+                        self.assertEqual(photo.format, "WEBP")
+        with sqlite3.connect(backup) as database:
+            self.assertEqual(database.execute("SELECT image_path, image_path_2 FROM products WHERE id=?",
+                                              (self.original.id,)).fetchone(), ("", ""))
+        old = self.service.save({"bld_no": self.code}, actor="tester")
+        for slot in (1, 2):
+            self.assertEqual(_data_product_image_name(old.bld_no, slot), "")
+            self.assertEqual((images / f"K9020_{slot}.webp").read_bytes(),
+                             self.before[f"product_images/{self.code}_{slot}.webp"])
+
+    def test_legacy_rename_rolls_back_and_shared_or_duplicate_sources_cannot_move(self):
+        images = self._legacy_images()
+        before = self.files()
+        old = self.service.get(self.original.id)
+        backup = self.root / "rollback-legacy.sqlite3"
+        with patch("app.modules.products.persistence.log_event", side_effect=RuntimeError("audit unavailable")):
+            with self.assertRaisesRegex(RuntimeError, "audit"):
+                self.service.rename_bld_no(self.code, "K9021", actor="tester", backup_path=backup)
+        self.assertEqual(self.files(), before)
+        self.assertEqual(self.service.get(self.original.id), old)
+        duplicate = images / f"{self.code}_2.webp"
+        duplicate.write_bytes((images / f"{self.code}-2.webp").read_bytes())
+        with self.assertRaisesRegex(ValueError, "多张旧图片"):
+            self.service.rename_bld_no(self.code, "K9021", actor="tester", backup_path=backup)
+        duplicate.unlink()
+        other = self.service.save({"bld_no": "SHARED-LEGACY"}, actor="tester")
+        with self.web.connect(self.web.DB_PATH) as db:
+            db.execute("UPDATE products SET image_path=? WHERE id=?",
+                       (f"data_product_images/{self.code}-2.webp", other.id))
+        with self.assertRaisesRegex(ValueError, "图片归属"):
+            self.service.rename_bld_no(self.code, "K9021", actor="tester", backup_path=backup)
+        with self.assertRaisesRegex(ValueError, "图片归属"):
+            self.service.copy_as_new(self.original.id, {"bld_no": "K9021"}, actor="tester")
+        self.assertIsNone(self.service.find_by_bld("K9021"))
+        self.assertEqual(self.files(), before)
+
     def test_explicit_image_path_cannot_reassign_another_product_slot(self):
         with self.assertRaisesRegex(ValueError, "图片归属"):
             self.service.save({"bld_no": "OTHER", "image_path": self.original.image_path_2}, actor="tester")

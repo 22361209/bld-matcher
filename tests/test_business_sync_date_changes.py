@@ -143,6 +143,35 @@ class BusinessSyncDateChangesTest(unittest.TestCase):
             self.assertIsNotNone(target.execute("SELECT id FROM products WHERE bld_no='ADDED'").fetchone())
             self.assertIsNotNone(target.execute("SELECT id FROM quote_records WHERE sync_id='quote-key'").fetchone())
 
+    def test_relayed_and_recreated_products_still_require_explicit_restoration(self):
+        package = self.package()
+        self.apply(package, self.repo.preview(package))
+        with connect(self.target) as target:
+            target.execute("DELETE FROM products WHERE bld_no='ADDED'")
+            target.execute("UPDATE business_date_changes SET changed_at='2000-01-01 00:00:00' WHERE identity='ADDED'")
+        relay = BusinessSyncRepository(self.root / "relay.sqlite3")
+        relay.apply(package, backup_path=self.root / "relay-backup.sqlite3", actor="test",
+                    expected_token=relay.preview(package)["token"], selected_conflicts={})
+        forwarded = relay.export(output_path=self.root / "forwarded.tar.gz", selected=("products",),
+                                 actor="test", date_range=(self.today, self.today))
+        preview = self.repo.preview(forwarded)
+        conflict, = preview["summary"]["products"]["conflicts"]
+        self.assertEqual(conflict["key"], "ADDED")
+        self.apply(forwarded, preview)
+        with connect(self.target) as target:
+            self.assertIsNone(target.execute("SELECT * FROM products WHERE bld_no='ADDED'").fetchone())
+        with connect(self.source) as source:
+            source.execute("DELETE FROM products WHERE bld_no='ADDED'")
+            source.execute("""INSERT INTO products(bld_no,item,created_at,updated_at)
+                              VALUES ('ADDED','new',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)""")
+        recreated = self.package()
+        preview = self.repo.preview(recreated)
+        self.assertEqual(preview["summary"]["products"]["conflicts"][0]["key"], "ADDED")
+        self.repo.apply(recreated, backup_path=self.root / "restore.sqlite3", actor="test",
+                        expected_token=preview["token"], selected_conflicts={"products": {"ADDED"}})
+        with connect(self.target) as target:
+            self.assertEqual(target.execute("SELECT item FROM products WHERE bld_no='ADDED'").fetchone()[0], "new")
+
     def test_date_deletion_backs_up_the_local_pdf_and_compensates_before_rollback(self):
         drawings = self.root / "local-drawings"
         pdf = drawings / "pdf" / "DELETED.pdf"

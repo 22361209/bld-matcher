@@ -108,18 +108,25 @@ class RuntimeRetentionService:
         self.backup_roots = tuple(root.resolve() for root in backup_roots)
         self.settings = settings
 
+    def _protected_outputs(self, connection: sqlite3.Connection, stamp: str) -> set[Path]:
+        # Registered originals are part of the recoverable contract record.
+        protected = {
+            (self.output_root / row[0]).resolve()
+            for row in connection.execute("SELECT file_path FROM contract_documents WHERE file_path <> ''")
+        }
+        protected.update(
+            Path(row[0]).resolve()
+            for row in connection.execute(
+                "SELECT storage_path FROM api_artifacts WHERE expires_at > ? AND storage_path <> ''", (stamp,)
+            )
+        )
+        return protected
+
     def build_plan(self, *, now: datetime | None = None) -> RetentionPlan:
         current = now or datetime.now()
         stamp = datetime_text(current)
         with connect(self.database_path) as connection:
-            active_artifact_paths = {
-                Path(str(row["storage_path"])).resolve()
-                for row in connection.execute(
-                    "SELECT storage_path FROM api_artifacts WHERE expires_at > ?",
-                    (stamp,),
-                ).fetchall()
-                if str(row["storage_path"] or "")
-            }
+            protected = self._protected_outputs(connection, stamp)
             expired_artifacts = connection.execute(
                 "SELECT id, storage_path, size_bytes, sha256 FROM api_artifacts WHERE expires_at <= ?",
                 (stamp,),
@@ -148,7 +155,7 @@ class RuntimeRetentionService:
         outputs = self._expired_files(self.output_root, current=current, retention_days_for=self._output_retention_days)
         for row in expired_artifacts:
             path = self._allowed_file(Path(str(row["storage_path"])), (self.output_root,))
-            if path is None or path in outputs or path in active_artifact_paths:
+            if path is None or path in outputs or path in protected:
                 continue
             snapshot = _stamp(path)
             try:
@@ -156,7 +163,7 @@ class RuntimeRetentionService:
                     outputs[path] = snapshot
             except OSError:
                 continue
-        for path in active_artifact_paths:
+        for path in protected:
             outputs.pop(path, None)
         cutoff = (current - timedelta(days=self.settings.backup_retention_days)).timestamp()
         backups: dict[Path, FileStamp] = {}
@@ -198,11 +205,7 @@ class RuntimeRetentionService:
         with connect(self.database_path) as connection:
             # Registration cannot acquire the writer lock between this check and removal.
             connection.execute("BEGIN IMMEDIATE")
-            protected = {
-                Path(row[0]).resolve() for row in connection.execute(
-                    "SELECT storage_path FROM api_artifacts WHERE expires_at > ?", (plan.generated_at,),
-                )
-            }
+            protected = self._protected_outputs(connection, plan.generated_at)
             removed_files += sum(remove(path, (self.output_root,)) for path in plan.files["outputs"]
                                  if path not in protected)
             self._delete_ids(connection, "api_artifacts", "id", plan.artifact_ids)

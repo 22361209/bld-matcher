@@ -16,7 +16,7 @@ from app.product_media import PRODUCT_IMAGE_DATA_PREFIX, image_slot_field, produ
 
 from .brand_normalization import canonicalize_brands
 from .catalog_language import CATALOG_IMPORT_HEADERS, catalog_values
-from .domain import ProductFilters
+from .domain import ProductFilters, validated_price_value
 from .option_values import register_product_option_values
 
 _BOOTSTRAP_LOCK = threading.Lock()
@@ -43,14 +43,11 @@ def merge_unique_lines(values: list[object], *, oe: bool = False) -> str:
     return "\n".join(seen)
 
 
-def _parse_price(value: object) -> float | None:
+def _parse_price(value: object, previous: float | None) -> float | None:
     text = compact_text(value)
     if not text:
         return None
-    try:
-        return round(float(text), 2)
-    except ValueError:
-        return None
+    return validated_price_value(text, previous=previous)
 
 
 def _field_changes(before: sqlite3.Row | None, after: dict[str, object]) -> list[str]:
@@ -102,7 +99,7 @@ def upsert_product(
         "oe_no_1": clean_oe_list(data.get("oe_no_1") or data.get("OE NO.1")),
         "oe_no_2": clean_oe_list(data.get("oe_no_2") or data.get("OE NO.2")),
         "models": clean_multiline(data.get("models") or data.get("Models")),
-        "price_cny": _parse_price(data.get("price_cny")),
+        "price_cny": _parse_price(data.get("price_cny"), before["price_cny"] if before else None),
         "product_status": clean_multiline(data.get("product_status") or data.get("产品状态")),
         "image_path": compact_text(data.get("image_path")),
         "active": 1 if str(data.get("active", "1")) != "0" else 0,
@@ -314,9 +311,14 @@ def bootstrap_from_excel(database_path: Path, catalog_path: Path) -> None:
         if key in _BOOTSTRAPPED_SOURCES:
             return
         with connect(database_path) as connection:
-            existing = int(connection.execute("SELECT COUNT(*) FROM products").fetchone()[0])
-            if existing == 0 and catalog_path.exists():
-                import_catalog(connection, catalog_path, replace=True)
+            # AUTOINCREMENT keeps this marker across process restarts and DELETEs.
+            # Recheck under the writer lock so another worker cannot seed twice.
+            initialized = "SELECT 1 FROM sqlite_sequence WHERE name='products' AND seq > 0"
+            if catalog_path.is_file() and not connection.execute(initialized).fetchone():
+                connection.execute("BEGIN IMMEDIATE")
+                if (not connection.execute(initialized).fetchone()
+                        and not connection.execute("SELECT 1 FROM products LIMIT 1").fetchone()):
+                    import_catalog(connection, catalog_path, commit=False)
         _BOOTSTRAPPED_SOURCES.add(key)
 
 
@@ -352,6 +354,7 @@ def _append_column_filters(
     brand_blank: bool,
     item_blank: bool,
     product_status_blank: bool,
+    language: str,
 ) -> None:
     if brands or brand_blank:
         brand_checks: list[str] = []
@@ -367,12 +370,14 @@ def _append_column_filters(
         clauses.append("(" + " OR ".join(brand_checks) + ")")
 
     if items or item_blank:
+        item_column = "item_zh" if language == "zh" else "item"
+        item_value = f"TRIM(COALESCE({item_column}, ''))"
         item_checks: list[str] = []
         for item in items:
-            item_checks.append("item COLLATE NOCASE = ?")
+            item_checks.append(f"{item_value} COLLATE NOCASE = ?")
             params.append(item)
         if item_blank:
-            item_checks.append("TRIM(COALESCE(item, '')) = ''")
+            item_checks.append(f"{item_value} = ''")
         clauses.append("(" + " OR ".join(item_checks) + ")")
 
     if product_statuses or product_status_blank:
@@ -446,6 +451,7 @@ def _product_filter_clauses(
         brand_blank=brand_blank,
         item_blank=item_blank,
         product_status_blank=product_status_blank,
+        language=language,
     )
     return clauses, params
 
@@ -585,6 +591,7 @@ def product_filter_option_rows(
             brand_blank=brand_blank,
             item_blank=item_blank,
             product_status_blank=product_status_blank,
+            language=filters.language,
         )
         return (" AND ".join(clauses) if clauses else "1"), params
 

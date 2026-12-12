@@ -13,8 +13,8 @@ from app.platform.audit_store import log_event
 from app.platform.clock import now_text
 from app.platform.record_revision import EditConflict, record_revision, revision_time
 
-from .bom_catalog import read_bom_catalog
-from .domain import TUBE_TYPES, TubeImportRow, clean_text, normalize_spec_search, number_or_none
+from .bom_catalog import normalize_imported_borrows, read_bom_catalog, resolve_tube_code
+from .domain import TUBE_TYPES, TubeCodeConflict, TubeImportRow, clean_text, normalize_spec_search, number_or_none
 from .weights import WEIGHT_INPUTS, normalize_weight_values
 
 
@@ -25,8 +25,13 @@ class TubeRepository:
     def bom_catalog(self):
         return read_bom_catalog(self.connection)
 
-    def costing_matches(self, code: str) -> list[dict]:
+    def costing_matches(self, code: str, *, exact_detail: bool = False) -> list[dict]:
         """A borrowed code uses the same active source row that the tube list displays."""
+        if not self.connection.in_transaction:
+            self.connection.execute("BEGIN")
+        identity = resolve_tube_code(self.connection, code.strip(), exact_detail=exact_detail)
+        if not identity:
+            return []
         rows = self.connection.execute(
             """SELECT item.code, COALESCE(source.code, item.code) AS source_code,
                       CASE WHEN item.borrowed_from != '' THEN source.weight_kg ELSE item.weight_kg END AS weight_kg,
@@ -35,10 +40,12 @@ class TubeRepository:
                FROM tube_items AS item
                LEFT JOIN tube_items AS source ON source.code = item.borrowed_from AND source.active = 1
                    AND COALESCE(source.borrowed_from, '') = ''
-               WHERE item.code = ? COLLATE NOCASE AND item.active = 1
-               ORDER BY item.code""", (code.strip(),),
+               WHERE item.code = ? AND item.active = 1""", (identity,),
         )
-        return [dict(row) for row in rows]
+        result = [dict(row) for row in rows]
+        if result and result[0]["source_code"] != identity and not exact_detail:
+            resolve_tube_code(self.connection, result[0]["source_code"])
+        return result
 
     def list(self, *, filters: Mapping[str, object], limit: int, offset: int) -> list[dict[str, object]]:
         clauses, parameters = self._where(filters, item_alias="item")
@@ -169,10 +176,9 @@ class TubeRepository:
             "SELECT code, borrowed_from FROM tube_items WHERE borrowed_from != ''"
         ))
 
-    @staticmethod
-    def _borrowed_codes(raw_codes: object, source_code: str) -> set[str]:
+    def _borrowed_codes(self, raw_codes: object, source_code: str) -> set[str]:
         return {
-            code.upper()
+            resolve_tube_code(self.connection, code) or code.upper()
             for code in re.split(r"[\s,，、;；]+", clean_text(raw_codes))
             if code and code.upper() != source_code.upper()
         }
@@ -187,7 +193,9 @@ class TubeRepository:
         # Two source editors may both have added the same alias to their forms.
         additions = self._borrowed_codes(data.get("borrowed_codes"), clean_text(data.get("code")))
         additions -= self._borrowed_codes(item.get("borrowed_codes"), item["code"])
-        source = clean_text(data.get("borrowed_from")).upper()
+        source = clean_text(data.get("borrowed_from"))
+        if source:
+            source = resolve_tube_code(self.connection, source) or source
         if source and source != item["borrowed_from"]:
             additions.add(source)
         if additions:
@@ -210,10 +218,14 @@ class TubeRepository:
             raise ValueError("编号、类型和规格不能为空。")
         if tube_type not in TUBE_TYPES:
             raise ValueError("管件类型无效。")
-        if self.connection.execute(
-            "SELECT 1 FROM tube_items WHERE code = ? AND id != ?", (code, int(item_id or 0)),
-        ).fetchone():
-            raise ValueError(f"管件编号 {code} 已存在，请核对编号。")
+        if not existing or existing["code"] != code:
+            other = self.connection.execute(
+                "SELECT code FROM tube_items WHERE code = ? COLLATE NOCASE AND id != ?", (code, int(item_id or 0)),
+            ).fetchone()
+            if other and other["code"] != code:
+                raise TubeCodeConflict(code)
+            if other:
+                raise ValueError(f"管件编号 {code} 已存在，请核对编号。")
         borrowed_from = self._borrow_root(clean_text(data.get("borrowed_from")))
         if borrowed_from and borrowed_from.upper() == code.upper():
             raise ValueError("管件不能借用自身编号。")
@@ -300,9 +312,10 @@ class TubeRepository:
     def _borrow_root(self, raw_code: str) -> str:
         if not raw_code:
             return ""
-        current_code = raw_code.upper()
+        current_code = raw_code
         visited_codes: set[str] = set()
         while True:
+            current_code = resolve_tube_code(self.connection, current_code) or current_code
             if current_code in visited_codes:
                 raise ValueError("借用关系不能形成循环，请选择原始管件编号。")
             visited_codes.add(current_code)
@@ -312,7 +325,7 @@ class TubeRepository:
             borrowed_from = clean_text(row["borrowed_from"])
             if not borrowed_from:
                 return clean_text(row["code"])
-            current_code = borrowed_from.upper()
+            current_code = borrowed_from
 
     def _descendant_codes(self, parent_code: str) -> set[str]:
         descendants: set[str] = set()
@@ -374,6 +387,8 @@ class TubeRepository:
 
     def import_rows(self, rows: list[TubeImportRow], *, actor: str) -> int:
         now = now_text()
+        if not self.connection.in_transaction:
+            self.connection.execute("BEGIN IMMEDIATE")
         for row in rows:
             existing = self.connection.execute("SELECT weight_mode FROM tube_items WHERE code = ?", (row.code,)).fetchone()
             if existing is not None and existing["weight_mode"] == "auto":
@@ -425,6 +440,16 @@ class TubeRepository:
                     now,
                 ),
             )
+        # The 2026 workbook parser expands abbreviated borrow notes in uppercase.
+        # Wait until all source rows exist, then restore the one actual spelling.
+        sources = {row.borrowed_from for row in rows if row.borrowed_from}
+        spellings = {source: resolve_tube_code(self.connection, source) for source in sources}
+        self.connection.executemany(
+            "UPDATE tube_items SET borrowed_from=? WHERE code=? AND borrowed_from=?",
+            [(actual, row.code, row.borrowed_from) for row in rows
+             if (actual := spellings.get(row.borrowed_from)) and actual != row.borrowed_from],
+        )
+        normalize_imported_borrows(self.connection, {row.code for row in rows})
         log_event(self.connection, "导入管件明细", "tube_import", "2026", f"导入或更新 {len(rows)} 条管件明细", actor=actor)
         return len(rows)
 

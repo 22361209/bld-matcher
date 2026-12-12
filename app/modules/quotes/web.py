@@ -11,7 +11,7 @@ from app.security import (
     actor_name, can, can_generate_contract_from_quote, permission_required, safe_referrer, wants_json_response,
 )
 
-from .domain import QuoteValidationError
+from .domain import QuoteValidationError, quote_price_text
 from .factory import get_quote_service
 from .list_query import filters_from_request, page_url, pagination as build_pagination, requested_page
 from .service import QuoteImportBusyError, QuoteImportError, QuoteNotFoundError, QuoteVersionConflictError
@@ -20,6 +20,7 @@ from .web_context import quote_edit_payload
 
 logger = logging.getLogger(__name__)
 quote_web = Blueprint("quote_web", __name__)
+quote_web.add_app_template_filter(quote_price_text, "quote_price")
 QUOTE_PAGE_SIZE = 100
 WEB_EDITABLE_QUOTE_FIELDS = (
     "customer_name",

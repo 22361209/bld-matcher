@@ -123,11 +123,11 @@ class SQLiteContractRepository:
             """
             SELECT * FROM contract_documents
             WHERE contract_type = 'sales'
-              AND (customer_id = ? OR (customer_id IS NULL AND customer_name = ? COLLATE NOCASE))
+              AND (customer_id = ? OR (? = 0 AND customer_id IS NULL AND customer_name = ? COLLATE NOCASE))
             ORDER BY created_at DESC, id DESC
             LIMIT ?
             """,
-            (customer_id, customer_name, max(1, min(200, int(limit)))),
+            (customer_id, customer_id, customer_name, max(1, min(200, int(limit)))),
         ).fetchall()
         return [document for row in rows if (document := self._document(row)) is not None]
 

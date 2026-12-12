@@ -4,6 +4,8 @@
 {% if parent %}<p class="bom-context">当前母件 <b>{{ parent }}</b>　{{ parts[parent].name if parent in parts else '' }}</p>{% endif %}
 {% if mode=='detail' and detail %}
 <h3>{{ detail.code }}　{{ detail.name }}</h3>
+{% if pending_warning %}<p class="bom-context">{{ pending_warning }}</p>{% endif %}
+{% if tube_conflict %}<p class="bom-context">存在仅大小写不同的管件。此处显示编号完全相同的档案，请先核对并区分编号再自动取重。</p>{% endif %}
 {% if detail.kind=='焊接件' %}<div class="bom-toolbar bom-detail-workflow">{{ go('编辑母件及子件','assembly',detail.code,'','linear-button primary') }}</div>{% endif %}
 <dl class="bom-facts"><dt>物料类型</dt><dd>{{ detail.kind }}</dd>
 {% if detail.kind=='焊接件' %}<dt>母件型号</dt><dd>{{ detail.model or '—' }}</dd><dt>母件净重</dt><dd>{{ (detail.net_weight ~ ' kg') if detail.net_weight else '—' }}</dd>{% endif %}
@@ -46,7 +48,8 @@
 <datalist id="bom-plates">{% for p in parts.values() if p.kind=='板料' %}<option value="{{ p.spec }}">{{ p.grade }}</option>{% endfor %}</datalist>
 <label data-bom-stamp>本子件下料只数（只/条）<input type="number" step="any" name="pieces" value="{{ detail.pieces if detail and detail.plate else '' }}"></label>
 <label data-bom-stamp>单件净重（kg）<input type="number" step="any" name="net_weight" value="{{ detail.net_weight or '' if detail else '' }}"></label>
-{% if mode=='copy' and detail and children[detail.code] %}<label class="bom-full"><span><input type="checkbox" name="copy_children" value="1" checked> 沿用下级 BOM</span><small>{% for l in children[detail.code] %}{{ l.child }} × {{ '%g'|format(l.qty) }}　{% endfor %}</small></label>{% endif %}
+{% if mode=='copy' and pending_warning %}<p class="bom-context bom-full">暂不能沿用下级 BOM。{{ pending_warning }} 如只需空档案，请取消勾选。</p>{% endif %}
+{% if mode=='copy' and detail and (children[detail.code] or pending_warning) %}<label class="bom-full"><span><input type="checkbox" name="copy_children" value="1" checked> 沿用下级 BOM</span><small>{% for l in children[detail.code] %}{{ l.child }} × {{ '%g'|format(l.qty) }}　{% endfor %}</small></label>{% endif %}
 {% if mode=='edit' and detail %}<p class="bom-context bom-full">共用此档案的母件：{{ parents[detail.code]|map(attribute='parent')|join('、') or '暂无' }}</p>{% endif %}
 {% endif %}
 {% if mode!='edit' %}

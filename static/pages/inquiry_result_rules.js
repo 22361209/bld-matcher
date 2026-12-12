@@ -1,4 +1,9 @@
 const MAX_INQUIRY_PRICE = 99999999.99;
+const centsFormatter = new Intl.NumberFormat("en-US", {
+  useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 2,
+});
+
+export const formatCatalogPrice = (price) => centsFormatter.format(price);
 
 export const validateInquiryPrice = (rawValue, { allowBlank = false } = {}) => {
   const text = String(rawValue ?? "").trim();
@@ -31,8 +36,9 @@ export const inquiryPriceAdjustment = (rawValue, catalogPrice, { allowBlank = fa
   if (!validation.normalized) return { ...validation, override: null };
   const catalogText = String(catalogPrice ?? "").trim();
   if (!catalogText) return { ...validation, override: validation.normalized };
-  const catalogValidation = validateInquiryPrice(catalogText);
-  const override = catalogValidation.valid && catalogValidation.normalized === validation.normalized
+  // A legacy price may have fractions of a cent. Keep the unrounded source
+  // for conversion when the displayed tax-inclusive price was not changed.
+  const override = formatCatalogPrice(catalogText) === validation.normalized
     ? null
     : validation.normalized;
   return { ...validation, override };
@@ -65,7 +71,7 @@ export const inquiryProductDisplay = (product = {}) => {
   const status = String(product.product_status || "").trim() || "产品状态未填写";
   const price = product.price_cny === null || product.price_cny === undefined || product.price_cny === ""
     ? "目录含税价未填写"
-    : `目录含税价 ¥${Number(product.price_cny).toFixed(2)}`;
+    : `目录含税价 ¥${formatCatalogPrice(product.price_cny)}`;
   return { bldNo, item, status, price };
 };
 

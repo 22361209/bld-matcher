@@ -1,8 +1,9 @@
 import {
+  formatCatalogPrice,
   inquiryBldSelectionState,
   inquiryPriceAdjustment,
   validateInquiryPrice,
-} from "./inquiry_result_rules.js?v=20260808-1";
+} from "./inquiry_result_rules.js?v=20261213-3";
 
 export const setupInquiryAdjustments = (root) => {
   const adjustments = new Map();
@@ -160,7 +161,7 @@ export const setupInquiryAdjustments = (root) => {
       delete adjustment.tax_price;
       persist(row, adjustment);
       const catalogPrice = String(row.dataset.catalogPrice || "").trim();
-      priceInput.value = catalogPrice ? Number(catalogPrice).toFixed(2) : "";
+      priceInput.value = catalogPrice ? formatCatalogPrice(catalogPrice) : "";
       row.dataset.priceTouched = "0";
       setPriceError(priceInput, validateInquiryPrice(priceInput.value, { allowBlank: true }), { reveal: false });
       setRowState(row);

@@ -619,6 +619,7 @@ class TestWebMaterialsAndOperations(WebAppTestBase):
                 "055_business_date_changes",
                 "056_catalog_price_permissions",
                 "057_user_session_version",
+                "058_development_branch_owners",
             ],
         )
 

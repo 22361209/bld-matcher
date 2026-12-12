@@ -6,7 +6,7 @@ from typing import cast
 from werkzeug.datastructures import FileStorage
 
 from app.drawings import delete_product_drawing, product_drawing_path
-from app.product_media import delete_product_image, image_slot_field, resolve_product_image_path, save_product_image
+from app.product_media import delete_product_image, save_product_image, unique_product_image_path
 from app.product_media_transaction import ProductMediaTransaction
 
 from .domain import ProductRecord
@@ -44,12 +44,8 @@ class ProductMediaRepositoryMixin(ProductRepositoryContext):
             raise LookupError("复制来源或新建产品不存在。")
 
         for slot in range(1, 6):
-            field = image_slot_field(slot)
-            reference = str(source[field] or "") if field in source.keys() else ""
-            source_path = resolve_product_image_path(reference.rsplit("/", 1)[-1])
+            source_path = unique_product_image_path(self.connection, source, slot)
             if source_path is None:
-                if reference:
-                    raise ValueError(f"来源产品图片 {slot} 文件未找到，无法复制。")
                 continue
             with source_path.open("rb") as handle:
                 save_product_image(

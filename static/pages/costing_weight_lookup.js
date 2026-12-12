@@ -59,6 +59,11 @@ export function createWeightLookup({items, lookup, notify}) {
       try {
         const result = await lookup(code, kind || (isTubeLine(item) ? "tube" : ""));
         if (!current()) return;
+        if (result.ok === false && result.error) {
+          states.set(item, {phase: "error", message: result.error});
+          notify(item);
+          return;
+        }
         const candidates = result.candidates;
         if (optional && !candidates.length) {
           if (prior) states.set(item, prior);

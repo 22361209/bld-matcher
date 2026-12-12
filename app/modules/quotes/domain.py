@@ -5,6 +5,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import TypedDict
 
 
@@ -239,21 +240,45 @@ def _value(data: Mapping[str, object], field: str, existing: QuoteRecord | None,
     return default
 
 
-def _optional_price(value: object, field: str) -> float | None:
+def rounded_quote_price(value: Decimal) -> Decimal:
+    return value.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+
+
+def quote_price_text(value: object) -> str:
+    """Use the contract's rounding for both display and column grouping."""
+    if value is None:
+        return ""
+    try:
+        price = Decimal(str(value))
+        if price.is_finite():
+            return format(rounded_quote_price(price), "f")
+    except InvalidOperation:
+        pass
+    return "无效单价"
+
+
+def _optional_price(data: Mapping[str, object], field: str, existing: QuoteRecord | None) -> float | None:
+    previous = getattr(existing, field) if existing is not None else None
+    if field not in data:
+        return previous
+    value = data[field]
     text = compact_text(value)
     if not text:
         return None
     try:
-        parsed = float(text)
-    except (TypeError, ValueError) as exc:
+        parsed = Decimal(text)
+    except InvalidOperation as exc:
         raise QuoteValidationError(f"quote.invalid_{field}", f"{field} 必须是数字。", field=field) from exc
-    if not math.isfinite(parsed):
+    if not parsed.is_finite():
         raise QuoteValidationError(f"quote.invalid_{field}", f"{field} 必须是有限数字。", field=field)
     if parsed < 0:
         raise QuoteValidationError(f"quote.invalid_{field}", f"{field} 不能为负数。", field=field)
-    if parsed > QUOTE_MAX_PRICE:
+    if parsed > Decimal(str(QUOTE_MAX_PRICE)):
         raise QuoteValidationError(f"quote.invalid_{field}", f"{field} 数值过大。", field=field)
-    return round(parsed, 4)
+    # The web edit dialog submits all fields, including unchanged legacy prices.
+    if previous is not None and parsed == Decimal(str(previous)):
+        return previous
+    return float(rounded_quote_price(parsed))
 
 
 def _moq(value: object) -> int | None:
@@ -301,8 +326,8 @@ def build_quote_draft(
     if not bld_no:
         raise QuoteValidationError("quote.bld_required", "bld_no 不能为空。", field="bld_no")
 
-    tax_price = _optional_price(_value(data, "tax_price", existing, None), "tax_price")
-    net_price = _optional_price(_value(data, "net_price", existing, None), "net_price")
+    tax_price = _optional_price(data, "tax_price", existing)
+    net_price = _optional_price(data, "net_price", existing)
     if tax_price is None and net_price is None:
         raise QuoteValidationError(
             "quote.price_required",

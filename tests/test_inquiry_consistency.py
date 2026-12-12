@@ -37,6 +37,60 @@ class TestInquiryConsistency(WebAppTestBase):
     def write(self, form):
         return self.client.post("/match/write-quotes", data=form, headers=JSON)
 
+    def test_single_k_number_resolves_exact_product_and_brand_before_fragments(self):
+        self.save("AK9901LA", "ALT-1", 101)
+        self.p.save({"bld_no": "K9901LA", "oe_no_2": "Moog: RK623344", "price_cny": 160}, actor="tester")
+        token = self.create_internal_api_token(scopes=["inquiries:run", "artifacts:read"])
+        auth = {"Authorization": "Bearer " + token}
+        for query in ("K9901LA", "K623344"):
+            with self.subTest(query=query):
+                response = self.client.post(
+                    "/api/v1/inquiries/export",
+                    json={"numbers": [query], "price_mode": "tax", "rows_limit": 1, "source_name": "exact"},
+                    headers={**auth, "Idempotency-Key": "exact-number-" + query},
+                )
+                self.assertEqual(response.status_code, 201, response.text)
+                data = response.json["data"]
+                row, = data["rows"]
+                self.assertEqual((row["bld_no"], row["export_price"]), ("K9901LA", 160))
+                self.assertFalse(data["summary"]["rows_truncated"])
+                with self.client.get(data["artifact"]["download_url"], headers=auth) as download:
+                    book = load_workbook(BytesIO(download.data), data_only=True)
+                    self.assertEqual([r[:3] for r in list(book.active.values)[1:]], [(query, "K9901LA", 160)])
+                    book.close()
+
+    def test_quick_search_shows_separate_psa_and_other_brand_cards(self):
+        for bld, series, code, price in (("K9962LA", "PEUGEOT", "3521.23", 80), ("K9962RA", "GM", "352123", 170)):
+            self.p.save({"bld_no": bld, "series": series, "oe_no_1": code, "price_cny": price}, actor="tester")
+
+        def cards(query):
+            response = self.client.get("/inquiry/quick-search", query_string={"quick_oe": query})
+            self.assertEqual(response.status_code, 200)
+            return [chunk.partition("</article>")[0] for chunk in response.text.split("<article ")[1:]]
+
+        results = cards("352123")
+        self.assertEqual(len(results), 2)
+        for bld, series, price in (("K9962LA", "PEUGEOT", "80.00"), ("K9962RA", "GM", "170.00")):
+            card, = [card for card in results if bld in card]
+            self.assertIn(series, card)
+            self.assertIn("¥" + price, card)
+            self.assertIn('data-match-type="oe"', card)
+        psa, = cards("3521.23")
+        self.assertIn("K9962LA", psa)
+        self.assertNotIn("K9962RA", psa)
+        # Reverse the brand order, including catalog sort order, for the other PSA prefix.
+        for bld, series, code, price in (("K9963LA", "GM", "352045", 160), ("K9963RA", "CITROEN", "3520.45", 75)):
+            self.p.save({"bld_no": bld, "series": series, "oe_no_1": code, "price_cny": price}, actor="tester")
+        results = cards("352045")
+        self.assertEqual(len(results), 2)
+        for bld, code, price in (("K9963LA", "352045", "160.00"), ("K9963RA", "3520.45", "75.00")):
+            card, = [card for card in results if bld in card]
+            self.assertIn(f"<b>{code}</b>", card)
+            self.assertIn("¥" + price, card)
+        psa, = cards("3520.45")
+        self.assertIn("K9963RA", psa)
+        self.assertNotIn("K9963LA", psa)
+
     def test_switch_and_reprice_after_preview_require_fresh_selection(self):
         self.save("K54500L", "CAB-54500", 80)
         form = self.preview("CAB-54500")
@@ -136,6 +190,109 @@ class TestInquiryConsistency(WebAppTestBase):
         self.assertEqual(preview["counts"], {"total": 6, "valid": 1, "invalid": 5})
         self.assertEqual(preview["rows"][4]["tax_price"], 1234.56)
         self.assertEqual(self.q.apply_import_payload(self.q.encode_import_rows(preview["rows"]), actor="tester"), (1, 5))
+
+    def test_history_import_requires_saved_formula_results_in_mapped_columns(self):
+        from tests.test_inquiry_quote_prices import cached_formulas
+
+        self.save("KLEGACY", "OLD-1", 105)
+        self.save("KEMPTYDATE", "OLD-2", 105)
+        self.q.create({"customer_name": "Example", "bld_no": "KLEGACY", "tax_price": 105,
+                       "quote_date": "2026-07-29"}, actor="tester")
+        src = self.root / "formula-history.xlsx"
+        original = source_workbook(".xlsx", {"历史": [
+            ("BLD号", "报价日期", "客户编码", "含税单价", "不含税单价", "无关列"),
+            ("KLEGACY", "=DATE(2021,1,1)", '=CONCATENATE("ABC","-001")', 55, "=D2/1.1"),
+            ("KLEGACY", '=TEXT(B2,"yyyy-mm-dd")', "=C2", 44, "=D3/1.1"),
+            ("KLEGACY", "2022-01-01", "=1/0", 60),
+            ("KEMPTYDATE", None, "ACTUAL", 45, None, "=1/2"),
+            ("=A2", None, None, "=D2"),
+        ]})
+        src.write_bytes(cached_formulas(BytesIO(original), {
+            "B3": ("str", "2021-01-01"), "C3": ("str", "ABC-001"), "E3": ("n", "40"), "C4": ("e", "#DIV/0!"),
+        }).getvalue())
+        preview = self.q.preview_import(src, customer_name="Example", currency="CNY")
+        self.assertEqual(preview["counts"], {"total": 5, "valid": 2, "invalid": 3})
+        bad, good, error, blank, only_formulas = preview["rows"]
+        for coordinate in ("B2", "C2", "E2"):
+            self.assertIn(coordinate, bad["error"])
+        self.assertIn("C4", error["error"])
+        self.assertIn("A6", only_formulas["error"])
+        self.assertEqual((good["quote_date"], good["customer_product_code"], good["net_price"]),
+                         ("2021-01-01", "ABC-001", 40))
+        self.assertEqual(blank["quote_date"], dt.date.today().isoformat())
+        self.assertEqual(self.q.apply_import_payload(self.q.encode_import_rows(preview["rows"]), actor="tester"), (2, 3))
+        self.assertEqual(self.q.latest(customer_name="Example", bld_no="KLEGACY").tax_price, 105)
+
+    def test_xls_history_distinguishes_empty_formula_results_from_blank_cells(self):
+        from struct import pack
+
+        import xlwt
+
+        self.save("KBIFF", "BIFF-1", 105)
+        self.save("KBIFFBLANK", "BIFF-2", 105)
+        self.q.create({"customer_name": "Example", "bld_no": "KBIFF", "tax_price": 105,
+                       "quote_date": "2026-07-29"}, actor="tester")
+        book = xlwt.Workbook()
+        sheet = book.add_sheet("历史")
+        for r, row in enumerate((
+            ("BLD号", "报价日期", "客户编码", "含税单价", "不含税单价", "无关列"),
+            ("KBIFF", "2020-01-01", "OK", xlwt.Formula("22+22")),
+            ("KBIFF", xlwt.Formula("DATE(2020,1,1)"), xlwt.Formula('CONCATENATE("ABC","-001")'),
+             55, xlwt.Formula("D3/1.1")),
+            ("KBIFFBLANK", None, "", 46, None, xlwt.Formula("1+1")),
+            (xlwt.Formula("A3"),),
+        )):
+            for c, value in enumerate(row):
+                sheet.write(r, c, value)
+        source = BytesIO()
+        book.save(source)
+        # xlwt writes the BIFF empty-result marker. Give the first formula a numeric cache.
+        path = self.root / "formula-history.xls"
+        path.write_bytes(source.getvalue().replace(pack("<Q", 0xFFFF000000000003), pack("<d", 44), 1))
+        preview = self.q.preview_import(path, customer_name="Example", currency="CNY")
+        self.assertEqual(preview["counts"], {"total": 4, "valid": 2, "invalid": 2})
+        cached, bad, blank, only_formula = preview["rows"]
+        self.assertEqual(cached["tax_price"], 44)
+        for cell in ("B3", "C3", "E3"):
+            self.assertIn(cell, bad["error"])
+        self.assertIn("A5", only_formula["error"])
+        self.assertEqual(blank["quote_date"], dt.date.today().isoformat())
+        self.assertEqual(self.q.apply_import_payload(self.q.encode_import_rows(preview["rows"]), actor="tester"), (2, 2))
+        self.assertEqual(self.q.latest(customer_name="Example", bld_no="KBIFF").tax_price, 105)
+
+    def test_quote_replay_requires_the_same_if_match(self):
+        self.save("KETAG", "", 10)
+        quote = self.q.create({"customer_name": "Example", "bld_no": "KETAG", "tax_price": 10}, actor="tester")
+        token = self.create_internal_api_token(scopes=["quotes:write"])
+
+        def update(key, version, price):
+            return self.client.patch(f"/api/v1/quotes/{quote.id}", json={"tax_price": price}, headers={
+                "Authorization": "Bearer " + token, "Idempotency-Key": key, "If-Match": f'"{version}"',
+            })
+
+        self.assertEqual(update("first-price", 1, 25).headers["ETag"], '"2"')
+        self.assertEqual(update("second-price", 2, 31).headers["ETag"], '"3"')
+        replay = update("first-price", 1, 25)
+        self.assertEqual(replay.headers["Idempotency-Replayed"], "true")
+        self.assertEqual(replay.headers["ETag"], '"2"')
+        conflict = update("first-price", 3, 25)
+        self.assertEqual(conflict.status_code, 409)
+        self.assertEqual(conflict.json["error"]["code"], "idempotency.conflict")
+        self.assertNotIn("Idempotency-Replayed", conflict.headers)
+        self.assertEqual(update("first-price", 1, 27).status_code, 409)
+        # Simulate a key saved before If-Match was part of the request hash.
+        body = self.web.app.json.dumps({"tax_price": 25}).encode()
+        digest = hashlib.sha256(b"PATCH\0" + f"/api/v1/quotes/{quote.id}?".encode() + b"\0" + body).hexdigest()
+        with self.web.connect(self.web.DB_PATH) as conn:
+            conn.execute("UPDATE api_idempotency_keys SET request_hash=? WHERE idempotency_key='first-price'", (digest,))
+        self.assertEqual(update("first-price", 1, 25).headers.get("Idempotency-Replayed"), "true")
+        self.assertEqual(update("first-price", 3, 25).status_code, 409)
+        self.assertEqual(update("first-price", 1, 27).status_code, 409)
+        with self.web.connect(self.web.DB_PATH) as conn:
+            conn.execute("UPDATE api_idempotency_keys SET response_headers='{}' WHERE idempotency_key='first-price'")
+        self.assertEqual(update("first-price", 1, 25).status_code, 409)
+        current = self.q.latest(customer_name="Example", bld_no="KETAG")
+        self.assertEqual((current.tax_price, current.version), (31, 3))
 
     def test_overlapping_api_exports_with_same_name_keep_distinct_bytes(self):
         from app.modules.inquiry.factory import get_inquiry_service

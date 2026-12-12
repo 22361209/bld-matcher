@@ -12,11 +12,11 @@ from app.platform.clock import now_text
 from app.platform.record_revision import revision_time
 from app.product_media import (
     PRODUCT_IMAGE_DATA_PREFIX, PRODUCT_IMAGE_DIR, archive_product_images, check_discovered_image_ownership,
-    check_image_ownership, image_slot_field, product_image_storage_name,
+    check_image_ownership, image_slot_field, unique_product_image_path,
 )
 from app.product_media_transaction import ProductMediaTransaction
 
-from .domain import ProductRecord
+from .domain import ProductRecord, validated_price_value
 from .repository_context import ProductRepositoryContext
 from .repository_media_transactions import ProductRenameMediaTransaction
 
@@ -42,12 +42,26 @@ class ProductWriteRepositoryMixin(ProductRepositoryContext):
 
         source = product_drawing_path(old_row)
         check_drawing_ownership(self.connection, old, drawing_storage_name(new), source.name if source else drawing_storage_name(old))
+        discovered = {}
         for slot in range(1, 6):
-            reference = str(old_row[image_slot_field(slot)] or "")
-            if reference.startswith(PRODUCT_IMAGE_DATA_PREFIX):
-                path = Path(reference)
-                check_image_ownership(self.connection, old, slot, path, Path(product_image_storage_name(new, path.suffix, slot)))
+            field = image_slot_field(slot)
+            reference = str(old_row[field] or "")
+            if reference and not reference.startswith(PRODUCT_IMAGE_DATA_PREFIX):
+                continue
+            path = unique_product_image_path(self.connection, old_row, slot, renamed_to=new)
+            if path is None:
+                continue
+            if not reference:
+                discovered[field] = f"{PRODUCT_IMAGE_DATA_PREFIX}{path.name}"
         self.backup_database(backup_path)
+        if discovered:
+            # Keep the backup untouched. Both the file move plan and the SQL
+            # rename now see the same references inside this write transaction.
+            assignments = ", ".join(f"{field}=?" for field in discovered)
+            old_row = self.connection.execute(
+                f"UPDATE products SET {assignments} WHERE id=? RETURNING *",
+                (*discovered.values(), old_row["id"]),
+            ).fetchone()
         transaction = ProductRenameMediaTransaction(old, new, old_row)
         self._rename_media_transaction = transaction
         try:
@@ -176,6 +190,7 @@ class ProductWriteRepositoryMixin(ProductRepositoryContext):
         if product is None:
             return None
         from_inquiry = inquiry_product is not None
+        price_cny = validated_price_value(price_cny)
         timestamp = revision_time(product.updated_at)
         cursor = self.connection.execute(
             """

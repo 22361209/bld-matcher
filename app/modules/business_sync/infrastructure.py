@@ -86,6 +86,7 @@ class BusinessSyncRepository:
             include_images=include_images,
             include_material_drawings=include_material_drawings,
             product_image_dir=self.media_dirs["product_images"],
+            product_drawing_dir=self.media_dirs["drawings"],
             development_file_dir=self.development_file_dir,
             add_media_directory_fn=self._add_media_directory,
             read_package_fn=self.read,

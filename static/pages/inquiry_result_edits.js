@@ -1,4 +1,5 @@
-import { setupInquiryResultOptions } from "./inquiry_result_options.js?v=20261212-1";
+import { setupInquiryResultOptions } from "./inquiry_result_options.js?v=20261213-3";
+import { formatCatalogPrice } from "./inquiry_result_rules.js?v=20261213-3";
 
 const send = async (form, data) => {
   const body = new FormData(form);
@@ -95,7 +96,7 @@ const bindQueryDialog = (root, dialog, adjustments, bindPicker) => {
   form.querySelector("[data-dismiss]").onclick = () => { if (!submit.disabled) dialog.close(); };
 };
 
-const money = price => price == null ? "未填写" : `¥${Number(price).toFixed(2)}`;
+const money = price => price == null ? "未填写" : `¥${formatCatalogPrice(price)}`;
 
 const syncCatalogPrices = (root, result, adjustments) => {
   const models = new Set(result.models.map(model => model.toUpperCase()));

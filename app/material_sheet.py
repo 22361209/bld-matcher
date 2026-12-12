@@ -370,6 +370,7 @@ def build_summary(detail: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         summary[key]["details"].append(
             f"{item['model']}-{item['code']} {item['qty']:g}只/{item['pieces']:g}只="
             f"{item['bar_qty']:.2f}条，{item['total_weight']:.2f}kg"
+            + (f"（待核对：{item['pending_source']}）" if item.get("pending_source") else "")
         )
     return summary
 
@@ -452,6 +453,7 @@ def write_output(
     total_qty = sum(item["qty"] for item in detail)
     total_weight = sum(item["total_weight"] for item in detail)
     total_bars = sum(item["bar_qty"] for item in detail)
+    pending = list(dict.fromkeys(item["pending_source"] for item in detail if item.get("pending_source")))
     if not all(map(isfinite, (total_qty, total_weight, total_bars))) or any(not isfinite(r["qty"]) for r in components or []):
         raise ValueError("料单数量或重量超出计算范围，请核对计划数量和材料资料。")
 
@@ -462,17 +464,18 @@ def write_output(
     ws_total.append(["下料总数/只", format_int(total_qty)])
     ws_total.append(["需求总重量kg", total_weight])
     ws_total.append(["单位规格材料总条数", total_bars])
-    if missing:
-        ws_total.append(["未匹配型号", "、".join(missing)])
-    else:
-        ws_total.append([])
+    notices = ["未匹配型号", "、".join(missing)] if missing else []
+    if pending:
+        notices.extend(["待核对历史明细", f"{len(pending)} 行已计入，见检查提醒"])
+    ws_total.append(notices)
     ws_total.append(["规格尺寸", "下料总数/只", "需求总重量kg", "单位规格材料总条数"])
     for spec, data in sorted(summary.items(), key=lambda item: spec_sort_key(item[0])):
         ws_total.append([spec, format_int(data["plan_qty"]), data["weight"], data["bar_qty"]])
     ws_total.append(["合计", format_int(total_qty), total_weight, total_bars])
 
     ws_detail = wb.create_sheet("料单明细")
-    ws_detail.append(DETAIL_HEADERS)
+    source_headers = ["待核对历史明细（已计入）"] if pending else []
+    ws_detail.append(DETAIL_HEADERS + source_headers)
     for item in detail:
         ws_detail.append(
             [
@@ -493,7 +496,7 @@ def write_output(
                 item.get("parent_plan_qty", item["qty"]),
                 item.get("assembly_qty", 1),
                 item.get("material_grade", ""),
-            ]
+            ] + ([item.get("pending_source", "")] if pending else [])
         )
     ws_detail.append(["合计", "", format_int(total_qty), "", "", "", "", "", "", total_bars, "", total_weight, "", ""])
 
@@ -530,11 +533,13 @@ def write_output(
             ]
         )
 
-    if missing:
+    if missing or pending:
         ws_check = wb.create_sheet("检查提醒")
         ws_check.append(["类型", "内容"])
         for model in missing:
             ws_check.append(["材料数据未匹配型号", model])
+        for source in pending:
+            ws_check.append(["待核对历史明细（已计入）", source])
         style_output_sheet(ws_check, header_rows=(1,))
 
     style_output_sheet(ws_total, header_rows=(6,), title_merge="A1:D1")
@@ -557,9 +562,10 @@ def write_output(
     output_path.parent.mkdir(parents=True, exist_ok=True)
     if components:
         ws_parts = wb.create_sheet("焊接子件需求")
-        ws_parts.append(["母件编码", "子件编码", "名称", "类型", "单件用量", "需求数量"])
+        ws_parts.append(["母件编码", "子件编码", "名称", "类型", "单件用量", "需求数量"] + source_headers)
         for r in components:
-            ws_parts.append([r[k] for k in ("model", "code", "part", "kind", "assembly_qty", "qty")])
+            row = [r[k] for k in ("model", "code", "part", "kind", "assembly_qty", "qty")]
+            ws_parts.append(row + ([r.get("pending_source", "")] if pending else []))
         style_output_sheet(ws_parts, header_rows=(1,))
     wb.save(output_path)
     return {

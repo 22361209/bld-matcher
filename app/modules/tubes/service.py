@@ -68,7 +68,7 @@ class TubeService:
 
     def bom_detail(self, code: str) -> dict | None:
         with self.unit_of_work_factory() as work:
-            rows = work.repository.costing_matches(code)
+            rows = work.repository.costing_matches(code, exact_detail=True)
             return rows[0] if rows else None
 
     def costing_candidates(self, code: str) -> list[dict]:

@@ -12,6 +12,9 @@ export const syncCatalogControls = (searchForm, exportForm, state) => {
 
 export const setupCatalogControlChanges = (form) => {
   form?.querySelectorAll("[data-catalog-language]").forEach((select) => {
-    select.addEventListener("change", () => form.requestSubmit());
+    select.addEventListener("change", () => {
+      form.querySelectorAll("[data-products-filter-param][name='item']").forEach((input) => input.remove());
+      form.requestSubmit();
+    });
   });
 };

@@ -475,6 +475,29 @@ def test_upload_validation_rejects_extension_signature_size_and_unsafe_paths(pro
         assert connection.execute("SELECT COUNT(*) FROM customer_drawing_groups").fetchone()[0] == 0
 
 
+@pytest.mark.parametrize("initial", [True, False])
+def test_drawing_commit_acknowledgement_lost_keeps_referenced_pdf(product_env, monkeypatch, initial):
+    service, database, storage, _history = product_env
+    product = None if initial else service.create(1, "K8053", actor="007")
+    commit = SQLiteCustomerProductUnitOfWork.commit
+
+    def lost_ack(unit):
+        commit(unit)
+        raise OSError("commit acknowledgement lost")
+
+    monkeypatch.setattr(SQLiteCustomerProductUnitOfWork, "commit", lost_ack)
+    files = (_upload("one.pdf", PDF_PAYLOAD, "application/pdf"),)
+    with pytest.raises(OSError, match="acknowledgement"):
+        if product is None:
+            service.create(1, "K8053", customer_drawing_files=files, actor="007")
+        else:
+            service.upload_version(1, product.id, "customer", files, actor="007")
+    with connect(database) as db:
+        row = db.execute("SELECT id, storage_path FROM customer_drawing_files").fetchone()
+    assert (storage / row["storage_path"]).read_bytes() == PDF_PAYLOAD
+    assert service.file_payload(1, row["id"], actor="007").path.read_bytes() == PDF_PAYLOAD
+
+
 def test_database_commit_failure_compensates_promoted_files(tmp_path: Path) -> None:
     database_path = tmp_path / "customer-products.sqlite3"
     storage_root = tmp_path / "data" / "customer_files"
@@ -1012,6 +1035,25 @@ def test_delete_staging_failure_with_incomplete_restore_is_explicit_and_logged(
         assert connection.execute("SELECT COUNT(*) FROM customer_products WHERE id = ?", (product.id,)).fetchone()[0] == 1
         assert connection.execute("SELECT COUNT(*) FROM customer_drawing_files").fetchone()[0] == 2
         assert connection.execute("SELECT COUNT(*) FROM audit_logs WHERE action = '删除客户商品'").fetchone()[0] == 0
+
+
+def test_delete_commit_acknowledgement_lost_does_not_restore_orphan_files(product_env, monkeypatch):
+    service, database, storage, _history = product_env
+    product = service.create(1, "K8053", actor="007",
+                             customer_drawing_files=(_upload("one.png", PNG_PAYLOAD, "image/png"),))
+    commit = SQLiteCustomerProductUnitOfWork.commit
+
+    def lost_ack(unit):
+        commit(unit)
+        raise sqlite3.OperationalError("commit acknowledgement lost")
+
+    monkeypatch.setattr(SQLiteCustomerProductUnitOfWork, "commit", lost_ack)
+    result = service.delete(1, product.id, actor="007")
+    assert result.post_commit_warning and not result.cleanup_failure_count
+    with connect(database) as db:
+        assert not db.execute("SELECT 1 FROM customer_products WHERE id=?", (product.id,)).fetchone()
+    assert not list(storage.rglob("*.png"))
+    assert not (storage / ".deleting").exists()
 
 
 def test_delete_commit_failure_restores_rows_and_files(tmp_path: Path) -> None:

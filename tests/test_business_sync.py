@@ -1030,6 +1030,73 @@ class BusinessSyncServiceTest(unittest.TestCase):
                 0,
             )
 
+    def test_full_drawing_export_uses_active_product_ownership_and_excludes_legacy_extras(self) -> None:
+        src, dst = self.root / "src", self.root / "dst"
+        (src / "pdf").mkdir(parents=True)
+        (src / "archive").mkdir()
+        for path in ("pdf/K8_321.pdf", "pdf/ORPHAN.pdf", "archive/K000.pdf"):
+            (src / path).write_bytes(b"unrelated")
+        (src / "pdf/OLD.pdf").write_bytes(b"current")
+        with connect(self.source) as db:
+            db.executemany("""INSERT INTO products(bld_no,active,drawing_path,created_at,updated_at)
+                              VALUES (?,?,?,'2020','2020')""",
+                           [("K8/321", 0, "drawings/pdf/K8_321.pdf"), ("K000", 1, "drawings/pdf/OLD.pdf")])
+        with connect(self.target) as db:
+            db.execute("INSERT INTO products(bld_no,created_at,updated_at) VALUES ('K8_321','2020','2020')")
+        source = BusinessSyncRepository(self.source, drawing_dir=src)
+        package = source.export(output_path=self.root / "pdf.tar.gz", selected=("products",),
+                                actor="test", include_drawings=True)
+        with tarfile.open(package) as archive:
+            self.assertEqual([p for p in archive.getnames() if p.startswith("data/drawings/")],
+                             ["data/drawings/pdf/K000.pdf"])
+        target = BusinessSyncRepository(self.target, drawing_dir=dst)
+        manifest, payload = target.read(package)
+        self.assertEqual(manifest["product_drawing_owners"], {"pdf/K000.pdf": "K000"})
+        target.apply(package, expected_token=str(target.preview(package)["token"]), actor="test",
+                     backup_path=self.root / "first.sqlite3", selected_conflicts={}, include_drawings=True)
+        self.assertEqual((dst / "pdf/K000.pdf").read_bytes(), b"current")
+        self.assertFalse((dst / "pdf/K8_321.pdf").exists())
+
+        # A pre-fix package contains a PDF for a product absent from its catalog.
+        manifest.pop("product_drawing_owners")
+        legacy = self._write_raw_package(name="legacy-pdf.tar.gz", manifest=manifest, payload=payload,
+                                         media={"data/drawings/pdf/K8_321.pdf": b"stale"})
+        preview = target.preview(legacy)
+        self.assertIn("K8_321.pdf", str(preview["drawing_import_problem"]))
+        with self.assertRaisesRegex(ValueError, "无法唯一对应"):
+            target.apply(legacy, expected_token=str(preview["token"]), actor="test",
+                         backup_path=self.root / "rejected.sqlite3", selected_conflicts={}, include_drawings=True)
+        target.apply(legacy, expected_token=str(preview["token"]), actor="test",
+                     backup_path=self.root / "skipped.sqlite3", selected_conflicts={})
+        self.assertFalse((dst / "pdf/K8_321.pdf").exists())
+
+    def test_unchanged_product_drawings_check_all_local_owners_and_ambiguous_source(self) -> None:
+        src, dst = self.root / "src", self.root / "dst"
+        for root in (src, dst):
+            (root / "pdf").mkdir(parents=True)
+        (src / "pdf/K8_321.pdf").write_bytes(b"incoming")
+        (dst / "pdf/K8_321.pdf").write_bytes(b"local")
+        for database in (self.source, self.target):
+            with connect(database) as db:
+                db.execute("INSERT INTO products(bld_no,created_at,updated_at) VALUES ('K8/321','2020','2020')")
+        source = BusinessSyncRepository(self.source, drawing_dir=src)
+        target = BusinessSyncRepository(self.target, drawing_dir=dst)
+        package = source.export(output_path=self.root / "pdf.tar.gz", selected=("products",),
+                                actor="test", include_drawings=True)
+        for database in (self.source, self.target):
+            with connect(database) as db:
+                db.execute("""INSERT INTO products(bld_no,drawing_path,active,created_at,updated_at)
+                              VALUES ('OTHER','drawings/pdf/K8_321.pdf',0,'2020','2020')""")
+        preview = target.preview(package)
+        self.assertIn("归属冲突", str(preview["drawing_import_problem"]))
+        with self.assertRaisesRegex(ValueError, "归属冲突"):
+            target.apply(package, expected_token=str(preview["token"]), actor="test",
+                         backup_path=self.root / "backup.sqlite3", selected_conflicts={}, include_drawings=True)
+        self.assertEqual((dst / "pdf/K8_321.pdf").read_bytes(), b"local")
+        with self.assertRaisesRegex(ValueError, "归属冲突"):
+            source.export(output_path=self.root / "bad.tar.gz", selected=("products",), actor="test", include_drawings=True)
+        self.assertFalse((self.root / "bad.tar.gz").exists())
+
     def test_product_media_and_local_only_deactivation_use_business_sync(self) -> None:
         source_drawings = self.root / "source-drawings"
         source_images = self.root / "source-images"

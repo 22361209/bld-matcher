@@ -6,7 +6,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
 from pathlib import Path
 from typing import cast
 
@@ -25,6 +25,7 @@ from .domain import (
     build_quote_filters,
     clean_multiline,
     compact_text,
+    rounded_quote_price,
 )
 from .ports import (
     CustomerDirectoryPort,
@@ -354,7 +355,7 @@ class QuoteService:
                 )
             price_kinds.add(price_kind)
             original_price = Decimal(str(price))
-            contract_price = original_price.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+            contract_price = rounded_quote_price(original_price)
             items.append(
                 {
                     "quote_id": record.id,

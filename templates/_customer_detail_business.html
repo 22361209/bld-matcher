@@ -17,7 +17,7 @@
       {% endif %}
       {% if can("view_contracts") %}
       <section class="data-section">
-        <div class="data-section-header"><div><h2>销售合同</h2><p>由报价明细生成的销售合同会在这里保留来源关系。</p></div></div>
+        <div class="data-section-header"><div><h2>销售合同</h2><p>仅显示已关联此档案的销售合同。建档前的手工合同请在合同历史中按原名称核对。</p></div></div>
         <div class="data-table-scroll"><table class="data-table"><thead><tr><th>合同编号</th><th>来源报价</th><th>语言</th><th>币种</th><th>生成人</th><th>生成时间</th><th></th></tr></thead><tbody>
           {% for contract in contracts %}
             <tr><td>{{ contract.contract_no }}</td><td>{{ contract.source_quote_no or "手工创建" }}</td><td>{{ contract.language_label }}</td><td>{{ contract.currency }}</td><td>{{ contract.created_by }}</td><td>{{ contract.created_at }}</td><td><a href="{{ url_for('download_contract_document', document_id=contract.id) }}">下载</a></td></tr>

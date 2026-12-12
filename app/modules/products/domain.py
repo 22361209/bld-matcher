@@ -2,12 +2,14 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Mapping
 
 from app.product_status import canonical_product_status
 
 
 PRODUCT_STATUSES = frozenset({"active", "inactive", "all"})
+MAX_CATALOG_PRICE = 10_000_000
 MAX_COLUMN_FILTER_VALUES = 200
 MAX_COLUMN_FILTER_VALUE_LENGTH = 256
 
@@ -307,14 +309,30 @@ def build_product_filters(values: Mapping[str, object] | ProductFilters) -> Prod
     )
 
 
-def validated_price_value(value: object) -> str:
-    text = compact(value)
-    if not text:
-        return ""
+def _round_catalog_price(number: Decimal) -> Decimal:
+    return number.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def catalog_price_text(value: object) -> str:
+    """Format a valid catalog price for display without changing the source record."""
     try:
-        number = float(text)
-    except (TypeError, ValueError) as exc:
+        number = Decimal(str(value))
+        if not number.is_finite():
+            return ""
+        return format(_round_catalog_price(number), "f")
+    except InvalidOperation:
+        return ""
+
+
+def validated_price_value(value: object, *, previous: float | None = None) -> float:
+    try:
+        number = Decimal(str(value).strip())
+    except InvalidOperation as exc:
         raise ValueError("含税单价请输入数字，或留空。") from exc
-    if number < 0:
-        raise ValueError("含税单价不能小于 0。")
-    return str(round(number, 2))
+    if not number.is_finite() or not 0 <= number <= MAX_CATALOG_PRICE:
+        raise ValueError(f"含税单价必须是 0 到 {MAX_CATALOG_PRICE} 之间的有限数字。")
+    # An unchanged legacy amount can carry additional digits. Editing other
+    # product fields must not be treated as consent to round the stored price.
+    if previous is not None and number == Decimal(str(previous)):
+        return previous
+    return float(_round_catalog_price(number))

@@ -1,5 +1,5 @@
 from app.security import actor_name, can, permission_required
-from flask import abort, request
+from flask import abort, g, request
 
 from .factory import get_development_service
 from .web_support import BRANCH_FIELDS, COMPONENT_FIELDS, PROJECT_FIELDS, detail_url, form_data, task_data, version, write_action
@@ -24,7 +24,8 @@ def register(app) -> None:
         data = form_data(BRANCH_FIELDS)
         data["production_ready"] = request.form.get("production_ready") == "1"
         return write_action(project_id, lambda: get_development_service().update_branch(
-            project_id, branch_id, data, expected_version=version(), actor=actor_name()))
+            project_id, branch_id, data, expected_version=version(), actor=actor_name(),
+            confirm_owner_id=request.form.get("confirm_owner_id", "")))
 
     @app.post("/development/<project_id>/branches/<branch_id>/copy")
     @permission_required("edit_development")
@@ -49,7 +50,8 @@ def register(app) -> None:
     @permission_required("edit_development")
     def development_confirm_branch(project_id, branch_id):
         return write_action(project_id, lambda: get_development_service().confirm_branch(
-            project_id, branch_id, expected_version=version(), actor=actor_name()), success="负责人已确认成品完成。")
+            project_id, branch_id, expected_version=version(), actor=actor_name(), actor_user_id=g.user["id"]),
+            success="负责人已确认成品完成。")
 
     @app.post("/development/<project_id>/components/add")
     @permission_required("edit_development")

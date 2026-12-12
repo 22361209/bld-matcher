@@ -78,6 +78,16 @@ class TubeWeightSyncTest(unittest.TestCase):
         row = self.target_row()
         self.assertEqual((row["weight_mode"], row["weight_length_mm"], row["weight_kg"]), ("manual", None, .2345))
 
+    def test_import_cannot_introduce_duplicate_tube_capitalization(self):
+        self.seed(path=self.target, code="ke1001", spec_text="Ø40×32")
+        self.seed(code="KE1001", spec_text="Ø35×30")
+        self.seed(code="OTHER")
+        with self.assertRaisesRegex(ValueError, "大小写"):
+            self.apply(self.export())
+        with connect(self.target) as conn:
+            self.assertEqual([tuple(row) for row in conn.execute("SELECT code,spec_text FROM tube_items")],
+                             [("ke1001", "Ø40×32")])
+
     def test_import_flattens_local_aliases_and_never_uses_an_intermediate_manual_weight(self):
         local = TubeService(lambda: TubeUnitOfWork(self.target))
         self.seed(self.target, code="KEY", weight_mode="manual", weight_kg=.5)

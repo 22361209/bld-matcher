@@ -6,6 +6,8 @@ from pydantic import Field
 
 from app.platform.api_schemas import StrictApiModel
 
+from .domain import MAX_CATALOG_PRICE
+
 
 class ProductSearchQuery(StrictApiModel):
     q: str = ""
@@ -47,7 +49,7 @@ class ProductSearchEnvelope(StrictApiModel):
 
 
 class ProductPriceUpdateRequest(StrictApiModel):
-    price_cny: float = Field(ge=0, le=10_000_000)
+    price_cny: float = Field(ge=0, le=MAX_CATALOG_PRICE, allow_inf_nan=False)
     expected_updated_at: str = Field(min_length=1, max_length=64)
 
 

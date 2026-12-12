@@ -26,6 +26,8 @@ POST  /api/v1/customers
 
 列表支持 `customer_name`、`bld_no`、`date_from`、`date_to`、`currency`、`quoted_by`、`quote_no`、`limit` 和 `offset`。API v1 不接受或返回本机 `attachment_path`。
 
+新增或更改含税、未税单价时，按十进制四舍五入到 4 位小数。修订时省略单价或传回与原值相同的单价会保留原精度。显式传入 `null` 表示清空该价格，两种单价至少保留一种。
+
 ## 客户与 BLD 号校验
 
 客户改名后保留原同步标识。新增客户时，若名称对应已占用的标识，返回 `409 customer.duplicate`。报价行已关联其他客户的图纸时，更换客户返回 `422 quote.drawing_customer_mismatch`，请先在报价详情核对并解除关联。
@@ -86,6 +88,8 @@ Content-Type: application/json
 ```
 
 成功后版本递增并返回新的 ETag。若其他调用者已先修改，接口返回 `412 quote.version_conflict`，其中 `details.current_version` 表示最新版本；调用方必须重新读取后决定是否再次提交。
+
+网络重试须保留原请求正文、`If-Match` 和幂等键。换用其他版本或更改正文后复用旧键会返回 `409 idempotency.conflict`，新修订需要新键。对升级前未记录 `If-Match` 的旧键，只有请求摘要相同且成功响应中的 ETag 能确认原版本时才重放。无法确认时请重新读取报价再决定是否发起新修订。
 
 ## Compatibility
 

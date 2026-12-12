@@ -8,6 +8,17 @@ from flask import g, request
 from .api_errors import ApiError
 
 
+def requested_version() -> int | None:
+    value = request.headers.get("If-Match", "").strip()
+    match = re.fullmatch(r'(?:W/)?"?(\d+)"?', value)
+    if not match:
+        return None
+    try:
+        return int(match.group(1)) or None
+    except ValueError:
+        return None
+
+
 def if_match_required(fn):
     @wraps(fn)
     def wrapper(*args, **kwargs):
@@ -18,14 +29,14 @@ def if_match_required(fn):
                 "修订资源必须提供 If-Match 版本。",
                 428,
             )
-        match = re.fullmatch(r'(?:W/)?"?(\d+)"?', value)
-        if not match or int(match.group(1)) < 1:
+        version = requested_version()
+        if version is None:
             raise ApiError(
                 "precondition.invalid",
                 "If-Match 必须是有效的资源版本号。",
                 400,
             )
-        g.expected_version = int(match.group(1))
+        g.expected_version = version
         return fn(*args, **kwargs)
 
     setattr(wrapper, "__if_match_required__", True)

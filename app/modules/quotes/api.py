@@ -7,9 +7,9 @@ from flask import Blueprint, make_response, request
 from app.platform.api_auth import api_actor_name, api_scope_required
 from app.platform.api_errors import ApiError, register_api_error_handlers, success_response
 from app.platform.api_schemas import api_schema
-from app.platform.idempotency import idempotency_required
+from app.platform.idempotency import IdempotencyClaim, idempotency_required
 from app.platform.openapi import OpenApiOperation, register_openapi_operation
-from app.platform.versioning import expected_version, if_match_required
+from app.platform.versioning import expected_version, if_match_required, requested_version
 
 from .domain import QuoteRecord, QuoteValidationError
 from .factory import get_quote_service
@@ -122,9 +122,17 @@ def create_quote_v1(*, payload: QuoteCreateRequest, transaction: object):
     return _quote_response(record, status=201)
 
 
+def _legacy_revision_matches(replay: IdempotencyClaim) -> bool:
+    # Successful quote revisions increment the supplied version exactly once.
+    # A matching body alone cannot establish the precondition of an old key.
+    version = requested_version()
+    return (version is not None and replay.status == 200
+            and dict(replay.headers).get("ETag") == f'"{version + 1}"')
+
+
 @quote_v1_api.patch("/api/v1/quotes/<int:quote_id>")
 @api_scope_required("quotes:write")
-@idempotency_required(atomic=True)
+@idempotency_required(atomic=True, legacy_replay=_legacy_revision_matches)
 @if_match_required
 @api_schema(QuotePatchRequest)
 @_quote_api_errors

@@ -22,6 +22,11 @@
           {{ input(branch_key, 'code', '完整成品编码', branch, required=true) }}{{ input(branch_key, 'name', '成品名称', branch) }}
           {{ select(branch_key, 'side', '左右 / 单侧', [('left','左'),('right','右'),('single','单侧')], branch) }}
           {{ input(branch_key, 'owner_username', '负责人账号', branch) }}{{ input(branch_key, 'planned_date', '计划完成日期', branch, type='date') }}
+          {% if branch.owner_unverified and branch.candidate_owner_id %}
+          <label class="development-field development-field-wide"><span><input type="checkbox" name="confirm_owner_id" value="{{ branch.candidate_owner_id }}"> 已核对本机账号 {{ branch.owner_username }}，指定该账号为成品负责人</span><small>未核实的账号不能确认量产。也可填写其他负责人账号。</small></label>
+          {% elif branch.owner_unverified %}
+          <p class="development-help">本机无可用的同名账号，请填写在用的负责人账号。</p>
+          {% endif %}
           {{ input(branch_key, 'actual_date', '实际完成日期', branch, type='date') }}
           {{ select(branch_key, 'drawing_required', '成品图纸需求', [('1','需图'),('0','不需图')], branch, '1') }}{{ input(branch_key, 'drawing_reason', '不需图原因', branch) }}
           {{ select(branch_key, 'drawing_status', '成品出图状态', [('not_started','未开始'),('in_progress','出图中'),('ready','已出图')], branch, 'not_started') }}
@@ -39,7 +44,7 @@
       {{ hidden('new-branch') }}<div class="development-field-grid">
         {{ input('new-branch', 'code', '完整成品编码', required=true, hint='例如 K8461LA；不会自动生造前后缀') }}{{ input('new-branch', 'name', '成品名称') }}
         {{ select('new-branch', 'side', '左右 / 单侧', [('left','左'),('right','右'),('single','单侧')], default='single') }}
-        {{ input('new-branch', 'owner_username', '负责人账号', default=project.owner_username) }}{{ input('new-branch', 'planned_date', '计划完成日期', type='date') }}{{ notes('new-branch') }}
+        {{ input('new-branch', 'owner_username', '负责人账号', hint='请填写本机负责量产确认的账号') }}{{ input('new-branch', 'planned_date', '计划完成日期', type='date') }}{{ notes('new-branch') }}
         {{ select('new-branch', 'drawing_required', '成品图纸需求', [('1','需图'),('0','不需图')], default='1') }}{{ input('new-branch', 'drawing_reason', '不需图原因') }}
         {{ select('new-branch', 'drawing_status', '成品出图状态', [('not_started','未开始'),('in_progress','出图中'),('ready','已出图')], default='not_started') }}
       </div>{{ actions('添加成品') }}

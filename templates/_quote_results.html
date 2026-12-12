@@ -3,8 +3,8 @@
     <h2>最近一次报价</h2>
     <p>
       {{ latest.customer_name }} / {{ latest.bld_no or latest.product_model }}：
-      {% if latest.tax_price is not none %}<strong>含税 {{ latest.currency }} {{ "%.4f"|format(latest.tax_price) }}</strong>{% endif %}
-      {% if latest.net_price is not none %}<strong>不含税 {{ latest.currency }} {{ "%.4f"|format(latest.net_price) }}</strong>{% endif %}
+      {% if latest.tax_price is not none %}<strong>含税 {{ latest.currency }} {{ latest.tax_price|quote_price }}</strong>{% endif %}
+      {% if latest.net_price is not none %}<strong>不含税 {{ latest.currency }} {{ latest.net_price|quote_price }}</strong>{% endif %}
       ，{{ latest.quote_date }}，{{ latest.quoted_by or "-" }}
     </p>
   </section>
@@ -147,7 +147,7 @@
       <tbody>
         {% for record in records %}
           <tr>
-            <td data-col="quote-no">{% if record.quote_no %}<button class="quote-edit-trigger" type="button" data-quote-number="{{ record.quote_no }}" data-quote-number-url="{{ url_for('quote_web.quote_number_detail', quote_no=record.quote_no) }}">{{ record.quote_no }}</button>{% endif %}</td><td data-col="date">{{ record.quote_date }}</td><td data-col="customer"><strong>{{ record.customer_name }}</strong></td><td data-col="bld">{{ record.bld_no or record.product_model }}</td><td data-col="customer-code">{{ record.customer_product_code }}</td><td data-col="tax-price">{% if record.tax_price is not none %}{{ "%.4f"|format(record.tax_price) }}{% endif %}</td><td data-col="net-price">{% if record.net_price is not none %}{{ "%.4f"|format(record.net_price) }}{% endif %}</td><td data-col="currency">{{ record.currency }}</td><td data-col="quoted-by">{{ record.quoted_by }}</td><td data-col="source">{{ record.source_type }}</td><td data-col="remark">{{ record.remark }}</td>
+            <td data-col="quote-no">{% if record.quote_no %}<button class="quote-edit-trigger" type="button" data-quote-number="{{ record.quote_no }}" data-quote-number-url="{{ url_for('quote_web.quote_number_detail', quote_no=record.quote_no) }}">{{ record.quote_no }}</button>{% endif %}</td><td data-col="date">{{ record.quote_date }}</td><td data-col="customer"><strong>{{ record.customer_name }}</strong></td><td data-col="bld">{{ record.bld_no or record.product_model }}</td><td data-col="customer-code">{{ record.customer_product_code }}</td><td data-col="tax-price">{% if record.tax_price is not none %}{{ record.tax_price|quote_price }}{% endif %}</td><td data-col="net-price">{% if record.net_price is not none %}{{ record.net_price|quote_price }}{% endif %}</td><td data-col="currency">{{ record.currency }}</td><td data-col="quoted-by">{{ record.quoted_by }}</td><td data-col="source">{{ record.source_type }}</td><td data-col="remark">{{ record.remark }}</td>
             <td data-col="actions">
               {% if can("view_price_history") %}<a href="{{ url_for('quote_web.quotes', customer_name=record.customer_name, bld_no=record.bld_no or record.product_model) }}" data-quote-results-link>历史</a>{% endif %}
               {% set quote_edit_payload = quote_edit_payloads.get(record.id) %}

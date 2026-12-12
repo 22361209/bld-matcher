@@ -45,7 +45,7 @@
         <span class="note">无图</span>
       {% endif %}
     </td>
-    {% if can("view_catalog_prices") %}<td class="money-cell" data-col="price">{% if product.price_cny is not none %}¥{{ "%.2f"|format(product.price_cny) }}{% endif %}</td>{% endif %}
+    {% if can("view_catalog_prices") %}<td class="money-cell" data-col="price">{% if product.price_cny is not none %}¥{{ product.price_cny|catalog_price }}{% endif %}</td>{% endif %}
     <td class="product-status-cell" data-col="product-status">{{ format_product_status(product.product_status if "product_status" in product.keys() else "", catalog_language) }}</td>
     <td data-col="catalog-visibility">{{ catalog_visibility.controls(product) }}</td>
     <td class="row-actions sticky-actions" data-col="actions">

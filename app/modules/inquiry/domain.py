@@ -227,7 +227,8 @@ def decimal_price(value: object) -> Decimal | None:
         price = Decimal(str(value).strip())
     except (InvalidOperation, ValueError):
         return None
-    return price if price.is_finite() else None
+    # Malformed legacy records must not fail a whole worksheet during quantization.
+    return price if price.is_finite() and 0 <= price <= Decimal("99999999.99") else None
 
 
 def export_price(value: object, options: PriceOptions) -> int | float | None:
@@ -324,10 +325,9 @@ def bld_fragment_matches(catalog: ProductCatalog, query: object) -> list[dict]:
 
 
 def looks_like_bld_shorthand(query: object) -> bool:
-    key = normalize_code(query)
-    if len(key) < BLD_FRAGMENT_MIN_LENGTH:
-        return False
-    return bool(re.fullmatch(r"\d{4}", key) or re.fullmatch(r"K\d{3,}[A-Z]*", key))
+    # K-prefixed numbers can be complete models or brand aliases. The regular
+    # matcher still expands unmatched numbers into fragments.
+    return bool(re.fullmatch(r"\d{4}", normalize_code(query)))
 
 
 def bld_fragment_summary(catalog: ProductCatalog, query: object) -> dict:
@@ -507,7 +507,14 @@ def quick_candidate_matches(catalog: ProductCatalog, query: str) -> list[QuickCa
     if psa_probe:
         psa_match = catalog.match("", query)
         if psa_match and ("PSA" in psa_match.reason or "3520/3521" in psa_match.reason):
-            return [_candidate_from_match(psa_match)]
+            cards = []
+            for row in psa_match.candidate_rows or (psa_match.row,):
+                hit = next((code for code in split_codes(row.get("OE NO.1"))
+                            if normalize_code(code) == key), query)
+                match = CatalogMatch(compact_text(row["BLD NO."]), psa_match.score, psa_match.reason, row,
+                                     matched_codes=(query,))
+                cards.append(QuickCandidate(match, "oe", hit, "OE号"))
+            return cards
         if psa_probe[1]:
             return []
     candidates: dict[str, QuickCandidate] = {}

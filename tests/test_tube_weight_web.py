@@ -104,6 +104,8 @@ class TubeWeightWebTest(WebAppTestBase):
         precision = "0.123456789012345"
         code = "kg6028"
         item_id = self.tubes.save(self.payload(code=code, weight_mode="manual", weight_kg=precision), actor="fixture")
+        # This class shares a database. Release the reserved code for the other KG6028 scenario.
+        self.addCleanup(lambda: self.tubes.save({**self.tubes.get_item(item_id), "code": self.code}, actor="fixture"))
         before = self.tubes.get_item(item_id)
         submitted = self.payload(id=str(item_id), code=code, weight_mode="manual", weight_kg="",
                                  borrowed_from=self.code + "-MISSING", note="借用失败后继续编辑")
@@ -127,6 +129,7 @@ class TubeWeightWebTest(WebAppTestBase):
     def test_kg6028_rejects_auto_case_insensitively_and_preserves_manual_precision(self):
         precision = "0.123456789012345"
         item_id = self.tubes.save(self.payload(code="KG6028", weight_mode="manual", weight_kg=precision), actor="fixture")
+        self.addCleanup(lambda: self.tubes.save({**self.tubes.get_item(item_id), "code": self.code}, actor="fixture"))
         before = self.tubes.get_item(item_id)
         for code in ("KG6028", "kg6028", "Kg6028"):
             with self.subTest(code=code):

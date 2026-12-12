@@ -229,6 +229,18 @@ test("fixed fee references preserve the row identity and enter a name only when 
 
 import {createWeightLookup} from "../../static/pages/costing_weight_lookup.js";
 
+test("a tube identity conflict is shown before a weight can be accepted", async () => {
+  const item = {mode: "weight", name: "焊接管", product_code: "ke1001"};
+  const message = "管件编号 ke1001 存在大小写冲突，请先核对管件编号和规格。";
+  const lookup = createWeightLookup({
+    items: [item], lookup: async () => ({ok: false, error: message}), notify() {},
+  });
+  lookup.changed(item);
+  assert.equal(await lookup.settle(), item);
+  assert.deepEqual(lookup.state(item), {phase: "error", message});
+  assert.equal(item.weight, undefined);
+});
+
 test("immediate save waits for the last row code and ignores an older lookup response", async () => {
   const item = {mode: "weight", product_code: "A", weight: "7"};
   const requests = new Map();

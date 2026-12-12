@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path
@@ -117,8 +118,11 @@ class MaterialService:
         output_path: Path | None = None
         try:
             title, plans = self.files.read_plan(plan_path)
+            quantities = Counter()
+            for plan in plans:
+                quantities[plan["model"]] += plan["qty"]
             with self.unit_of_work_factory() as unit_of_work:
-                rows = unit_of_work.repository.sheet_rows({plan["model"] for plan in plans})
+                rows = unit_of_work.repository.sheet_rows(quantities)
                 if not rows:
                     raise ValueError("生产计划没有匹配到可用的材料明细，请核对母件编码和材料数据。")
                 output_path, summary = self.files.generate_sheet(

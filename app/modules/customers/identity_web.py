@@ -42,9 +42,12 @@ def register(app) -> None:
     @permission_required("edit_customers")
     def update_customer_owner(customer_id: int):
         try:
+            selection = request.form.get("owner_username", "")
+            account_id, separator, username = selection.partition(":")
             customer = get_customer_service().update_owner(
                 customer_id,
-                request.form.get("owner_username", ""),
+                username if separator else selection,
+                expected_owner_id=account_id if separator else "",
                 expected_version=request.form.get("version", ""),
                 actor=actor_name(),
             )

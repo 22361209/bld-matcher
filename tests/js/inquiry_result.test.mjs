@@ -50,6 +50,12 @@ test("zero remains an explicit override when the catalog price is missing or non
   assert.equal(inquiryPriceAdjustment("", "", { allowBlank: true }).override, null);
 });
 
+test("a legacy price rounded for display is not an implicit quotation override", () => {
+  assert.equal(inquiryPriceAdjustment("2.68", "2.675").override, null);
+  assert.equal(inquiryPriceAdjustment("2.67", "2.675").override, "2.67");
+  assert.equal(inquiryProductDisplay({ price_cny: 2.675 }).price, "目录含税价 ¥2.68");
+});
+
 test("stale product searches cannot replace the latest request", () => {
   const gate = createInquiryRequestGate();
   const first = gate.begin();

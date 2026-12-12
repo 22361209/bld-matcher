@@ -42,7 +42,7 @@
       {% if can("view_catalog_prices") %}
         <div class="product-mobile-card-price" data-product-mobile-price>
           <span>含税单价</span>
-          <strong>{% if product.price_cny is not none %}¥{{ "%.2f"|format(product.price_cny) }}{% else %}—{% endif %}</strong>
+          <strong>{% if product.price_cny is not none %}¥{{ product.price_cny|catalog_price }}{% else %}—{% endif %}</strong>
         </div>
       {% endif %}
       {{ catalog_visibility.controls(product) }}
@@ -58,7 +58,7 @@
           <div><dt>启停状态</dt><dd>{{ "启用" if product.active else "已停用" }}</dd></div>
           <div><dt>产品图片</dt><dd>{{ product_image_urls(product)|length }} 张</dd></div>
           <div><dt>PDF 图纸</dt><dd>{% if can("view_product_drawings") and product.drawing_available %}<a href="{{ url_for('product_drawing', product_id=product.id) }}" target="_blank" rel="noopener">查看图纸</a>{% elif can("view_product_drawings") %}暂无图纸{% else %}无图纸查看权限{% endif %}</dd></div>
-          {% if can("view_catalog_prices") %}<div><dt>含税单价</dt><dd>{% if product.price_cny is not none %}¥{{ "%.2f"|format(product.price_cny) }}{% else %}—{% endif %}</dd></div>{% endif %}
+          {% if can("view_catalog_prices") %}<div><dt>含税单价</dt><dd>{% if product.price_cny is not none %}¥{{ product.price_cny|catalog_price }}{% else %}—{% endif %}</dd></div>{% endif %}
         </dl>
       </template>
     </article>

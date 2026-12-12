@@ -20,8 +20,9 @@
         </span>
       </label>
       <label><span>客户产品编码</span><input name="customer_product_code"></label>
-      <label><span>含税单价</span><input type="number" step="0.0001" name="tax_price"></label>
-      <label><span>不含税单价</span><input type="number" step="0.0001" name="net_price"></label>
+      <label><span>含税单价</span><input type="number" step="any" min="0" name="tax_price"></label>
+      <label><span>不含税单价</span><input type="number" step="any" min="0" name="net_price"></label>
+      <p class="muted-text">修改单价时四舍五入到 4 位小数。未修改的历史单价保留原精度。</p>
       <label>
         <span>币种</span>
         <select name="currency">

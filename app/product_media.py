@@ -267,6 +267,33 @@ def _fallback_product_image_path(bld_no: object, slot: int) -> Path | None:
     return None
 
 
+def unique_product_image_path(
+    connection: sqlite3.Connection, product: sqlite3.Row, slot: int, *, renamed_to: str = "",
+) -> Path | None:
+    """Copy and rename only images whose product and slot are unambiguous."""
+    code = product["bld_no"]
+    reference = str(product[image_slot_field(slot)] or "")
+    if reference:
+        path = resolve_product_image_path(Path(reference).name)
+        if path is None:
+            raise ValueError(f"来源产品图片 {slot} 文件未找到，请先核对图片。")
+    else:
+        matches = [path for name in _fallback_names(code, slot)
+                   if (path := resolve_product_image_path(name)) is not None]
+        if len(matches) > 1:
+            raise EditConflict(f"产品 {code} 的图片位 {slot} 对应多张旧图片，请先核对图片归属。")
+        if not matches:
+            return None
+        path = matches[0]
+    # All original formats share a WebP thumbnail for the same stem.
+    affected = {path}
+    if renamed_to:
+        affected.add(Path(product_image_storage_name(renamed_to, path.suffix, slot)))
+    names = affected | {item.with_suffix(suffix) for item in affected for suffix in IMAGE_SUFFIXES}
+    check_image_ownership(connection, code, slot, *names)
+    return path
+
+
 def _archive_path(product_bld_no: object, source: Path) -> Path:
     archive_dir = PRODUCT_IMAGE_ARCHIVE_DIR / safe_filename_part(product_bld_no, "product")
     return _unique_path(archive_dir / f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-{source.name}")

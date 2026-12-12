@@ -6,11 +6,23 @@ from collections import defaultdict
 
 from app.platform.record_revision import revision_time
 
+from .domain import TubeCodeConflict
+
 
 # Weight is optional. A borrowed part still needs its active source for the specification.
 _SOURCE = "FROM tube_items t LEFT JOIN tube_items s ON s.code = t.borrowed_from"
 _AVAILABLE = """t.active = 1 AND (COALESCE(t.borrowed_from, '') = ''
                 OR (s.active = 1 AND COALESCE(s.borrowed_from, '') = ''))"""
+
+
+def resolve_tube_code(connection: sqlite3.Connection, code: str, *, exact_detail: bool = False) -> str | None:
+    """Resolve identity before considering active state or weight availability."""
+    matches = [r[0] for r in connection.execute("SELECT code FROM tube_items WHERE code=? COLLATE NOCASE", (code,))]
+    if len(matches) > 1:
+        if exact_detail and code in matches:
+            return code
+        raise TubeCodeConflict(code)
+    return matches[0] if matches else None
 
 
 def bom_tube_codes(connection: sqlite3.Connection) -> dict[str, bool]:
@@ -42,8 +54,10 @@ def normalize_imported_borrows(connection: sqlite3.Connection, imported_codes: s
     parents = {}
     children = defaultdict(list)
     roots: dict[str, str | None] = {}
+    spellings = defaultdict(set)
     for code, source, active in connection.execute("SELECT code, borrowed_from, active FROM tube_items"):
         parents[code] = source
+        spellings[code.casefold()].add(code)
         if source:
             children[source].append(code)
         if not active:
@@ -68,6 +82,10 @@ def normalize_imported_borrows(connection: sqlite3.Connection, imported_codes: s
                 raise ValueError(f"管件 {current} 的借用关系形成循环，请先核对来源管件。")
             path.add(current)
             current = parents[current]
+        for identifier in (*path, current):
+            variants = spellings[identifier.casefold()]
+            if variants and variants != {identifier}:
+                raise TubeCodeConflict(identifier)
         # A missing or disabled source may arrive in a later package. Never bypass it.
         root = roots.get(current)
         roots.update(dict.fromkeys(path, root))

@@ -231,6 +231,7 @@ class CustomerProductService:
         staged: StagedCustomerFileRemovalBatch | None = None
         committed = False
         deleted: CustomerProduct | None = None
+        removal_targets: tuple[CustomerFileRemovalTarget, ...] = ()
         drawing_file_count = 0
         post_commit_warning = False
         try:
@@ -275,14 +276,26 @@ class CustomerProductService:
                     f"{customer.name}；{product.bld_no}；删除 {len(removal_targets)} 个图纸版本记录并清理实体文件",
                     actor=actor,
                 )
+                deleted = product
                 unit_of_work.commit()
                 committed = True
-                deleted = product
         except Exception as exc:
+            if not committed and deleted is not None:
+                try:
+                    with self.unit_of_work_factory() as check:
+                        check.repository.begin_write()
+                        committed = (check.repository.get_product(customer_id, product_id) is None
+                                     and not any(check.repository.drawing_path_in_use(item.storage_path)
+                                                 for item in removal_targets))
+                except Exception:
+                    logger.exception("Cannot confirm customer product deletion, retaining staged drawings",
+                                     extra={"customer_id": customer_id, "product_id": product_id})
+                    exc.add_note("无法核实客户商品是否删除，已保留删除暂存区的文件。")
+                    raise exc
             if committed:
                 post_commit_warning = True
                 logger.exception(
-                    "Customer product database delete committed but unit-of-work exit failed; continuing cleanup",
+                    "Customer product database delete committed but acknowledgement or unit-of-work exit failed; continuing cleanup",
                     extra={"customer_id": customer_id, "product_id": product_id},
                 )
             else:
@@ -580,10 +593,19 @@ class CustomerProductService:
     def _cleanup(self, prepared: PreparedCustomerFileBatch | None, *, promoted: bool) -> None:
         if prepared is None:
             return
-        if promoted:
-            self.storage.compensate(prepared)
-        else:
+        if not promoted:
             self.storage.discard(prepared)
+            return
+        # An exception from commit need not mean that SQLite rolled back.
+        # Check all versions on a fresh connection, including superseded files.
+        try:
+            with self.unit_of_work_factory() as check:
+                if any(check.repository.drawing_path_in_use(item.storage_path) for item in prepared.files):
+                    return
+        except Exception:
+            logger.exception("Cannot confirm customer drawing rollback, retaining files")
+            return
+        self.storage.compensate(prepared)
 
     @staticmethod
     def _log_removal_failures(

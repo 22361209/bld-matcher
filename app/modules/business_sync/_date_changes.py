@@ -40,7 +40,7 @@ def check_product_identities(connection: sqlite3.Connection, payload: dict, date
 
 
 def local_deletions(connection: sqlite3.Connection, payload: dict) -> dict[str, dict[str, str]]:
-    """Only date packages carry a comparable source change time."""
+    """Find local deletion markers that require explicit restoration in a date package."""
     result: dict[str, dict[str, str]] = {}
     for dataset in DELETION_PERMISSIONS.keys() & payload.keys():
         identity = DATASETS[dataset][1]

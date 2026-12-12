@@ -56,8 +56,8 @@
                   <td>{{ row.customer_name }}</td>
                   <td>{{ row.bld_no }}</td>
                   <td>{{ row.customer_product_code }}</td>
-                  <td>{% if row.tax_price is not none %}{{ "%.4f"|format(row.tax_price) }}{% endif %}</td>
-                  <td>{% if row.net_price is not none %}{{ "%.4f"|format(row.net_price) }}{% endif %}</td>
+                  <td>{% if row.tax_price is not none %}{{ row.tax_price|quote_price }}{% endif %}</td>
+                  <td>{% if row.net_price is not none %}{{ row.net_price|quote_price }}{% endif %}</td>
                   <td>{{ row.currency }}</td>
                   <td>{{ row.quote_date }}</td>
                   <td>{{ row.error }}</td>

@@ -55,10 +55,11 @@ def purchase_contract_from_form(form: Any) -> dict[str, Any]:
         "supplier_bank_account": _text(form.get("supplier_bank_account")),
         "buyer_signature_date": _text(form.get("buyer_signature_date")),
         "supplier_signature_date": _text(form.get("supplier_signature_date")),
-        "delivery_address": _text(form.get("delivery_address")) or DEFAULT_DELIVERY_ADDRESS,
-        "payment_terms": _text(form.get("payment_terms")) or DEFAULT_PAYMENT_TERMS,
-        "price_note": _text(form.get("price_note")) or DEFAULT_PRICE_NOTE,
-        "quality_terms": _text(form.get("quality_terms")) or DEFAULT_QUALITY_TERMS,
+        # Legacy callers can omit these keys. A present, empty field was cleared in the preview.
+        "delivery_address": _text(form.get("delivery_address", DEFAULT_DELIVERY_ADDRESS)),
+        "payment_terms": _text(form.get("payment_terms", DEFAULT_PAYMENT_TERMS)),
+        "price_note": _text(form.get("price_note", DEFAULT_PRICE_NOTE)),
+        "quality_terms": _text(form.get("quality_terms", DEFAULT_QUALITY_TERMS)),
         "remark": _text(form.get("remark")),
         "items": [],
     }
@@ -178,9 +179,9 @@ def sales_contract_from_form(
         "seller_signature_date": _text(form.get("seller_signature_date") or form.get("buyer_signature_date")),
         "customer_signature_date": _text(form.get("customer_signature_date") or form.get("supplier_signature_date")),
         "delivery_address": _text(form.get("delivery_address")),
-        "payment_terms": _text(form.get("payment_terms")) or DEFAULT_SALES_PAYMENT_TERMS,
-        "price_note": _text(form.get("price_note")) or ("" if source_controlled else DEFAULT_SALES_PRICE_NOTE),
-        "quality_terms": _text(form.get("quality_terms")) or DEFAULT_SALES_QUALITY_TERMS,
+        "payment_terms": _text(form.get("payment_terms", DEFAULT_SALES_PAYMENT_TERMS)),
+        "price_note": _text(form.get("price_note", "" if source_controlled else DEFAULT_SALES_PRICE_NOTE)),
+        "quality_terms": _text(form.get("quality_terms", DEFAULT_SALES_QUALITY_TERMS)),
         "remark": _text(form.get("remark")),
         "items": [],
     }

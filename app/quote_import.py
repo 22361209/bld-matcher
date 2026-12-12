@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import closing
 from datetime import date, datetime
 import json
 import math
@@ -8,6 +9,7 @@ from pathlib import Path
 
 import xlrd
 from openpyxl import load_workbook
+from openpyxl.utils import get_column_letter
 
 from .matcher import compact_text
 
@@ -22,6 +24,7 @@ HEADER_ALIASES = {
 }
 
 REQUIRED_COLUMNS = {"bld_no"}
+MISSING_FORMULA_RESULT = "公式缺少计算结果，请用 Excel 重新计算并保存"
 
 
 def _norm_header(value: object) -> str:
@@ -39,21 +42,35 @@ def _parse_price(value: object) -> float | None:
         return None
 
 
-def _read_rows(path: Path) -> list[list[object]]:
+def _read_rows(path: Path) -> tuple[list[list[object]], dict[int, dict[int, str]]]:
+    # Preserve physical row and column positions until the header has identified the business fields.
+    problems: dict[int, dict[int, str]] = {}
     if path.suffix.lower() == ".xlsx":
-        workbook = load_workbook(path, read_only=True, data_only=True)
-        try:
-            sheet = workbook.worksheets[0]
-            return [[cell for cell in row] for row in sheet.iter_rows(values_only=True)]
-        finally:
-            workbook.close()
+        rows = []
+        with closing(load_workbook(path, read_only=True, data_only=True)) as values, \
+                closing(load_workbook(path, read_only=True)) as formulas:
+            cached_rows = values.worksheets[0].iter_rows()
+            original_rows = formulas.worksheets[0].iter_rows()
+            for number, (cached, original) in enumerate(zip(cached_rows, original_rows, strict=True), 1):
+                for index, (cell, raw) in enumerate(zip(cached, original, strict=True)):
+                    if cell.data_type == "e":
+                        problems.setdefault(number, {})[index] = "包含 Excel 错误值"
+                    elif raw.data_type == "f" and cell.value is None and cell.data_type != "str":
+                        problems.setdefault(number, {})[index] = MISSING_FORMULA_RESULT
+                rows.append([cell.value for cell in cached])
+        return rows, problems
     if path.suffix.lower() == ".xls":
         book = xlrd.open_workbook(str(path), ignore_workbook_corruption=True)
         sheet = book.sheet_by_index(0)
 
         def value(row: int, column: int) -> object:
             cell = sheet.cell(row, column)
+            # BIFF empty formula results are zero-length TEXT in xlrd. Ordinary
+            # omitted or cleared cells are EMPTY/BLANK and still get defaults.
+            if cell.ctype == xlrd.XL_CELL_TEXT and cell.value == "":
+                problems.setdefault(row + 1, {})[column] = MISSING_FORMULA_RESULT
             if cell.ctype == xlrd.XL_CELL_ERROR:
+                problems.setdefault(row + 1, {})[column] = "包含 Excel 错误值"
                 return "#ERROR!"
             if cell.ctype == xlrd.XL_CELL_BOOLEAN:
                 return bool(cell.value)
@@ -61,7 +78,7 @@ def _read_rows(path: Path) -> list[list[object]]:
                 return xlrd.xldate_as_datetime(float(cell.value), book.datemode)
             return cell.value
 
-        return [[value(r, c) for c in range(sheet.ncols)] for r in range(sheet.nrows)]
+        return [[value(r, c) for c in range(sheet.ncols)] for r in range(sheet.nrows)], problems
     raise ValueError("报价记录导入仅支持 .xls 或 .xlsx。")
 
 
@@ -97,7 +114,7 @@ def parse_quote_import_file(path: Path, *, customer_name: str, currency: str) ->
     if currency not in {"CNY", "USD", "EUR"}:
         raise ValueError("币种只允许 CNY/USD/EUR。")
 
-    rows = _read_rows(path)
+    rows, problems = _read_rows(path)
     header_row, columns = _find_columns(rows)
     preview = []
     counts = {"total": 0, "valid": 0, "invalid": 0}
@@ -106,10 +123,13 @@ def parse_quote_import_file(path: Path, *, customer_name: str, currency: str) ->
         bld_no = compact_text(_cell(row, columns, "bld_no"))
         tax_price = _parse_price(_cell(row, columns, "tax_price"))
         net_price = _parse_price(_cell(row, columns, "net_price"))
-        if not any(compact_text(cell) for cell in row):
+        errors = [
+            f"{get_column_letter(index + 1)}{row_number} {reason}"
+            for index, reason in problems.get(row_number, {}).items() if index in columns.values()
+        ]
+        if not errors and not any(compact_text(cell) for cell in row):
             continue
 
-        errors = []
         if not bld_no:
             errors.append("BLD号不能为空")
         if tax_price is None and net_price is None:

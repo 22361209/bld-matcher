@@ -9,11 +9,14 @@ from .infrastructure import ContractCustomerReader, QuoteCustomerReader
 from .service import CustomerService
 
 
-def _active_owner(username: str) -> bool:
+def _active_owner(username: str, expected_id: str | None) -> bool:
     from app.modules.admin.factory import get_admin_service
 
     users, _ = get_admin_service().users()
-    return any(str(user.get("username") or "") == username and bool(user.get("active")) for user in users)
+    return any(
+        user["username"] == username and user["active"] and (expected_id is None or str(user["id"]) == expected_id)
+        for user in users
+    )
 
 
 @lru_cache(maxsize=1)

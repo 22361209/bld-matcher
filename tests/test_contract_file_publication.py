@@ -37,6 +37,44 @@ class ContractFilePublicationTests(unittest.TestCase):
     def files(self):
         return {p for p in self.outputs.rglob("*") if p.is_file()}
 
+    def test_unassigned_document_is_not_claimed_by_a_matching_customer_name(self):
+        self.generate()
+        document, = self.service.documents_for_customer(0, customer_name="客户")
+        self.assertIsNone(document["customer_id"])
+        for customer_id in (1, 2):
+            self.assertEqual(self.service.documents_for_customer(customer_id, customer_name="客户"), [])
+        self.assertTrue(self.service.document_path(document["id"])[0].is_file())
+
+    def test_retention_rechecks_contract_registration_and_preserves_restore_integrity(self):
+        from datetime import datetime, timedelta
+
+        from app.database import connect
+        from app.platform.restore_inspection import inspect_files
+        from app.platform.retention import RuntimeRetentionService
+        from app.platform.runtime_config import RuntimeSettings
+
+        self.generate()
+        original, = self.files()
+        original.write_bytes(b"%PDF-1.4\nsynthetic\n%%EOF\n")
+        other = original.with_name("unregistered.pdf")
+        other.write_bytes(original.read_bytes())
+        db = self.root / "test.sqlite3"
+        service = RuntimeRetentionService(
+            db, output_root=self.outputs, upload_root=self.root / "uploads", backup_roots=(),
+            settings=RuntimeSettings(contract_output_retention_days=30),
+        )
+        plan = service.build_plan(now=datetime.now() + timedelta(days=35))
+        self.assertNotIn(original, plan.files["outputs"])
+        self.assertIn(other, plan.files["outputs"])
+        with connect(db) as conn:
+            conn.execute("UPDATE contract_documents SET file_path=?", (other.relative_to(self.outputs).as_posix(),))
+            conn.commit()
+        service.apply(plan)
+        self.assertTrue(other.exists())
+        with connect(db) as conn:
+            self.assertEqual(inspect_files(conn, self.root)["failures"], [])
+        self.assertIn(original, service.build_plan(now=datetime.now() + timedelta(days=35)).files["outputs"])
+
     def test_overlapping_requests_get_separate_complete_contracts(self):
         for kind in ("sales", "purchase"):
             with self.subTest(kind=kind):

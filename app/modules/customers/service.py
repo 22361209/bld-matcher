@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 
 
 ConnectionFactory = Callable[[], AbstractContextManager[Any]]
-OwnerValidator = Callable[[str], bool]
+OwnerValidator = Callable[[str, str | None], bool]
 
 
 class CustomerDetail(TypedDict):
@@ -209,7 +209,8 @@ class CustomerService:
             return customer
 
     def update_owner(
-        self, customer_id: int, owner_username: object, *, actor: str, expected_version: str | None = None
+        self, customer_id: int, owner_username: object, *, actor: str, expected_version: str | None = None,
+        expected_owner_id: str | None = None,
     ) -> Customer:
         normalized_owner = clean_single_line(owner_username, limit=120)
         with self.connection_factory() as connection:
@@ -218,8 +219,10 @@ class CustomerService:
                 normalized_owner != customer.owner_username
                 and normalized_owner
                 and self.owner_validator
-                and not self.owner_validator(normalized_owner)
+                and not self.owner_validator(normalized_owner, expected_owner_id)
             ):
+                if expected_owner_id is not None:
+                    raise CustomerValidationError("customer.version_conflict", "负责人账号已变化，请刷新后重新选择。")
                 raise CustomerValidationError("customer.owner_invalid", "负责人账号不存在或已停用。")
             if normalized_owner != customer.owner_username:
                 repository.update_customer_owner(

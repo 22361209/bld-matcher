@@ -1,9 +1,10 @@
 import { renderInquiryProductImage } from "./inquiry_result_images.js?v=20260808-1";
 import {
+  formatCatalogPrice,
   inquiryProductDisplay,
   inquiryTargetAdjustment,
   validateInquiryPrice,
-} from "./inquiry_result_rules.js?v=20260808-1";
+} from "./inquiry_result_rules.js?v=20261213-3";
 
 export const parseInquiryRowOptions = (row, key) => {
   try {
@@ -55,7 +56,7 @@ export const applyInquiryRowProduct = (row, product, adjustments, { bldInput = n
   const price = row.querySelector("[data-inquiry-tax-price]");
   if (price instanceof HTMLInputElement) {
     price.disabled = false;
-    price.value = catalogPrice === "" ? "" : Number(catalogPrice).toFixed(2);
+    price.value = catalogPrice === "" ? "" : formatCatalogPrice(catalogPrice);
     adjustments.setPriceError(
       price,
       validateInquiryPrice(price.value, { allowBlank: true }),
@@ -63,7 +64,7 @@ export const applyInquiryRowProduct = (row, product, adjustments, { bldInput = n
     );
   } else if (row.dataset.adjustmentAllowed !== "1") {
     const priceCell = row.querySelector("[data-col='price']");
-    if (priceCell) priceCell.textContent = catalogPrice === "" ? "" : `¥${Number(catalogPrice).toFixed(2)}`;
+    if (priceCell) priceCell.textContent = catalogPrice === "" ? "" : `¥${formatCatalogPrice(catalogPrice)}`;
   }
   adjustments.setRowState(row);
   return true;

@@ -9,7 +9,7 @@
         {{ input('copy-branch', 'code', '新成品完整编码', required=true, hint='手工填写完整编码，不自动猜前后缀') }}
         {{ input('copy-branch', 'name', '新成品名称', default=selected_branch.name) }}
         {{ select('copy-branch', 'side', '新成品侧别', [('left', '左'),('right','右'),('single','单侧')], default='right' if selected_branch.side == 'left' else 'left') }}
-        {{ input('copy-branch', 'owner_username', '负责人账号', default=selected_branch.owner_username) }}
+        {{ input('copy-branch', 'owner_username', '负责人账号', default='' if selected_branch.owner_unverified else selected_branch.owner_username) }}
         {{ input('copy-branch', 'planned_date', '计划完成日期', type='date', default=selected_branch.planned_date) }}
         {{ select('copy-branch', 'drawing_required', '新成品图纸需求', [('1','需图'),('0','不需图')], default='1') }}
         {{ input('copy-branch', 'drawing_reason', '不需图原因') }}

@@ -5,7 +5,6 @@ import json
 import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
 
 from app.modules.costing.business_sync import costing_state, current_stamping_source_ids
@@ -244,8 +243,9 @@ def incoming_status(
     if key == "products":
         incoming.update(catalog_values(incoming, dict(local_row) if local_row else {}))
     if local_row is None and deleted_at:
-        if datetime.fromisoformat(deleted_at) >= datetime.fromisoformat(str(incoming["change_at"])):
-            return "conflict", None, False
+        # Relaying a package records the receiving machine's import time.
+        # A later timestamp cannot prove the source recreated the record.
+        return "conflict", None, False
     if key == "tubes":
         normalize_synced_tube(incoming, dict(local_row) if local_row is not None else None)
     bom_match = bom_matches.get(str(incoming[identity]))
