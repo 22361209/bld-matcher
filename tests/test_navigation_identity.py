@@ -1,11 +1,41 @@
+import base64
+import io
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
+
+from PIL import Image
 
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class NavigationIdentityTest(unittest.TestCase):
+    def test_login_and_navigation_share_the_wordmark(self):
+        for filename in ("_nav.html", "_costing_nav.html", "login.html"):
+            with self.subTest(filename=filename):
+                template = (ROOT / "templates" / filename).read_text()
+                self.assertIn("filename='bld-wordmark.svg'", template)
+                self.assertIn('alt="BLD"', template)
+        for asset in ("bld-wordmark.svg", "favicon.svg"):
+            svg = ET.parse(ROOT / "static" / asset).getroot()
+            self.assertEqual(svg.tag, "{http://www.w3.org/2000/svg}svg")
+            self.assertIn("viewBox", svg.attrib)
+
+    def test_login_artwork_embeds_the_product_photo_without_external_requests(self):
+        login = (ROOT / "templates/login.html").read_text()
+        self.assertIn("filename='login-control-arm.svg'", login)
+        svg = ET.parse(ROOT / "static/login-control-arm.svg").getroot()
+        photo = svg.find("{http://www.w3.org/2000/svg}image")
+        self.assertIsNotNone(photo)
+        source = photo.attrib["{http://www.w3.org/1999/xlink}href"]
+        media, payload = source.split(",", 1)
+        self.assertEqual(media, "data:image/webp;base64")
+        with Image.open(io.BytesIO(base64.b64decode(payload, validate=True))) as image:
+            image.load()
+            self.assertIn("A", image.getbands())
+            self.assertEqual(image.size, (int(photo.attrib["width"]), int(photo.attrib["height"])))
+
     def test_navigation_prefers_display_name_and_keeps_login_and_role(self):
         template = (ROOT / "templates/_nav.html").read_text()
 

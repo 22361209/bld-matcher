@@ -61,7 +61,7 @@
 
 .data-grid .data-table th:not(:last-child),
 .data-grid .data-table td:not(:last-child) {
-  border-right: 1px solid #e4ebf2;
+  border-right: 1px solid var(--linear-line);
 }
 
 .data-grid .data-table tbody tr:last-child td {
@@ -77,7 +77,7 @@
   gap: 12px;
   padding: 7px 10px;
   border-top: 1px solid var(--linear-line);
-  background: #f8fafc;
+  background: var(--linear-subtle);
   color: var(--linear-muted);
   font-size: 12px;
   font-weight: 700;
@@ -137,7 +137,7 @@
   width: 52px;
   min-height: 28px;
   padding: 3px 6px;
-  border: 1px solid #cbd6e2;
+  border: 1px solid var(--linear-line-strong);
   border-radius: 6px;
   background: #ffffff;
   color: var(--linear-text);
@@ -163,13 +163,13 @@
   align-items: center;
   justify-content: center;
   border-radius: 6px;
-  color: #53647a;
+  color: var(--linear-muted);
   font-weight: 800;
   text-decoration: none;
 }
 
 .data-grid-page {
-  border: 1px solid #cbd6e2;
+  border: 1px solid var(--linear-line-strong);
   background: #ffffff;
 }
 

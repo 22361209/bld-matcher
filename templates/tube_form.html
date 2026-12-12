@@ -26,7 +26,7 @@
       <label class="form-span-2">规格<input name="spec_text" required value="{{ item.spec_text if item else '' }}"></label>
       <fieldset class="tube-weight-fields form-span-2">
         <legend>单根耗料重量</legend>
-        <div class="tube-weight-grid">
+        <div class="tube-weight-grid sheet-fields">
           <label>计重方式<select name="weight_mode" data-tube-weight-mode {% if is_borrowed or manual_weight_only %}disabled{% endif %}><option value="auto" {% if weight_mode == 'auto' %}selected{% endif %}>按尺寸自动计算</option><option value="manual" {% if weight_mode == 'manual' %}selected{% endif %}>手工填写</option></select></label>
           <input type="hidden" name="weight_mode" value="{{ weight_mode }}" data-tube-weight-mode-mirror {% if not is_borrowed and not manual_weight_only %}disabled{% endif %}>
           <label>重量 kg<input name="weight_kg" inputmode="decimal" value="{{ item.weight_kg if item and item.weight_kg is not none else '' }}" data-tube-weight-field {% if weight_mode == 'auto' or is_borrowed %}readonly{% endif %} aria-describedby="tube-weight-status"></label>

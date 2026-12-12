@@ -1,50 +1,55 @@
 {% extends "base.html" %}
-{% block page_title %}登录{% endblock %}
+{% block page_title %}登录 · BLD 业务工作台{% endblock %}
 {% block page_id %}auth.login{% endblock %}
 {% block page_type %}edit{% endblock %}
-{% block page_class %}login-shell{% endblock %}
+{% block page_class %}login-shell app-surface{% endblock %}
 {% block page_head %}
   <link rel="stylesheet" href="{{ url_for('static', filename='pages/login.css', v=static_version('pages/login.css')) }}">
 {% endblock %}
 {% block messages %}{% endblock %}
 
 {% block page_content %}
-<section class="panel login-panel">
-        <div class="login-brand">
-          <span class="login-brand-mark">BLD</span>
-          <div>
-            <span class="login-kicker">AUTO PARTS OPERATIONS</span>
-            <h1>业务工作台</h1>
-            <p>询价、产品目录与生产资料，在同一套精密业务系统中协同。</p>
-          </div>
-        </div>
-        <div class="login-form-area">
-          <div class="login-form-heading"><span>SECURE ACCESS</span><h2>登录系统</h2><p>使用内部账号继续。</p></div>
-        {% with messages = get_flashed_messages(with_categories=true) %}
-          {% if messages %}
-            <section class="messages">
-              {% for category, message in messages %}
-                <div class="message {{ category }}">{{ message }}</div>
-              {% endfor %}
-            </section>
-          {% endif %}
-        {% endwith %}
-        <form action="{{ url_for('do_login') }}" method="post" class="form vertical">
-          {{ csrf_field() }}
-          <input type="hidden" name="next" value="{{ next }}">
-          <input type="hidden" name="client_mode" value="" data-login-client-mode>
-          <label>
-            登录名
-            <input name="username" autocomplete="username" required autofocus>
-          </label>
-          <label>
-            密码
-            <input name="password" type="password" autocomplete="current-password" required>
-          </label>
-          <button type="submit">登录</button>
-        </form>
-        </div>
-      </section>
+  <header class="login-brand">
+    <div class="login-identity">
+      <img src="{{ url_for('static', filename='bld-wordmark.svg', v=static_version('bld-wordmark.svg'), _anchor='ink') }}" width="100" height="32" alt="BLD">
+      <span>业务工作台</span>
+    </div>
+    <img class="login-products" src="{{ url_for('static', filename='login-control-arm.svg', v=static_version('login-control-arm.svg')) }}" width="1100" height="840" alt="博莱德控制臂">
+    <span class="login-company">玉环博莱德机械有限公司</span>
+  </header>
+  <section class="login-form-area" aria-labelledby="login-title">
+    <h1 id="login-title">账号登录</h1>
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        <section class="messages" aria-live="polite">
+          {% for category, message in messages %}
+            <div class="message {{ category }}">{{ message }}</div>
+          {% endfor %}
+        </section>
+      {% endif %}
+    {% endwith %}
+    <form action="{{ url_for('do_login') }}" method="post" class="login-form">
+      {{ csrf_field() }}
+      <input type="hidden" name="next" value="{{ next }}">
+      <input type="hidden" name="client_mode" value="" data-login-client-mode>
+      <label>
+        登录名
+        <input name="username" autocomplete="username" placeholder="请输入登录名" autocapitalize="none" spellcheck="false" required autofocus>
+      </label>
+      <div class="login-password">
+        <label for="login-password">密码</label>
+        <input id="login-password" name="password" type="password" autocomplete="current-password" placeholder="请输入密码" required>
+        <button class="login-reveal" type="button" aria-label="显示密码" aria-pressed="false" aria-controls="login-password" hidden>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+            <path d="M2 12Q6 5 12 5T22 12Q18 19 12 19T2 12Z"/>
+            <circle cx="12" cy="12" r="3"/>
+            <path class="login-reveal-slash" d="M3 3L21 21"/>
+          </svg>
+        </button>
+      </div>
+      <button class="linear-button primary" type="submit">登录</button>
+    </form>
+  </section>
 {% endblock %}
 
 {% block page_scripts %}

@@ -17,25 +17,28 @@
   <button class="link-button" type="submit" data-confirm="恢复 {{ link.parent }} 使用 {{ link.child }} 的装配关系？">恢复</button>
 </form>
 {%- endmacro %}
-{% macro tree_row(node, owner='') %}
+{% macro tree_row(node, owner='', last=false) %}
 {% set key = node.path|join('.') %}
 {% set expanded = q or status=='removed' %}
 <tr class="{{ 'bom-parent-row' if not owner else 'bom-component-row' }}" data-bom-row data-bom-key="{{ key }}"{% if owner %} data-bom-parent="{{ node.path[:-1]|join('.') }}"{% endif %}{% if owner and not expanded %} hidden{% endif %}>
-  <td class="bom-code-cell"><div class="bom-identity bom-depth-{{ [node.path|length - 1, 4]|min }}">
-    {% if node.nodes %}<button class="bom-toggle" type="button" data-bom-toggle="{{ key }}" aria-expanded="{{ 'true' if expanded else 'false' }}" aria-label="展开或收起 {{ node.code }}">{{ '−' if expanded else '+' }}</button>{% else %}<span class="bom-toggle-placeholder" aria-hidden="true"></span>{% endif %}
+  <td class="bom-code-cell bom-depth-{{ [node.path|length - 1, 4]|min }}{% if last %} bom-last{% endif %}"><div class="bom-identity">
+    {% if node.nodes %}<button class="bom-toggle" type="button" data-bom-toggle="{{ key }}" aria-expanded="{{ 'true' if expanded else 'false' }}" aria-label="展开或收起 {{ node.code }}"></button>{% else %}<span class="bom-toggle-placeholder" aria-hidden="true"></span>{% endif %}
     {{ go(node.code,'detail',node.code,owner,'bom-code') }}
   </div></td>
   <td>{{ node.name }}</td><td>{{ node.model or '—' }}</td><td>{{ node.kind }}</td>
   <td class="bom-number">{{ '%g'|format(node.link.qty) if owner else '—' }}</td>
   <td>{{ node.grade if node.plate else '—' }}</td><td>{{ node.spec if node.plate else '—' }}</td>
   <td class="bom-number">{{ '%g'|format(node.pieces) if node.plate else '—' }}</td><td class="bom-number">{{ node.net_weight or '—' }}</td>
-  <td>{% if status=='removed' and owner %}<span class="linear-status inactive">已移除</span>{% elif owner %}<span class="linear-status {{ 'active' if node.link.active else 'inactive' }}">{{ '启用' if node.link.active else '停用' }}</span>{% else %}—{% endif %}</td>
-  <td class="bom-actions">{% if status=='removed' %}{% if owner %}{{ restore_button(node.link) }}{% endif %}{% else %}{{ go('详情','detail',node.code,owner) }}{% if owner %}{{ go('调整用量','usage',node.code,owner) }}{% endif %}{% endif %}</td>
+  <td>{% if status=='removed' and owner %}<span class="linear-status inactive">已移除</span>{% elif owner %}<span class="linear-status {{ 'active' if node.link.active else 'inactive' }}">{{ '启用' if node.link.active else '停用' }}</span>{% else %}{{ node.nodes|length }} 种{% endif %}</td>
+  <td class="bom-actions">{% if status=='removed' %}{% if owner %}{{ restore_button(node.link) }}{% endif %}{% else %}{{ go('详情','detail',node.code,owner) }}{% if owner %}{{ go('调整用量','usage',node.code,owner) }}{% else %}{{ go('编辑','assembly',node.code) }}{% endif %}{% endif %}</td>
 </tr>
-{% for child in node.nodes %}{{ tree_row(child,node.code) }}{% endfor %}
+{% for child in node.nodes %}{{ tree_row(child,node.code,loop.last) }}{% endfor %}
 {% endmacro %}
 {% block page_content %}
-<section class="bom-workspace">
+<section class="bom-workspace bom-sheet">
+  {% if mode=='assembly' %}
+    {% include "_material_bom_assembly.html" %}
+  {% else %}
   <div class="bom-command-bar">
     <nav class="bom-tabs" aria-label="生产资料视图">
       {% for key,label in [('tree','母件结构'),('library','材料明细'),('review','迁移核对')] %}
@@ -90,13 +93,14 @@
         <thead><tr>{% for key,label in library_columns %}<th scope="col" data-col="{{ key }}" data-column-label="{{ label }}">{{ choice_heading('material-bom-library',key,label,'cf_' ~ key,column_filter_options.get(key,[]),column_filters.get('cf_' ~ key,[])) }}</th>{% endfor %}</tr></thead>
         <tbody>{% for item in groups %}<tr>
           <td data-col="code">{{ go(item.code,'detail',item.code,'','bom-code') }}</td><td data-col="name">{{ item.name }}</td><td data-col="model">{{ item.model or '—' }}</td><td data-col="kind">{{ item.kind }}</td><td data-col="grade">{{ item.grade or '—' }}</td><td data-col="spec">{{ item.spec or '—' }}</td><td data-col="pieces" class="bom-number">{{ '%g'|format(item.pieces) if item.pieces is not none else '—' }}</td><td data-col="gross_weight" class="bom-number">{{ item.gross_weight_display }}</td><td data-col="net_weight" class="bom-number">{{ item.net_weight or '—' }}</td><td data-col="reference_count" class="bom-number">{{ item.reference_count }}</td>
-          <td data-col="actions" class="bom-actions">{{ go('详情','detail',item.code) }}{% if item.deletable %}<form method="post" action="{{ url_for('save_material_bom') }}" class="bom-inline-form">{{ csrf_field() }}<input type="hidden" name="action" value="delete"><input type="hidden" name="code" value="{{ item.code }}"><input type="hidden" name="revision" value="{{ item.updated_at }}"><button class="link-button" type="submit" data-confirm="{% if item.kind=='板料' %}永久删除未引用板料 {{ item.code }}？此操作不能恢复。{% else %}永久删除材料明细 {{ item.code }}（{{ item.name }}）？其 BOM 引用和对应历史明细将一并删除，母件及管件主档保留。此操作不能恢复。{% endif %}">删除</button></form>{% endif %}</td>
+          <td data-col="actions" class="bom-actions">{{ go('详情','detail',item.code) }}{% if item.deletable %}<form method="post" action="{{ url_for('save_material_bom') }}" class="bom-inline-form">{{ csrf_field() }}<input type="hidden" name="action" value="delete"><input type="hidden" name="code" value="{{ item.code }}"><input type="hidden" name="revision" value="{{ item.updated_at }}"><button class="link-button danger-link" type="submit" data-confirm="{% if item.kind=='板料' %}永久删除未引用板料 {{ item.code }}？此操作不能恢复。{% else %}永久删除材料明细 {{ item.code }}（{{ item.name }}）？其 BOM 引用和对应历史明细将一并删除，母件及管件主档保留。此操作不能恢复。{% endif %}">删除</button></form>{% endif %}</td>
         </tr>{% else %}<tr><td colspan="11">没有找到符合条件的物料。</td></tr>{% endfor %}</tbody>
       </table></div>
     {% else %}
     <div class="data-grid" data-resizable-grid data-grid-key="material-bom-tree"><div class="data-table-scroll" data-grid-scroll>
       <table class="data-table data-grid-table bom-tree-table" aria-label="母件 BOM 层级表" data-grid-table data-column-storage-scope="{{ g.user['id'] if g.user else 'guest' }}">
-        <thead><tr><th>物料编码</th><th>名称</th><th>型号</th><th>类型</th><th class="bom-number">用量</th><th>牌号</th><th>板料规格 mm</th><th class="bom-number">只/条</th><th class="bom-number">净重 kg</th><th>状态</th><th>操作</th></tr></thead>
+        <colgroup><col class="bom-tree-code"><col><col><col class="bom-tree-kind"><col class="bom-tree-qty"><col class="bom-tree-grade"><col><col class="bom-tree-qty"><col class="bom-tree-weight"><col class="bom-tree-state"><col class="bom-tree-actions"></colgroup>
+        <thead><tr><th>物料编码</th><th>名称</th><th>型号</th><th>类型</th><th class="bom-number">用量</th><th>牌号</th><th>板料规格 mm</th><th class="bom-number">只/条</th><th class="bom-number">净重 kg</th><th>子件 / 状态</th><th>操作</th></tr></thead>
         <tbody>{% for item in groups %}{{ tree_row(item) }}{% else %}<tr><td colspan="11">没有找到符合条件的物料。</td></tr>{% endfor %}</tbody>
       </table></div>
     {% endif %}
@@ -104,6 +108,21 @@
     </div>
   </section>
   {% endif %}
+  {% endif %}
 </section>
+{% endblock %}
+{% block page_modals %}
+{% if mode=='assembly' %}
+<dialog class="dialog-panel confirm-dialog" data-bom-leave-dialog aria-labelledby="bom-leave-title" aria-describedby="bom-leave-message">
+  <div class="dialog-header confirm-dialog-header">
+    <h2 id="bom-leave-title">{{ '放弃修改并返回生产 BOM？' if detail else '放弃母件草稿并返回生产 BOM？' }}</h2>
+  </div>
+  <p class="confirm-dialog-message" id="bom-leave-message">{% if detail %}返回后，母件 {{ detail.code }} 和子件清单将保留上次保存的内容。{% else %}返回后，母件资料和子件清单都不会保存。{% endif %}</p>
+  <div class="confirm-dialog-actions">
+    <button class="linear-button primary" type="button" data-bom-continue autofocus>继续编辑</button>
+    <button class="linear-button danger" type="button" data-bom-discard>放弃并返回</button>
+  </div>
+</dialog>
+{% endif %}
 {% endblock %}
 {% block page_scripts %}<script type="module" src="{{ url_for('static', filename='pages/material_bom.js', v=static_version('pages/material_bom.js')) }}"></script>{% endblock %}

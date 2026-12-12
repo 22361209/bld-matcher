@@ -9,7 +9,7 @@
   padding: 16px;
   border: 1px solid var(--linear-line);
   border-radius: 8px;
-  background: #f8fbfd;
+  background: var(--linear-subtle);
 }
 
 .product-media-edit h2 { margin: 0; font-size: 14px; }
@@ -36,7 +36,7 @@
   border: 1px solid var(--precision-line-strong);
   border-radius: 999px;
   background: #ffffff;
-  color: #3d4d5f;
+  color: var(--precision-ink-soft);
   font-size: 12px;
   font-weight: 700;
   white-space: nowrap;
@@ -89,7 +89,7 @@
   min-height: 0;
   padding: 5px 7px 5px 9px;
   border-bottom: 1px solid var(--linear-line);
-  background: #f8fbfd;
+  background: var(--linear-subtle);
 }
 
 .product-media-tile-visual {
@@ -124,8 +124,8 @@
 .product-media-tile-label em {
   padding: 1px 4px;
   border-radius: 3px;
-  background: #e8f1f9;
-  color: #245b86;
+  background: var(--linear-accent-soft);
+  color: var(--linear-accent);
   font-size: 10px;
   font-style: normal;
   font-weight: 800;
@@ -189,7 +189,7 @@
   place-content: center;
   justify-items: center;
   background: transparent;
-  color: #3d4d5f;
+  color: var(--precision-ink-soft);
   cursor: pointer;
 }
 
@@ -200,7 +200,7 @@
   margin-bottom: 7px;
   border-radius: 50%;
   place-items: center;
-  background: #e8f1f9;
+  background: var(--linear-accent-soft);
   color: #2d6592;
   font-size: 22px;
   line-height: 1;
@@ -263,7 +263,7 @@
   justify-items: center;
   gap: 8px;
   background: #ffffff;
-  color: #3d4d5f;
+  color: var(--precision-ink-soft);
   text-align: center;
   text-decoration: none;
   transition: background-color 120ms ease, box-shadow 120ms ease;
@@ -295,8 +295,8 @@
   padding: 0 7px;
   border-radius: 5px;
   place-items: center;
-  background: #e8f1f9;
-  color: #245b86;
+  background: var(--linear-accent-soft);
+  color: var(--linear-accent);
   font-size: 11px;
   font-weight: 800;
   letter-spacing: 0.04em;

@@ -1,6 +1,6 @@
 <nav class="app-nav">
   <a class="nav-brand" href="{{ url_for('costing_trial.index') }}" aria-label="成本核算首页">
-    <span class="nav-brand-mark">BLD</span>
+    <img class="nav-brand-mark" src="{{ url_for('static', filename='bld-wordmark.svg', v=static_version('bld-wordmark.svg')) }}" width="100" height="32" alt="BLD">
     <span class="nav-brand-copy"><strong>成本核算</strong><small>独立试用</small></span>
   </a>
   {% if g.user %}

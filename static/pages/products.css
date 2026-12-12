@@ -113,11 +113,6 @@
 }
 
 .product-detail-dialog {
-  --linear-surface: var(--precision-paper);
-  --linear-line: var(--precision-line);
-  --linear-text: var(--precision-ink);
-  --linear-muted: var(--precision-muted);
-  --linear-focus: rgba(32, 93, 132, 0.2);
   width: min(560px, calc(100vw - 28px));
   max-height: calc(100vh - 28px);
   padding: 0;
@@ -235,7 +230,7 @@
     overflow: hidden;
     border: 1px solid var(--linear-line);
     border-radius: 5px;
-    background: #f8fafc;
+    background: var(--linear-subtle);
   }
 
   .product-mobile-card-image .product-thumb {
@@ -380,18 +375,6 @@
 }
 
 .product-create-modal-panel {
-  /* 弹窗渲染在 .app-surface 之外，需要就地补齐 --linear-* 变量，与编辑弹窗 iframe 内表现一致 */
-  --linear-bg: var(--precision-canvas);
-  --linear-surface: var(--precision-paper);
-  --linear-line: var(--precision-line);
-  --linear-line-strong: var(--precision-line-strong);
-  --linear-text: var(--precision-ink);
-  --linear-muted: var(--precision-muted);
-  --linear-subtle: #f2f4f3;
-  --linear-accent: var(--precision-cobalt);
-  --linear-accent-hover: var(--precision-cobalt-deep);
-  --linear-accent-soft: var(--precision-cobalt-soft);
-  --linear-focus: rgba(32, 93, 132, 0.2);
   width: min(1080px, calc(100vw - 48px));
 }
 
@@ -417,11 +400,11 @@
   width: 100%;
   min-height: 0;
   border: 0;
-  background: #f5f7fa;
+  background: var(--linear-bg);
 }
 
 .embedded-product-form-page {
-  background: #f5f7fa;
+  background: var(--linear-bg);
 }
 
 .embedded-product-form-shell {
@@ -455,8 +438,8 @@
 }
 
 .product-option-picker-combobox:focus-within {
-  border-color: #83a8bd;
-  box-shadow: 0 0 0 3px rgba(32, 93, 132, 0.14);
+  border-color: var(--linear-accent);
+  box-shadow: 0 0 0 3px var(--linear-focus);
 }
 
 .product-option-picker-combobox input {
@@ -491,7 +474,7 @@
   padding: 3px 6px 3px 8px;
   border: 1px solid var(--linear-line);
   border-radius: 6px;
-  background: #f2f7fb;
+  background: var(--precision-hover);
   color: var(--linear-text);
   font-size: 12px;
   font-weight: 700;

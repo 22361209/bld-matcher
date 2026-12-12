@@ -66,7 +66,7 @@
 
 .match-note {
   margin-top: 6px;
-  color: #53647a;
+  color: var(--linear-muted);
   font-size: 13px;
   line-height: 1.45;
 }
@@ -114,9 +114,9 @@
 }
 
 .inquiry-bld-control input:focus-visible {
-  border-color: #8fb6dc;
+  border-color: var(--linear-accent);
   outline: 0;
-  box-shadow: 0 0 0 2px rgba(34, 93, 145, 0.18);
+  box-shadow: 0 0 0 2px var(--linear-focus);
 }
 
 .inquiry-bld-control input[aria-invalid="true"] {
@@ -143,9 +143,9 @@
 
 .inquiry-bld-select:focus-visible,
 .inquiry-status-select:focus-visible {
-  border-color: #8fb6dc;
+  border-color: var(--linear-accent);
   outline: 0;
-  box-shadow: 0 0 0 2px rgba(34, 93, 145, 0.18);
+  box-shadow: 0 0 0 2px var(--linear-focus);
 }
 
 .inquiry-status-select {
@@ -185,8 +185,8 @@
 
 .inquiry-image-link:hover .inquiry-product-thumb,
 .inquiry-image-link:focus-visible .inquiry-product-thumb {
-  border-color: #8fb6dc;
-  box-shadow: 0 0 0 2px rgba(34, 93, 145, 0.14);
+  border-color: var(--linear-accent);
+  box-shadow: 0 0 0 2px var(--linear-focus);
 }
 
 .inquiry-image-empty {
@@ -267,7 +267,7 @@
   max-height: min(280px, calc(100vh - 16px));
   overflow: auto;
   padding: 4px;
-  border: 1px solid #b8c5d2;
+  border: 1px solid var(--linear-line-strong);
   border-radius: 7px;
   background: #fff;
   box-shadow: 0 14px 36px rgba(15, 23, 42, 0.22);

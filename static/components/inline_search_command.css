@@ -13,6 +13,7 @@
 
 .search-form input {
   width: var(--search-field-width);
+  max-width: 100%;
 }
 
 .inline-search-command > input:not([type="hidden"]),

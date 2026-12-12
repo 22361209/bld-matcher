@@ -1,5 +1,5 @@
 import {setupDataGridControls} from "../components/data_grid_controls.js?v=20261105-1";
-import {setupAssemblyEditor} from "./material_bom_assembly.js";
+import {setupAssemblyEditor} from "./material_bom_assembly.js?v=20261212-2";
 
 export function bomTreeVisibility(rows, expanded) {
   const hidden = new Map();
@@ -81,7 +81,6 @@ if (page) {
       for (const button of toggles) {
         const expanded = open.has(button.dataset.bomToggle);
         button.setAttribute('aria-expanded', String(expanded));
-        button.textContent = expanded ? '−' : '+';
       }
       if (expandAll) expandAll.textContent = open.size === toggles.length ? '全部收起' : '全部展开';
     }
