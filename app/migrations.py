@@ -1265,6 +1265,12 @@ def _add_user_mobile_default_page(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE users ADD COLUMN default_mobile_page TEXT NOT NULL DEFAULT ''")
 
 
+def _add_user_session_version(conn: sqlite3.Connection) -> None:
+    columns = _columns(conn, "users")
+    if columns and "session_version" not in columns:
+        conn.execute("ALTER TABLE users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 0")
+
+
 def _add_bilingual_catalog(conn: sqlite3.Connection) -> None:
     from .modules.products.catalog_language import ITEM_TRANSLATIONS
 
@@ -1491,6 +1497,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     ("054_material_plate_codes", _rename_material_plate_codes),
     ("055_business_date_changes", _track_business_date_changes),
     ("056_catalog_price_permissions", migrate_catalog_price_permissions),
+    ("057_user_session_version", _add_user_session_version),
 )
 
 

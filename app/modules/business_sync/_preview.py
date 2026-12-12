@@ -9,7 +9,9 @@ from app.modules.costing.business_sync import current_stamping_source_ids, previ
 
 from app.modules.products.catalog_language import CATALOG_FIELDS
 
+from ._authorization import SyncAccess
 from ._comparison import (
+    changes_customer_identity,
     MATERIAL_IDENTITY_CONFLICT,
     bom_origin_matches,
     check_archived_material_changes,
@@ -24,7 +26,6 @@ from ._comparison import (
     preview_label,
     state_token,
     syncable_incoming_rows,
-    unresolved_customers,
 )
 from ._date_changes import preview_deletions
 from ._package_archive import Manifest, PackageReader, Payload
@@ -50,6 +51,7 @@ def _preview_package(
     allow_development: bool = True,
     allow_costing: bool = False,
     permitted_deletions: Collection[str] = (),
+    access: SyncAccess | None = None,
 ) -> dict[str, object]:
     manifest, payload = content
     date_changes = cast(dict | None, manifest.get("date_changes"))
@@ -58,6 +60,12 @@ def _preview_package(
     if "costing" in payload and not allow_costing:
         raise ValueError("没有成本核算查看权限。")
     summary: dict[str, dict[str, object]] = {}
+    required_actions: set[str] = set()
+    mandatory_names: set[str] = set()
+    optional_names: dict[str, str] = {}
+    added_customers: set[str] = set()
+    renamed_customers: set[str] = set()
+    conditional_customers: set[str] = set()
     with connect(database_path) as connection:
         # Keep comparison rows, customer choices and the token in one read snapshot.
         connection.execute("BEGIN")
@@ -116,11 +124,33 @@ def _preview_package(
                     bom_matches,
                 )
                 counts[row_status] += 1
+                denied = access.row_denial(
+                    key, new=row_status == "new",
+                    identity_changed=key == "customers" and changes_customer_identity(local_row, incoming),
+                ) if access is not None else ""
+                if denied and row_status in ("new", "updated"):
+                    required_actions.add(denied)
+                if key == "customers":
+                    new_name = str(incoming["name"]).strip().upper()
+                    old_name = str(local_row["name"]).strip().upper() if local_row is not None else ""
+                    if row_status in ("new", "updated"):
+                        added_customers.add(new_name)
+                        if old_name and old_name != new_name:
+                            renamed_customers.add(old_name)
+                    elif row_status == "conflict" and old_name != new_name and not denied:
+                        conditional_customers.update((old_name, new_name))
+                if key == "quotes" and not _adopt_sync_id:
+                    name = str(incoming.get("customer_name") or "").strip()
+                    if row_status in ("new", "updated"):
+                        mandatory_names.add(name)
+                    elif row_status == "conflict" and not denied:
+                        optional_names[str(incoming[identity])] = name
                 if row_status == "conflict":
                     protected = material_matches is not None and str(incoming[identity]) in material_matches.protected
                     conflicts.append(
                         {
                             **({"selectable": False, "reason": MATERIAL_IDENTITY_CONFLICT} if protected else {}),
+                            **({"selectable": False, "reason": f"缺少权限（{denied}）。"} if denied else {}),
                             "key": str(incoming[identity]),
                             "label": preview_label(key, incoming),
                             "fields": comparison_fields(key, local_row, incoming, record_columns) if local_row else [],
@@ -158,22 +188,35 @@ def _preview_package(
                 )
         token = state_token(connection, package_path, tuple(payload), material_sources=material_sources,
                             development_file_dir=development_file_dir, development_rows=payload.get("development", []))
-        missing_customers = unresolved_customers(connection, payload)
-        customer_options = (
-            [
-                str(row["name"])
-                for row in connection.execute("SELECT name FROM customers ORDER BY name COLLATE NOCASE").fetchall()
-            ]
-            if missing_customers
-            else []
-        )
+        # A conflicting customer rename is optional. The matching quote can need a mapping
+        # for either name, depending on which customer version the operator keeps.
+        pending_names = mandatory_names.union(optional_names.values())
+        local_names = [str(row["name"]) for row in connection.execute(
+            "SELECT name FROM customers ORDER BY name COLLATE NOCASE"
+        )] if pending_names else []
+        known = {name.upper() for name in local_names} - renamed_customers - conditional_customers
+        known.update(added_customers)
+        missing_customers = sorted(name for name in pending_names if name and name.upper() not in known)
+        mandatory_mappings = sorted(name for name in mandatory_names.intersection(missing_customers)
+                                    if name.upper() not in conditional_customers)
+        customer_options = local_names if missing_customers and (access is None or "view_customers" in access.granted) else []
+        if missing_customers and not customer_options and access is not None and "add_customers" not in access.granted:
+            # Keep optional conflicts local when there is no permitted way to resolve their customers.
+            missing = set(missing_customers)
+            for conflict in cast(list[dict], summary["quotes"]["conflicts"]):
+                if optional_names.get(conflict["key"]) in missing:
+                    conflict.update(selectable=False, reason="无法新建或映射此报价的客户，保留当前端。")
+            missing_customers = mandatory_mappings
         removals = preview_deletions(connection, date_changes["deletions"], permitted_deletions) if date_changes else []
     return {
+        "required_actions": sorted(required_actions),
         "date_changes": date_changes,
         "deletions": removals,
         "manifest": manifest,
         "summary": summary,
         "token": token,
+        "required_customer_mappings": mandatory_mappings,
+        "conditional_customer_mappings": [name for name in missing_customers if name.upper() in conditional_customers],
         "unresolved_customers": missing_customers,
         "customer_options": customer_options,
         "media": media_summary_fn(manifest),

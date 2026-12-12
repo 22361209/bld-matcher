@@ -47,8 +47,10 @@ class CostingMigrationTest(unittest.TestCase):
 
     @staticmethod
     def prior_contents(connection):
-        return {table: [tuple(row) for row in connection.execute(f"SELECT * FROM {table}").fetchall()]
-                for table in ("products", "users", "role_permissions", "audit_logs")}
+        original_columns = {"products": "*", "users": "id, username, password_hash, role",
+                            "role_permissions": "*", "audit_logs": "*"}
+        return {table: [tuple(row) for row in connection.execute(f"SELECT {columns} FROM {table}")]
+                for table, columns in original_columns.items()}
 
     def test_main_upgrade_is_additive_idempotent_and_usable_by_cost_service(self):
         connection = self.historical_main()
@@ -56,6 +58,7 @@ class CostingMigrationTest(unittest.TestCase):
             before = self.prior_contents(connection)
             run_migrations(connection)
             run_migrations(connection)
+            self.assertEqual(connection.execute("SELECT session_version FROM users WHERE id=7").fetchone()[0], 0)
             self.assertEqual(self.prior_contents(connection), before)
             self.assertEqual(dict(connection.execute("SELECT * FROM material_items").fetchone()),
                              {"id": 1, "code": "P-8057", "net_weight": None, "material_grade": "SPHC"})

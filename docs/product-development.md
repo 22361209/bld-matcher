@@ -39,8 +39,10 @@
 ## 权限与部署
 
 - `view_development`：开发资料查看。
-- `edit_development`：开发资料维护；成品完成仍需要负责人身份。
-- `view_development_files`：文件历史、PDF 预览与附件下载。
+- `edit_development` 用于维护开发资料，成品完成仍需要负责人身份。
+- `view_development_files` 用于文件历史、PDF 预览与附件下载。
+
+维护和查看文件均以 `view_development` 为前提。缺少查看权限时这两项不生效，系统保留已配置的授权，不自动补授。详见 [ADR 0056](adr/0056-access-management-and-web-sessions.md)。
 
 管理员依现有机制拥有全部权限。旧角色不自动授予新增开发权限。所有写请求携带 CSRF 与整单 `expected_version`；并发冲突要求刷新，不能覆盖另一人的更新。
 

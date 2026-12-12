@@ -246,6 +246,7 @@ class TestWebAccessAndShell(WebAppTestBase):
 
         blocked_delete = self.client.post(
             f"/roles/{role_key}/delete",
+            data={"revision": self.edit_revision(f"/roles/{role_key}/edit")},
             follow_redirects=False,
         )
         self.assertEqual(blocked_delete.status_code, 302)
@@ -592,6 +593,11 @@ class TestWebAccessAndShell(WebAppTestBase):
         self.assertEqual(page.status_code, 200)
         self.assertIn("内部 API Key", html)
         self.assertIn("生成 API Key", html)
+        checked = re.findall(r'name="scopes" value="([^"]+)"\s+checked', html)
+        self.assertEqual(checked, ["api:read"])
+        for label in ("API 基本信息与接口文档", "读取产品及目录含税单价", "含税、未税和美金价",
+                      "读取报价及查询客户名称", "新增或修订报价、新增客户"):
+            self.assertIn(label, html)
 
         no_scope = self.client.post(
             "/internal-api-key/generate",
@@ -612,12 +618,14 @@ class TestWebAccessAndShell(WebAppTestBase):
         self.assertIsNotNone(token_match)
         token = token_match.group(1)
         self.assertIn("OpenClaw Visual", html)
-        self.assertIn("quotes:read", html)
+        default_scope = re.search(r'<span class="api-key-scope-list">(.*?)</span>', html, re.DOTALL)
+        self.assertIsNotNone(default_scope)
+        self.assertEqual(default_scope.group(1).strip(), "API 基本信息与接口文档")
         self.assertIn(token, html)
 
         generated_second = self.client.post(
             "/internal-api-key/generate",
-            data={"name": "OpenClaw Backup"},
+            data={"name": "OpenClaw Backup", "scope_selection_present": "1", "scopes": ["quotes:read", "inquiries:run"]},
         )
         html = generated_second.get_data(as_text=True)
         second_match = re.search(r'id="generated-api-key">(bld_sk_[^<]+)</code>', html)
@@ -629,6 +637,8 @@ class TestWebAccessAndShell(WebAppTestBase):
         scope_list = re.search(r'<span class="api-key-scope-list">(.*?)</span>', html, re.DOTALL)
         self.assertIsNotNone(scope_list)
         self.assertIn("读取报价", scope_list.group(1))
+        self.assertIn("运行及导出询价", scope_list.group(1))
+        self.assertNotIn("API 基本信息", scope_list.group(1))
         self.assertNotIn("quotes:read", scope_list.group(1))
         self.assertIn("删除", html)
         self.assertIn("交给 AI Agent 的接入约束", html)
@@ -659,12 +669,17 @@ class TestWebAccessAndShell(WebAppTestBase):
                 },
                 actor="tester",
             )
+        default_headers = {"Authorization": f"Bearer {token}"}
+        self.assertEqual(self.client.get("/api/v1", headers=default_headers).status_code, 200)
+        self.assertEqual(self.client.get("/api/v1/openapi.json", headers=default_headers).status_code, 200)
+        for path in ("/api/v1/products/search", "/api/v1/customers", "/api/v1/quotes"):
+            self.assertEqual(self.client.get(path, headers=default_headers).status_code, 403, path)
         api_response = self.client.post(
             "/api/internal/inquiry/analyze",
             json={"numbers": ["API-VISUAL-OE"]},
-            headers={"Authorization": f"Bearer {token}"},
+            headers=default_headers,
         )
-        self.assertEqual(api_response.status_code, 200)
+        self.assertEqual(api_response.status_code, 403)
         second_api_response = self.client.post(
             "/api/internal/inquiry/analyze",
             json={"numbers": ["API-VISUAL-OE"]},

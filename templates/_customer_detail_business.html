@@ -1,10 +1,16 @@
     <div class="customer-business-stack">
       {% if can("view_price_history") %}
       <section class="data-section">
-        <div class="data-section-header"><div><h2>历史报价</h2><p>按报价单号汇总，不把同一报价的多条产品明细重复计数。</p></div><a href="{{ url_for('quote_web.quotes', customer_name=customer.name) }}">查看全部报价</a></div>
+        <div class="data-section-header">
+          <div><h2>历史报价</h2><p>按报价单号汇总，不把同一报价的多条产品明细重复计数。</p></div>
+          {% if can("view_customer_prices") %}<a href="{{ url_for('quote_web.quotes', customer_name=customer.name) }}">查看全部报价</a>{% endif %}
+        </div>
         <div class="data-table-scroll"><table class="data-table"><thead><tr><th>报价单号</th><th>日期</th><th>明细</th><th>产品</th><th>币种</th><th>报价人</th></tr></thead><tbody>
           {% for quote in quotes %}
-            <tr><td><a href="{{ url_for('quote_web.quotes', customer_name=customer.name, quote_no=quote.quote_no) }}#quote-results">{{ quote.quote_no }}</a></td><td>{{ quote.quote_date }}</td><td>{{ quote.line_count }}</td><td>{{ quote.product_count }}</td><td>{{ quote.currency }}</td><td>{{ quote.quoted_by or "—" }}</td></tr>
+            <tr>
+              <td>{% if can("view_customer_prices") %}<a href="{{ url_for('quote_web.quotes', customer_name=customer.name, quote_no=quote.quote_no) }}#quote-results">{{ quote.quote_no }}</a>{% else %}{{ quote.quote_no }}{% endif %}</td>
+              <td>{{ quote.quote_date }}</td><td>{{ quote.line_count }}</td><td>{{ quote.product_count }}</td><td>{{ quote.currency }}</td><td>{{ quote.quoted_by or "—" }}</td>
+            </tr>
           {% else %}<tr><td colspan="6">该客户暂无报价记录。</td></tr>{% endfor %}
         </tbody></table></div>
       </section>

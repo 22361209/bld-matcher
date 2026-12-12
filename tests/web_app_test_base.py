@@ -13,7 +13,7 @@ import tarfile
 import tempfile
 import unittest
 import zipfile
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from types import SimpleNamespace
@@ -62,10 +62,7 @@ def _guard_runtime_sqlite():
             filename = unquote(urlsplit(name).path) if name.startswith("file:") else name
             path = Path(filename).resolve()
             blocked = any(parent in _runtime_data_dirs for parent in path.parents)
-            if not blocked and path.is_file() and path.stat().st_nlink > 1:
-                databases = (directory / "products.sqlite3" for directory in _runtime_data_dirs)
-                blocked = any(db.is_file() and path.samefile(db) for db in databases)
-            if blocked:
+            if blocked or (path.is_file() and path.stat().st_nlink > 1):
                 raise RuntimeError(
                     "WebAppTestBase blocked a runtime SQLite connection. Initialize the fixture first, "
                     "then import the application factory again in the isolated process."
@@ -73,6 +70,24 @@ def _guard_runtime_sqlite():
         return connect(database, *args, **kwargs)
 
     return patch.object(sqlite3, "connect", guarded)
+
+
+@contextmanager
+def _isolated_web_imports():
+    def application_module(name):
+        return name in {"app", "bld_matcher_test_web"} or name.startswith("app.")
+
+    previous = {name: module for name, module in sys.modules.items() if application_module(name)}
+    with patch.dict(os.environ):
+        for name in previous:
+            sys.modules.pop(name, None)
+        try:
+            yield
+        finally:
+            for name in list(sys.modules):
+                if application_module(name):
+                    sys.modules.pop(name, None)
+            sys.modules.update(previous)
 
 
 def load_web_module():
@@ -118,6 +133,7 @@ class WebAppTestBase(unittest.TestCase):
     def setUpClass(cls):
         with ExitStack() as setup:
             setup.enter_context(_guard_runtime_sqlite())
+            setup.enter_context(_isolated_web_imports())
             cls.tmp = tempfile.TemporaryDirectory()
             setup.callback(cls.tmp.cleanup)
             cls.root = Path(cls.tmp.name)
@@ -136,8 +152,6 @@ class WebAppTestBase(unittest.TestCase):
         os.environ["BLD_OUTPUT_DIR"] = str(root / "outputs")
         os.environ["DEFAULT_ADMIN_PASSWORD"] = "test-admin-pw"
         os.environ["INTERNAL_API_TOKEN"] = ""
-        for module_name in [name for name in sys.modules if name == "app" or name.startswith("app.")]:
-            sys.modules.pop(module_name, None)
         cls.web = load_web_module()
         if not cls.web.DB_PATH.resolve().is_relative_to(root.resolve()):
             raise RuntimeError(f"Tests must use the isolated database under {root}, got {cls.web.DB_PATH}")

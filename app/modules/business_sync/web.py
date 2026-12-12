@@ -15,7 +15,7 @@ from app.locks import ImportLockError, import_lock
 from app.modules.costing.domain import CostingValidationError
 from app.security import actor_name, can, permission_required
 
-from .access import can_access_package, catalog_access, costing_access, development_access, permitted_datasets, permitted_deletions
+from .access import SyncPermissionError, current_access, permitted_datasets, require_package_access
 from ._schema import DATE_DATASETS, DELETION_PERMISSIONS
 from .infrastructure import DATASETS, PACKAGE_SUFFIX, BusinessSyncRepository
 from .service import BusinessSyncService
@@ -26,6 +26,7 @@ logger = logging.getLogger(__name__)
 
 def _service(*, write: bool = False) -> BusinessSyncService:
     from app.config import DB_PATH, DRAWING_DIR, MATERIAL_DRAWING_DIR, PRODUCT_IMAGE_DIR
+    access = current_access()
     return BusinessSyncService(
         BusinessSyncRepository(
             DB_PATH,
@@ -33,17 +34,14 @@ def _service(*, write: bool = False) -> BusinessSyncService:
             image_dir=PRODUCT_IMAGE_DIR,
             material_drawing_dir=MATERIAL_DRAWING_DIR,
             development_file_dir=DATA_DIR / "development_files",
-            allow_development=development_access(write=write),
-            allow_costing=costing_access(write=write),
-            allow_catalog_prices=catalog_access(write=write),
-            allow_drawings=can("view_product_drawings"),
+            access=access,
+            allow_costing=access.allows("costing", write=write),
         )
     )
 
 
 def _authorize_package(path: Path, *, write: bool = False) -> None:
-    if not can_access_package(path, write=write):
-        abort(403)
+    require_package_access(path, write=write)
 
 
 def _selected() -> tuple[str, ...]:
@@ -89,10 +87,6 @@ def register(app) -> None:
     @permission_required("sync_product_data")
     def export_business_data_sync():
         selected = _selected()
-        if request.form.get("include_drawings") == "1" and not can("view_product_drawings"):
-            abort(403)
-        if not set(selected).issubset(permitted_datasets()):
-            abort(403)
         if not selected:
             flash("请至少选择一类业务数据。", "error")
             return redirect(url_for("business_data_sync"))
@@ -117,6 +111,8 @@ def register(app) -> None:
         except CostingValidationError as exc:
             flash(exc.message, "error")
             return redirect(url_for("business_data_sync"))
+        except SyncPermissionError as exc:
+            abort(403, description=str(exc))
         except ValueError as exc:
             flash(str(exc), "error")
             return redirect(url_for("business_data_sync"))
@@ -136,9 +132,11 @@ def register(app) -> None:
         file.save(path)
         try:
             _authorize_package(path)
-            preview = _service().preview(path, permitted_deletions=permitted_deletions())
+            preview = _service().preview(path, permitted_deletions=current_access().deletions())
         except HTTPException:
             raise
+        except SyncPermissionError as exc:
+            abort(403, description=str(exc))
         except ValueError as exc:
             flash(str(exc), "error")
             return redirect(url_for("business_data_sync"))
@@ -147,16 +145,18 @@ def register(app) -> None:
             flash("业务数据包读取失败，请检查文件后重试。", "error")
             return redirect(url_for("business_data_sync"))
         writable = permitted_datasets(write=True)
+        denied = [DATASETS[key][2] for key in cast(dict, preview["summary"]) if key not in writable]
+        denied.extend(cast(list[str], preview["required_actions"]))
+        if preview["required_customer_mappings"] and not preview["customer_options"] and not can("add_customers"):
+            denied.append("新增客户或映射到已有客户")
         return render_template(
             "business_data_sync.html", datasets=permitted_datasets(), date_datasets=DATE_DATASETS, preview={**preview, "package_path": str(path)},
-            import_denied_labels=[DATASETS[key][2] for key in cast(dict, preview["summary"]) if key not in writable],
+            import_denied_labels=denied,
         )
 
     @app.post("/business-data-sync/apply")
     @permission_required("sync_product_data")
     def apply_business_data_sync():
-        if request.form.get("include_drawings") == "1" and not can("view_product_drawings"):
-            abort(403)
         path = _uploaded_path()
         if path is None:
             flash("数据包路径无效，请重新上传预览。", "error")
@@ -172,7 +172,7 @@ def register(app) -> None:
                     expected_token=request.form.get("preview_token", ""),
                     selected_conflicts=_selected_actions("use_package", DATASETS),
                     selected_deletions=_selected_actions("use_deletion", DELETION_PERMISSIONS),
-                    permitted_deletions=permitted_deletions(),
+                    permitted_deletions=current_access().deletions(),
                     customer_mappings=_customer_mappings(),
                     include_drawings=request.form.get("include_drawings") == "1",
                     include_images=request.form.get("include_images") == "1",
@@ -184,6 +184,8 @@ def register(app) -> None:
             return redirect(url_for("business_data_sync"))
         except HTTPException:
             raise
+        except SyncPermissionError as exc:
+            abort(403, description=str(exc))
         except ValueError as exc:
             flash(str(exc), "error")
             return redirect(url_for("business_data_sync"))

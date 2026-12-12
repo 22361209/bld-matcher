@@ -31,6 +31,7 @@
       <form action="{{ url_for('save_role_permissions_route', role_key=editing_role.role_key) }}" method="post" class="access-editor-form" data-role-access-form data-submit-wait data-submit-wait-text="正在保存角色权限，请稍候..." data-submit-wait-button-text="保存中...">
         {{ csrf_field() }}
         <input type="hidden" name="permission_selection_present" value="1">
+        <input type="hidden" name="revision" value="{{ editing_role.revision }}">
 
         <section class="access-editor-surface" aria-labelledby="role-editor-title">
           <div class="access-editor-toolbar">

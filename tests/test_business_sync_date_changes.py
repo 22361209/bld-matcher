@@ -152,8 +152,8 @@ class BusinessSyncDateChangesWebTest(WebAppTestBase):
             """)
         today = date.today().isoformat()
         for drawings, permission, error in (
-            (False, "deny", "没有同步产品目录价格的权限"),
-            (True, "allow", "没有产品图纸查看权限"),
+            (False, "deny", "没有产品目录的"),
+            (True, "allow", "查看产品图纸"),
         ):
             path = BusinessSyncRepository(source).export(
                 output_path=self.root / "restricted.tar.gz", selected=("products",), actor="source",

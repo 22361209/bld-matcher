@@ -134,7 +134,7 @@ def _manifest_datasets(manifest: object) -> tuple[str, ...]:
     return tuple(selected)
 
 
-def package_contents(path: Path) -> tuple[tuple[str, ...], bool]:
+def package_contents(path: Path) -> tuple[tuple[str, ...], frozenset[str]]:
     """Read only the manifest for the preliminary permission check."""
     try:
         with tarfile.open(path, "r:gz") as archive:
@@ -144,8 +144,11 @@ def package_contents(path: Path) -> tuple[tuple[str, ...], bool]:
             if ("costing" in datasets) != (COSTING_MEMBER in members):
                 raise ValueError("业务数据包的成本核算内容与清单不符。")
             media = manifest.get("media")
-            drawings = isinstance(media, dict) and bool(media.get("drawings"))
-            return datasets, drawings or any(name.startswith(MEDIA_DIRECTORIES["drawings"] + "/") for name in members)
+            included = frozenset(
+                key for key, directory in MEDIA_DIRECTORIES.items()
+                if (isinstance(media, dict) and media.get(key)) or any(name.startswith(directory + "/") for name in members)
+            )
+            return datasets, included
     except (EOFError, OSError, tarfile.TarError, UnicodeError, json.JSONDecodeError, RecursionError) as exc:
         raise ValueError("业务数据包无法读取。") from exc
 

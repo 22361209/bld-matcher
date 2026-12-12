@@ -71,6 +71,10 @@ def can_any(*permissions: str) -> bool:
     return any(can(permission) for permission in permissions)
 
 
+def can_generate_contract_from_quote() -> bool:
+    return can("view_customer_prices") and can("view_contracts") and can("generate_contract")
+
+
 def wants_json_response() -> bool:
     return (
         request.headers.get("X-Requested-With") == "fetch"

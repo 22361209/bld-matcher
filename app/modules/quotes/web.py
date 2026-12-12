@@ -7,7 +7,9 @@ from flask import Blueprint, flash, jsonify, make_response, redirect, render_tem
 
 from app.config import OUTPUT_DIR
 from app.helpers import user_upload_path
-from app.security import actor_name, can, permission_required, safe_referrer, wants_json_response
+from app.security import (
+    actor_name, can, can_generate_contract_from_quote, permission_required, safe_referrer, wants_json_response,
+)
 
 from .domain import QuoteValidationError
 from .factory import get_quote_service
@@ -76,7 +78,7 @@ def _quote_list_context() -> dict[str, object]:
             )
         )
         latest = None
-        if filters["customer_name"] and filters["bld_no"]:
+        if can("view_price_history") and filters["customer_name"] and filters["bld_no"]:
             latest = service.latest(
                 customer_name=filters["customer_name"],
                 bld_no=filters["bld_no"],
@@ -144,7 +146,7 @@ def quotes_fragment():
 def quote_number_detail(quote_no: str):
     service = get_quote_service()
     records = service.records_by_quote_no(quote_no)
-    contract_documents = service.contract_documents_by_quote_no(quote_no)
+    contract_documents = service.contract_documents_by_quote_no(quote_no) if can("view_contracts") else []
     drawing_links = service.drawing_links_by_quote_no(quote_no)
     drawing_options = service.drawing_link_options_by_quote_no(quote_no) if can("edit_customer_prices") else {}
     attachments = []
@@ -166,6 +168,7 @@ def quote_number_detail(quote_no: str):
             records=records,
             attachments=attachments,
             contract_documents=contract_documents,
+            can_create_contract=can_generate_contract_from_quote(),
             drawing_links=drawing_links,
             drawing_options=drawing_options,
         )

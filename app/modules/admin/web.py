@@ -7,6 +7,7 @@ from flask import flash, g, make_response, redirect, render_template, request, u
 from app.matcher import matcher_rules, matcher_strategies
 from app.platform.api_principal import API_SCOPE_LABELS, DEFAULT_API_SCOPES
 from app.platform.permissions import PERMISSION_DEFINITIONS, permission_groups
+from app.platform.record_revision import EditConflict
 from app.security import actor_name, can, permission_required
 
 from .factory import get_admin_service
@@ -95,7 +96,10 @@ def register(app) -> None:
                 user_id,
                 _user_permission_overrides(),
                 actor=actor_name(),
+                expected_revision=request.form.get("revision", ""),
             )
+        except EditConflict:
+            raise
         except ValueError as exc:
             flash(f"账号权限保存失败：{exc}", "error")
         except Exception:
@@ -111,6 +115,7 @@ def register(app) -> None:
         try:
             data = {
                 "id": request.form.get("id", ""),
+                "revision": request.form.get("revision", ""),
                 "username": request.form.get("username", ""),
                 "display_name": request.form.get("display_name", ""),
                 "role": request.form.get("role", "viewer"),
@@ -127,10 +132,13 @@ def register(app) -> None:
                 actor=actor_name(),
                 actor_user_id=int(g.user["id"]),
             )
+        except EditConflict:
+            raise
         except ValueError as exc:
             flash(f"账号保存失败：{exc}", "error")
             form_user = {
                 "id": request.form.get("id", ""),
+                "revision": request.form.get("revision", ""),
                 "username": request.form.get("username", ""),
                 "display_name": request.form.get("display_name", ""),
                 "role": request.form.get("role", "viewer"),
@@ -166,6 +174,7 @@ def register(app) -> None:
     def save_role_route():
         data = {
             "role_key": request.form.get("role_key", ""),
+            "revision": request.form.get("revision", ""),
             "name": request.form.get("name", ""),
             "description": "",
         }
@@ -177,6 +186,8 @@ def register(app) -> None:
         )
         try:
             saved_role_key = get_admin_service().save_role(data, permissions, actor=actor_name())
+        except EditConflict:
+            raise
         except ValueError as exc:
             flash(f"角色保存失败：{exc}", "error")
             current = get_admin_service().access_page(
@@ -212,7 +223,10 @@ def register(app) -> None:
                 role_key,
                 request.form.getlist("permissions"),
                 actor=actor_name(),
+                expected_revision=request.form.get("revision", ""),
             )
+        except EditConflict:
+            raise
         except ValueError as exc:
             flash(f"角色权限保存失败：{exc}", "error")
         except Exception:
@@ -226,7 +240,11 @@ def register(app) -> None:
     @permission_required("manage_users")
     def delete_role_route(role_key: str):
         try:
-            get_admin_service().delete_role(role_key, actor=actor_name())
+            get_admin_service().delete_role(
+                role_key, actor=actor_name(), expected_revision=request.form.get("revision", "")
+            )
+        except EditConflict:
+            raise
         except ValueError as exc:
             flash(f"角色删除失败：{exc}", "error")
         except Exception:

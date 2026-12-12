@@ -19,6 +19,8 @@ def _document() -> dict:
     with tempfile.TemporaryDirectory(prefix="bld-openapi-contract-") as temporary_dir:
         root = Path(temporary_dir)
         environment = {
+            "BLD_TEST_ISOLATION": "1",
+            "DEFAULT_ADMIN_USERNAME": "007",
             "SECRET_KEY": "openapi-contract-secret",
             "DEFAULT_ADMIN_PASSWORD": "openapi-contract-admin",
             "BLD_DATA_DIR": str(root / "data"),

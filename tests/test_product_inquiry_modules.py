@@ -114,6 +114,35 @@ class ProductInquiryModuleTest(unittest.TestCase):
         self.assertEqual(match.matched_codes, ("545001E000", "545001E000"))
         self.assertEqual(match.unmatched_codes, ("545001E100",))
 
+    def test_legacy_catalog_workbook_without_price_access_preserves_existing_prices(self) -> None:
+        from app.modules.products.catalog_template import build_catalog_import_template
+
+        self.add_catalog_import_choices()
+        self.add_product("K-LEGACY-OLD", "OLD-OE", item="Old item", series="TOYOTA")
+        choices = self.product_service.catalog_import_choices()
+        workbook = load_workbook(build_catalog_import_template(choices))
+        sheet = workbook["产品目录"]
+        self.assertEqual(sheet.cell(1, 2).value, "SERIES")
+        self.assertEqual(sheet.cell(1, 7).value, "SERIES 6")
+        self.assertEqual(sheet.cell(1, 8).value, "ITEM")
+        self.assertEqual(len(sheet.data_validations.dataValidation), 7)
+        for code in ("K-LEGACY-OLD", "K-LEGACY-NEW"):
+            fields = {"BLD NO.": code, "SERIES": "TOYOTA", "ITEM": "New item", "OE NO.1": "NEW-OE",
+                      "Models": "CAMRY", "产品状态": "2 个球头", "导入单价": 343.76}
+            sheet.append([fields.get(cell.value) for cell in sheet[1]])
+        path = self.root / "legacy-catalog.xlsx"
+        workbook.save(path)
+        workbook.close()
+        preview = self.product_service.preview_catalog_import(path, include_price=False)
+        self.assertNotIn("导入单价", [field["label"] for field in preview.conflicts[0].all_fields])
+        self.product_service.apply_catalog_import(
+            path, expected_digest=preview.digest, update_bld_nos={"K-LEGACY-OLD"},
+            actor="module-test", include_price=False,
+        )
+        saved = self.product_service.find_by_bld("K-LEGACY-OLD")
+        self.assertEqual((saved.oe_no_1, saved.price_cny), ("NEW-OE", 55))
+        self.assertIsNone(self.product_service.find_by_bld("K-LEGACY-NEW").price_cny)
+
     def test_catalog_import_requires_template_fields_and_imports_price_status_and_image(self) -> None:
         self.add_catalog_import_choices()
         catalog_path = self.root / "catalog-import.xlsx"

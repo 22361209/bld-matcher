@@ -25,7 +25,8 @@
       <section class="workbench-split">
         <article class="workbench-section">
           <h2>生成 API Key</h2>
-          <p class="note">生成新 Key 不会删除旧 Key。调用时使用 <code>Authorization: Bearer &lt;key&gt;</code>。</p>
+          <p class="note">新 Key 默认仅可查看 API 基本信息与接口文档。请按需勾选业务权限，已有 Key 的授权保持不变。</p>
+          <p class="note">调用时使用 <code>Authorization: Bearer &lt;key&gt;</code>。</p>
           <form action="{{ url_for('generate_internal_api_key_route') }}" method="post" class="workbench-form">
             {{ csrf_field() }}
             <label>
@@ -159,7 +160,7 @@
 3. 只使用 OpenAPI 中明确存在的 /api/v1 接口；不得猜测路径、字段或绕过权限。
 
 ## 权限与业务边界
-- 按最小权限工作：读取、询价、报价、产品价格、任务等 Scope 必须逐项匹配 OpenAPI。
+- 新 Key 默认只有 api:read。查询产品、运行询价、读写报价和下载结果文件等业务操作需要单独授权，按 OpenAPI 逐项核对。
 - 除非用户明确授权且 Key 已具备写 Scope，否则不得调用任何创建、修改、取消或导出类操作。
 - 写入或导出接口若要求 Idempotency-Key，必须为同一业务请求复用同一键；不要把同一键用于不同请求体。
 

@@ -213,7 +213,7 @@ def read_catalog_import(path: Path, *, choices: CatalogImportChoices, include_pr
     workbook = load_workbook(path, data_only=True)
     try:
         if "目录说明" in workbook.sheetnames and workbook["目录说明"]["B2"].value == "zh":
-            raise ValueError("中文展示目录不能作为英文主数据导入，请使用产品目录导入模板。")
+            raise ValueError("中文展示目录不能作为英文主数据导入。")
         sheet = workbook.active
         if sheet is None:
             raise ValueError("产品目录没有可读取的工作表。")
@@ -222,7 +222,7 @@ def read_catalog_import(path: Path, *, choices: CatalogImportChoices, include_pr
         required = [field for field in REQUIRED_FIELDS if include_price or field != "导入单价"]
         missing_headers = [field for field in required if field not in headers]
         if missing_headers:
-            raise ValueError(f"目录缺少必填列：{'、'.join(missing_headers)}。请下载并使用标准模板。")
+            raise ValueError(f"目录缺少必填列：{'、'.join(missing_headers)}。")
         images = _image_map(sheet, headers, header_index)
         rows: list[CatalogImportRow] = []
         errors: list[str] = []

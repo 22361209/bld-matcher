@@ -6,6 +6,9 @@
 {% block page_class %}shell wide app-surface{% endblock %}
 {% block page_head %}<link rel="stylesheet" href="{{ url_for('static', filename='pages/product_sync.css', v=static_version('pages/product_sync.css')) }}">{% endblock %}
 {% block page_content %}
+{% if not datasets %}
+<p class="note">此账号已开通业务同步，尚未获得任何类别的查看权限。请联系管理员。</p>
+{% endif %}
 {% if 'quotes' in datasets %}
 <p class="note">同步报价前，请先将接收端升级到支持报价重号分配的版本。旧版接收端可能把同号的不同报价合在一起。</p>
 {% endif %}
@@ -21,10 +24,10 @@
         {% endfor %}
         {% if 'products' in datasets and can("view_product_drawings") %}<label class="sync-option"><input type="checkbox" name="include_drawings" value="1"><span><strong>产品图纸</strong><small>随产品目录打包 data/drawings</small></span></label>{% endif %}
         {% if 'products' in datasets %}<label class="sync-option"><input type="checkbox" name="include_images" value="1"><span><strong>产品图片</strong><small>仅打包已引用大图，导入端生成缩略图</small></span></label>{% endif %}
-        <label class="sync-option"><input type="checkbox" name="include_material_drawings" value="1"><span><strong>物料图纸</strong><small>随材料明细打包 data/material_drawings</small></span></label>
+        {% if 'materials' in datasets and can("view_material_drawings") %}<label class="sync-option"><input type="checkbox" name="include_material_drawings" value="1"><span><strong>物料图纸</strong><small>随材料明细打包 data/material_drawings</small></span></label>{% endif %}
       </div>
     </div>
-    <div class="sync-panel-foot"><p>开发单连同图纸与工艺文件的全部不可变修订一起打包；产品目录只同步启用型号；产品媒体随“产品目录”同步，物料图纸随“材料明细”同步；账号、权限、API Key 和操作日志不会导出。</p><button class="linear-button primary" type="submit">导出数据包</button></div>
+    <div class="sync-panel-foot"><p>开发单连同图纸与工艺文件的全部不可变修订一起打包；产品目录只同步启用型号；产品媒体随“产品目录”同步，物料图纸随“材料明细”同步；账号、权限、API Key 和操作日志不会导出。</p><button class="linear-button primary" type="submit"{% if not datasets %} disabled{% endif %}>导出数据包</button></div>
   </form>
   <form action="{{ url_for('preview_business_data_sync') }}" method="post" enctype="multipart/form-data" class="sync-panel">
     {{ csrf_field() }}
@@ -33,6 +36,7 @@
     <div class="sync-panel-foot"><p>导入前会生成完整数据库备份；包含媒体时将在比较后选择是否导入。</p><button class="linear-button primary" type="submit">上传并比较</button></div>
   </form>
 </section>
+{% if date_datasets|select("in", datasets)|list %}
 <form action="{{ url_for('export_business_data_sync') }}" method="post" class="sync-panel sync-export-panel">
   {{ csrf_field() }}
   <input type="hidden" name="export_mode" value="date">
@@ -49,6 +53,7 @@
   </div>
   <div class="sync-panel-foot"><p>材料、BOM、成本、开发单和图纸可通过上方完整数据包导出。</p><button class="linear-button primary" type="submit">导出日期变更包</button></div>
 </form>
+{% endif %}
 {% if preview %}
 {% set can_import = not import_denied_labels|default([]) %}
 {% if preview.summary.products and preview.summary.products.counts.ignored_inactive %}<section class="workspace-command"><div><h2>已忽略禁用型号</h2><p class="note">数据包内有 {{ preview.summary.products.counts.ignored_inactive }} 个已禁用产品型号，不会导入当前系统。</p></div></section>{% endif %}
@@ -61,7 +66,7 @@
   <input type="hidden" name="preview_token" value="{{ preview.token }}">
   {% if preview.media.drawings and can("view_product_drawings") %}<label class="sync-compact-check"><input type="checkbox" name="include_drawings" value="1"><span>导入包内产品图纸</span></label>{% endif %}
   {% if preview.media.product_images %}<label class="sync-compact-check"><input type="checkbox" name="include_images" value="1"><span>导入包内产品图片</span></label>{% endif %}
-  {% if preview.media.material_drawings %}<label class="sync-compact-check"><input type="checkbox" name="include_material_drawings" value="1"><span>导入包内物料图纸</span></label>{% endif %}
+  {% if preview.media.material_drawings and can("view_material_drawings") %}<label class="sync-compact-check"><input type="checkbox" name="include_material_drawings" value="1"><span>导入包内物料图纸</span></label>{% endif %}
   {% if preview.summary.products and preview.summary.products.counts.local_only %}<label class="sync-compact-check"><input type="checkbox" name="deactivate_local_only" value="1"><span>停用包内不存在的本机产品</span></label>{% endif %}
 {% else %}
 <section class="workbench-form wide">
@@ -74,7 +79,7 @@
         <p><strong>旧版日期包缺少同批报价明细摘要。</strong>同一张报价分多次导出且明细没有重叠时，可能被拆成多张。建议改用完整报价包，或升级发送端后重新导出。</p>
       {% endif %}
       {% if can_import %}<p>确认后导入标为“新增”和“更新”的记录。{% if preview.summary.development %}开发单差异按整单确认，仅导入所选开发单的文件，保留已有历史修订。{% endif %}</p>
-      {% else %}<p>本账号可比较此数据包。确认导入需要维护权限（{{ import_denied_labels|join('、') }}）。</p>{% endif %}
+      {% else %}<p>本账号可比较此数据包。确认导入需要维护权限（{{ import_denied_labels|join('、') }}）。为避免只导入部分数据，整包暂不能导入。</p>{% endif %}
     </div>
     {% if can_import %}<div class="command-actions">
       {% for info in preview.summary.values() if info.conflicts|rejectattr('selectable', 'sameas', false)|first %}
@@ -143,7 +148,7 @@
   {% if preview.unresolved_customers %}
     <section class="import-preview-dataset" id="import-preview-customers">
       <h3 class="import-preview-dataset-title">报价中的未知客户（{{ preview.unresolved_customers|length }}）</h3>
-      <p class="note">这些客户在本机客户列表中不存在。请为每个客户选择「新建客户」或映射到已有客户，否则无法导入。</p>
+      <p class="note">仅处理实际导入的报价。保留当前端的冲突报价无需新建或映射客户。</p>
       <div class="workspace-table-wrap">
         <table class="workspace-table">
           <thead>
@@ -155,11 +160,15 @@
           <tbody>
             {% for name in preview.unresolved_customers %}
               <tr>
-                <td><strong>{{ name }}</strong></td>
+                <td><strong>{{ name }}</strong>
+                  {% if name in preview.conditional_customer_mappings %}<br><small>仅在处理客户冲突后仍无同名客户时使用</small>
+                  {% elif name not in preview.required_customer_mappings %}<br><small>仅采用冲突报价时需处理</small>{% endif %}
+                </td>
                 <td>
                   <input type="hidden" name="customer_mapping_name" value="{{ name }}">
-                  <select name="customer_mapping_target"{% if not can_import %} disabled{% endif %}>
-                    <option value="" selected>新建客户「{{ name }}」</option>
+                  <select name="customer_mapping_target"{% if not can_import %} disabled{% elif name in preview.required_customer_mappings and not can("add_customers") %} required{% endif %}>
+                    {% if can("add_customers") %}<option value="" selected>新建客户「{{ name }}」</option>
+                    {% else %}<option value="" selected>请选择已有客户</option>{% endif %}
                     {% for option in preview.customer_options %}
                       <option value="{{ option }}">映射到：{{ option }}</option>
                     {% endfor %}

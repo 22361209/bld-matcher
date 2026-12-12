@@ -81,6 +81,7 @@ def register(app) -> None:
             query=query,
             status=status,
             owner_usernames=matching_owner_usernames,
+            include_quote_stats=can("view_price_history"),
         )
         document_summaries = _document_service().summaries_for_customers(
             [summary.customer.id for summary in summaries]
@@ -109,10 +110,17 @@ def register(app) -> None:
     @permission_required("view_customers")
     def customer_detail(customer_id: int):
         view = request.args.get("view", "overview").strip().lower()
-        if view not in CUSTOMER_VIEWS:
+        history = can("view_price_history")
+        contracts = can("view_contracts")
+        if view not in CUSTOMER_VIEWS or (view == "business" and not (history or contracts)):
             view = "overview"
         try:
-            context = get_customer_service().detail(customer_id, include_business=view == "business")
+            context = get_customer_service().detail(
+                customer_id,
+                include_quote_stats=view == "overview" and history,
+                include_quote_history=view == "business" and history,
+                include_contracts=view == "business" and contracts,
+            )
             document_service = _document_service()
             document_groups = (
                 document_service.list_for_customer(customer_id, include_archived=True)

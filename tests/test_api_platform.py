@@ -13,6 +13,7 @@ from flask import Blueprint, Flask
 from pydantic import Field
 
 from app.database import connect
+from app.platform import api_auth, idempotency
 from app.platform.api_auth import api_scope_required
 from app.platform.api_errors import register_api_error_handlers, success_response
 from app.platform.api_keys import (
@@ -21,6 +22,7 @@ from app.platform.api_keys import (
     list_internal_api_keys,
     verify_internal_api_token,
 )
+from app.platform.api_principal import ALL_API_SCOPES
 from app.platform.api_schemas import StrictApiModel, api_schema
 from app.platform.idempotency import _claim, idempotency_required
 from app.platform.request_context import register_request_context
@@ -69,12 +71,14 @@ class ApiPlatformTest(unittest.TestCase):
         register_request_context(self.app)
         self.app.register_blueprint(api)
         self.client = self.app.test_client()
+        # Web fixtures reload app.*. Patch the same objects used by the imported
+        # decorators even if sys.modules now points at a different application.
         self.auth_patch = patch.multiple(
-            "app.platform.api_auth",
+            api_auth,
             DB_PATH=self.db_path,
             INTERNAL_API_TOKEN="",
         )
-        self.idempotency_patch = patch("app.platform.idempotency.DB_PATH", self.db_path)
+        self.idempotency_patch = patch.object(idempotency, "DB_PATH", self.db_path)
         self.auth_patch.start()
         self.idempotency_patch.start()
 
@@ -253,15 +257,30 @@ class ApiPlatformTest(unittest.TestCase):
         self.assertNotIn("secret-local-path", body)
         self.assertNotIn("private.sqlite3", body)
 
-    def test_principal_is_typed_and_default_key_is_read_only(self):
+    def test_new_default_key_is_metadata_only_and_does_not_change_existing_grants(self):
+        previous_default = {"api:read", "products:read", "quotes:read", "inquiries:run", "artifacts:read"}
+        previous_token = self._token(scopes=previous_default)
+        custom_token = self._token(scopes=["quotes:write"])
         token = self._token()
         with connect(self.db_path) as conn:
             principal = verify_internal_api_token(conn, token)
+            previous = verify_internal_api_token(conn, previous_token)
+            custom = verify_internal_api_token(conn, custom_token)
         self.assertIsNotNone(principal)
         self.assertEqual(principal.integration_name, "Platform Test")
-        self.assertIn("api:read", principal.scopes)
-        self.assertIn("quotes:read", principal.scopes)
-        self.assertNotIn("quotes:write", principal.scopes)
+        self.assertEqual(principal.scopes, {"api:read"})
+        self.assertEqual(previous.scopes, previous_default)
+        self.assertEqual(custom.scopes, {"quotes:write"})
+
+    def test_environment_token_keeps_legacy_grants(self):
+        with (
+            patch.object(api_auth, "INTERNAL_API_TOKEN", "test-environment-token"),
+            self.app.test_request_context(headers=self._headers("test-environment-token")),
+        ):
+            principal = api_auth.authenticate_api_request()
+        self.assertIsNotNone(principal)
+        self.assertEqual(principal.integration_name, "environment-fallback")
+        self.assertEqual(principal.scopes, ALL_API_SCOPES)
 
 
 if __name__ == "__main__":

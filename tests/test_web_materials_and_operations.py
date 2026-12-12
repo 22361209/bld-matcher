@@ -545,8 +545,8 @@ class TestWebMaterialsAndOperations(WebAppTestBase):
         try:
             big_file = io.BytesIO(b"x" * 11)
             response = self.client.post(
-                "/catalog",
-                data={"catalog": (big_file, "big.xlsx")},
+                "/products/save",
+                data={"product_image": (big_file, "big.png")},
                 content_type="multipart/form-data",
                 follow_redirects=False,
             )
@@ -618,6 +618,7 @@ class TestWebMaterialsAndOperations(WebAppTestBase):
                 "054_material_plate_codes",
                 "055_business_date_changes",
                 "056_catalog_price_permissions",
+                "057_user_session_version",
             ],
         )
 

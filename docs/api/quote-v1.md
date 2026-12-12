@@ -10,7 +10,7 @@
 Authorization: Bearer <API Key>
 ```
 
-读取需要 `quotes:read`，创建和修订需要 `quotes:write`。审计 actor 始终来自 API Key 对应的服务端 Principal。
+新 Key 默认只勾选 `api:read`，可查看 API 基本信息与接口文档。已有 Key 和兼容令牌继续沿用原授权。读取报价和查询客户名称需要 `quotes:read`，创建或修订报价、新增客户需要 `quotes:write`。审计 actor 始终来自 API Key 对应的服务端 Principal。
 
 ## Resources
 

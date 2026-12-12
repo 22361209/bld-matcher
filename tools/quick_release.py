@@ -67,7 +67,7 @@ def category(path: PurePosixPath) -> str:
     """hot and frozen files belong in the candidate, guard files only in the compatibility check."""
     name = str(path)
     top = path.parts[0]
-    if name in GUARDED_PYTHON or name == "static/catalog-import-template.xlsx":
+    if name in GUARDED_PYTHON:
         return "frozen"
     if top == "app" and path.suffix == ".py":
         if (path.parts[:2] == ("app", "platform") or path.parts[:3] == ("app", "modules", "admin")

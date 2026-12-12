@@ -68,7 +68,7 @@ bash tools/install_bld_launcher.sh
 - `DEFAULT_ADMIN_USERNAME` / `DEFAULT_ADMIN_PASSWORD`:首次启动创建管理员时使用,部署前覆盖
 - `MAX_UPLOAD_MB`：普通上传文件大小限制，默认 `20`
 - `PRODUCT_SYNC_MAX_UPLOAD_MB`：同步类数据包（产品数据同步、业务数据同步）上传大小限制，默认 `512`
-- `PRODUCT_IMAGE_REQUEST_MAX_UPLOAD_MB`：一次产品保存或目录导入请求的总上传上限，默认 `160`；单张产品图片仍固定按 30 MB 校验
+- `PRODUCT_IMAGE_REQUEST_MAX_UPLOAD_MB` 限制一次产品保存的总上传大小，默认 `160`。单张产品图片仍固定按 30 MB 校验。
 - `APP_HOST`：本机启动监听地址，默认 `127.0.0.1`
 - `APP_PORT`：本机启动端口，默认 `5055`
 - `BLD_DATA_DIR`：数据目录，默认 `data`
@@ -129,10 +129,11 @@ OpenClaw 内部 API 的询价导出固定写入 `outputs/openclaw/`，文件名�
 
 会修改全局数据的导入操作使用导入锁，避免多人同时覆盖数据：
 
-- 产品目录导入
 - 材料数据导入
 - 单价确认导入
 - 产品数据包导入
+
+产品目录网页已停用 Excel 导入和模板下载。目录 Excel 导出与业务数据同步独立保留。
 
 询价匹配和生产计划生成只处理当前用户的上传与输出，不使用全局导入锁。询价结果页生成的图纸压缩包保存在当前用户的 `outputs/u用户ID-用户名/` 下，原始 PDF 图纸保存在 `data/drawings/pdf/` 下，网页编辑上传的产品图片保存在 `data/product_images/` 下。
 
@@ -147,6 +148,8 @@ uv run python scripts/verify.py
 ```
 
 本机和 GitHub CI 共用统一验收入口。检查包括项目合同、依赖锁、Ruff、Python 编译、路由与 OpenAPI 快照。Pyright 覆盖 `app/`、`scripts/`、`tools/`、`app.py` 和 `wsgi.py`。完整验证运行 unittest 及客户资料、客户商品和产品开发模块的 pytest 用例。使用支持 `node --test` 的 Node.js 运行浏览器逻辑测试，未安装 Node.js 时相关用例会标为跳过。
+
+统一验收会给每个子进程指定独立的临时数据、上传和输出目录，应用配置在隔离模式下跳过项目 `.env`。单独回归请在项目根目录用 `uv run python -m unittest tests.test_web_app_isolation` 这类包名，批量发现用 `uv run python -m unittest discover -s tests -t . -v`，以便在导入应用前启用测试保护。
 
 ### 生产 BOM 性能复测
 

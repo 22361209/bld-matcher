@@ -1,6 +1,7 @@
     <form action="{{ url_for('save_role_route') }}" method="post" class="access-editor-form" data-submit-wait data-submit-wait-text="正在保存角色，请稍候..." data-submit-wait-button-text="保存中...">
       {{ csrf_field() }}
       <input type="hidden" name="role_key" value="{{ editing_role.role_key if editing_role else '' }}">
+      {% if editing_role and editing_role.role_key %}<input type="hidden" name="revision" value="{{ editing_role.revision }}">{% endif %}
 
       <section class="access-editor-surface" aria-labelledby="role-editor-title">
         <div class="access-editor-toolbar">
@@ -53,6 +54,7 @@
                     {% else %}
                       <form action="{{ url_for('delete_role_route', role_key=role.role_key) }}" method="post">
                         {{ csrf_field() }}
+                        <input type="hidden" name="revision" value="{{ role.revision }}">
                         <button class="link-button danger-link" type="submit" data-confirm="确认删除角色“{{ role.name }}”？该角色当前未被账号使用，删除后不能恢复。">删除</button>
                       </form>
                     {% endif %}

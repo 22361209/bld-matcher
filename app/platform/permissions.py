@@ -29,11 +29,11 @@ PERMISSION_DEFINITIONS: tuple[PermissionDefinition, ...] = (
     PermissionDefinition("view_products", "查看产品目录", "查看产品目录、产品详情和产品图片。", "产品目录"),
     PermissionDefinition("view_catalog_prices", "查看产品目录单价", "在产品目录、询价、合同选品及导出中查看目录单价。", "产品目录"),
     PermissionDefinition(
-        "edit_catalog_prices", "修改产品目录单价", "可在产品维护、目录导入或询价改价时修改目录单价，自动包含查看单价。", "产品目录",
+        "edit_catalog_prices", "修改产品目录单价", "可在产品维护、业务同步或询价改价时修改目录单价，自动包含查看单价。", "产品目录",
         requires=("view_catalog_prices",),
     ),
     PermissionDefinition("view_product_drawings", "查看产品图纸", "查看、预览和下载产品 PDF 图纸。", "产品目录"),
-    PermissionDefinition("import_catalog", "导入产品目录", "下载目录模板并预览、确认目录导入。", "产品目录"),
+    PermissionDefinition("import_catalog", "规范产品品牌", "检查品牌规范并确认批量规范产品品牌。", "产品目录"),
     PermissionDefinition("export_catalog", "导出产品目录", "按当前筛选条件导出完整产品目录。", "产品目录"),
     PermissionDefinition("edit_products", "维护产品资料", "新增、编辑、停用产品及维护图片和图纸。", "产品目录"),
     PermissionDefinition("rename_products", "迁移 BLD NO.", "迁移产品 BLD NO. 及其关联业务记录。", "产品目录"),
@@ -68,10 +68,13 @@ PERMISSION_DEFINITIONS: tuple[PermissionDefinition, ...] = (
     PermissionDefinition(
         "view_customer_prices",
         "查看报价记录",
-        "查看客户报价记录及其关联的客户产品图纸版本。",
+        "查看报价记录、报价金额及其关联的客户产品图纸版本。查看关联合同另需合同查看权限。",
         "询价、客户与报价",
     ),
-    PermissionDefinition("view_price_history", "查看历史价格", "查看客户与产品的历史报价价格。", "询价、客户与报价"),
+    PermissionDefinition(
+        "view_price_history", "查看历史报价汇总",
+        "查看客户和产品的历史报价汇总及快捷查询。关闭后，有报价查看权限的账号仍能看到报价单内的金额。", "询价、客户与报价",
+    ),
     PermissionDefinition(
         "add_customer_prices",
         "新增报价",
@@ -97,8 +100,14 @@ PERMISSION_DEFINITIONS: tuple[PermissionDefinition, ...] = (
     PermissionDefinition("view_material_drawings", "查看物料图纸", "查看、预览和下载物料图纸。", "合同与生产"),
     PermissionDefinition("manage_tube_items", "维护管件资料", "新增、编辑管件资料。", "合同与生产"),
     PermissionDefinition("view_development", "查看产品开发", "查看开发单、成品分支、组件、任务和工序。", "产品开发"),
-    PermissionDefinition("edit_development", "维护产品开发", "维护开发单、组件、任务、供应商和工程文件，按负责人确认量产完成。", "产品开发"),
-    PermissionDefinition("view_development_files", "查看开发文件", "查看开发图纸与工艺文件的修订历史、预览和下载。", "产品开发"),
+    PermissionDefinition(
+        "edit_development", "维护产品开发", "需有查看产品开发权限。维护开发单、组件、任务、供应商和工程文件，按负责人确认量产完成。",
+        "产品开发", requires=("view_development",),
+    ),
+    PermissionDefinition(
+        "view_development_files", "查看开发文件", "需有查看产品开发权限。查看开发图纸与工艺文件的修订历史、预览和下载。",
+        "产品开发", requires=("view_development",),
+    ),
     PermissionDefinition("view_costs", "查看成本列表（仅售价）", "可查询型号及其售价。", "成本核算"),
     PermissionDefinition(
         "view_cost_list_full", "查看完整成本列表", "需有仅售价列表权限，可查看成本列表中的全部汇总金额。", "成本核算",
@@ -115,7 +124,7 @@ PERMISSION_DEFINITIONS: tuple[PermissionDefinition, ...] = (
     PermissionDefinition(
         "sync_product_data",
         "业务数据同步",
-        "导入、导出跨设备业务数据，可携带产品图纸、产品图片和物料图纸。目录单价、产品图纸、开发资料和成本核算另按相应权限控制。",
+        "跨设备同步的总开关。每类业务数据和图纸另查相应权限，混合包中任一类别缺少权限时整包不处理。",
         "数据管理",
     ),
 )

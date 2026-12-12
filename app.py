@@ -22,7 +22,7 @@ from app.security import ROLE_LABELS, can, can_any, csrf_field, safe_referrer, v
 
 # 同步类数据包（产品数据同步、业务数据同步）上传走更大的限额。
 LARGE_UPLOAD_ENDPOINTS = {"preview_product_data_package", "preview_business_data_sync"}
-PRODUCT_IMAGE_UPLOAD_ENDPOINTS = {"save_product", "upload_catalog"}
+PRODUCT_IMAGE_UPLOAD_ENDPOINTS = {"save_product"}
 
 
 def _upload_limit_mb(endpoint: str | None) -> int:
@@ -97,6 +97,10 @@ def create_app() -> Flask:
         g.user = None
         if user_id:
             g.user = get_admin_service().user(int(user_id))
+            # Signed sessions issued before migration 057 have the initial version.
+            if not g.user or (g.user["active"] and session.get("session_version", 0) != g.user["session_version"]):
+                session.clear()
+                g.user = None
         if request.endpoint and not g.user:
             if wants_json_response():
                 return jsonify({"ok": False, "error": "登录已失效，请刷新页面重新登录。"}), 401
@@ -135,7 +139,7 @@ def create_app() -> Flask:
             return redirect(url_for("quote_web.quotes"))
         if request.path.startswith("/customer-prices"):
             return redirect(url_for("quote_web.quotes"))
-        if request.path.startswith("/catalog"):
+        if request.path.startswith("/products"):
             return redirect(url_for("products"))
         return redirect(url_for("index"))
 

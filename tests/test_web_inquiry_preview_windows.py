@@ -34,7 +34,7 @@ class TestWebInquiryPreviewWindows(WebAppTestBase):
         data = source_workbook(".xlsx", {"第一张表": [["自定义标题"] * 10] * 9, "第二张表": [("另表内容",)]})
         response = self.client.post(
             "/api/internal/inquiry/analyze", data={"file": (BytesIO(data), "旧接口预览.xlsx")},
-            headers={"Authorization": f"Bearer {self.create_internal_api_token()}"},
+            headers={"Authorization": f"Bearer {self.create_internal_api_token(scopes=['inquiries:run'])}"},
         )
         self.assertEqual(response.status_code, 422)
         preview = response.get_json()["column_preview"]

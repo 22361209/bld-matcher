@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import argparse
+import os
+import secrets
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 
@@ -22,7 +25,23 @@ PYTEST_MODULES = (
 
 def run(command: list[str]) -> None:
     print("+", " ".join(command), flush=True)
-    subprocess.run(command, cwd=ROOT, check=True)
+    # Establish safe defaults before discovery imports any application module.
+    # Each subprocess gets a fresh root, even if a previous suite left files.
+    with tempfile.TemporaryDirectory(prefix="bld-verify-") as temporary:
+        root = Path(temporary)
+        env = dict(
+            os.environ,
+            BLD_DATA_DIR=str(root / "data"),
+            BLD_UPLOAD_DIR=str(root / "uploads"),
+            BLD_OUTPUT_DIR=str(root / "outputs"),
+            BLD_TEST_ISOLATION="1",
+            BLD_TEST_PROTECTED_DATA_DIR=os.environ.get("BLD_DATA_DIR", ""),
+            SECRET_KEY=secrets.token_hex(32),
+            INTERNAL_API_TOKEN="",
+            DEFAULT_ADMIN_USERNAME="007",
+            DEFAULT_ADMIN_PASSWORD=secrets.token_hex(32),
+        )
+        subprocess.run(command, cwd=ROOT, env=env, check=True)
 
 
 def main() -> int:
@@ -43,7 +62,7 @@ def main() -> int:
     run([sys.executable, "scripts/route_snapshot.py", "--check"])
     run([sys.executable, "scripts/openapi_snapshot.py", "--check"])
     if not args.quick:
-        run([sys.executable, "-m", "unittest", "discover", "-v"])
+        run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-t", ".", "-v"])
         run([sys.executable, "-m", "pytest", "-q", *PYTEST_MODULES])
     print("verification: ok")
     return 0

@@ -147,7 +147,7 @@ class TestInquiryQuotePrices(WebAppTestBase):
         record, = self.quotes.records_by_quote_no(receipt["quote_no"])
         self.assertEqual((record.tax_price, record.currency), (10.13, "USD"))
         self.assertEqual(self.attachment(receipt)[0][3], 10.13)
-        token = self.create_internal_api_token()
+        token = self.create_internal_api_token(scopes=["inquiries:run", "artifacts:read"])
         auth = {"Authorization": f"Bearer {token}"}
         payload = {"numbers": ["OE-KWQ03"], "price_mode": "usd", "exchange_rate": 7.2}
         legacy = self.client.post("/api/internal/inquiry/numbers", json=payload, headers=auth)
@@ -168,7 +168,7 @@ class TestInquiryQuotePrices(WebAppTestBase):
 
     def test_exchange_rate_errors_do_not_create_quotes_or_exports(self):
         form = self.upload([["A", "OE-KWQ03"]])
-        token = self.create_internal_api_token()
+        token = self.create_internal_api_token(scopes=["inquiries:run"])
         auth = {"Authorization": f"Bearer {token}"}
         before = self.state()
         for index, rate in enumerate(("", "NaN", "Infinity", "-Infinity", "1e999", "1e-999", "abc", 0, -1, True)):

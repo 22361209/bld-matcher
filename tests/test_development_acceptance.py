@@ -528,7 +528,8 @@ class TestDevelopmentWebAcceptance(WebAppTestBase):
         with self.client.session_transaction() as session:
             session["user_id"] = user_id
         legacy = self.client.post("/business-data-sync/export", data={"dataset": "customers"})
-        self.assertEqual(legacy.status_code, 200)
+        self.assertEqual(legacy.status_code, 403)
+        self.assertIn("整包操作已取消", legacy.get_data(as_text=True))
         legacy.close()
         denied = self.client.post("/business-data-sync/export", data={"dataset": "development"})
         self.assertEqual(denied.status_code, 403)
@@ -542,10 +543,11 @@ class TestDevelopmentWebAcceptance(WebAppTestBase):
             rejected = self.client.post(
                 "/business-data-sync/preview", data={"package": (io.BytesIO(package), "qa-race.tar.gz")}, follow_redirects=True,
             )
-            self.assertEqual(rejected.status_code, 200)
-            self.assertIn("没有开发资料", rejected.get_data(as_text=True))
+            self.assertEqual(rejected.status_code, 403)
+            self.assertIn("新产品开发", rejected.get_data(as_text=True))
             self.assertNotIn("QA 同步权限秘密合成开发单", rejected.get_data(as_text=True))
             rejected = self.client.post(
                 "/business-data-sync/apply", data={"package_path": str(uploaded), "preview_token": "unused"}, follow_redirects=True,
             )
-            self.assertIn("没有开发资料", rejected.get_data(as_text=True))
+            self.assertEqual(rejected.status_code, 403)
+            self.assertIn("新产品开发", rejected.get_data(as_text=True))

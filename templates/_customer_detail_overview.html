@@ -1,7 +1,9 @@
     <section class="metric-strip customer-metric-strip" aria-label="客户业务摘要">
-      <div><span>报价单</span><strong>{{ summary.quote_count }}</strong></div>
-      <div><span>报价产品</span><strong>{{ summary.quoted_product_count }}</strong></div>
-      <div><span>最近报价</span><strong>{{ summary.latest_quote_date or "暂无" }}</strong></div>
+      {% if can("view_price_history") %}
+        <div><span>报价单</span><strong>{{ summary.quote_count }}</strong></div>
+        <div><span>报价产品</span><strong>{{ summary.quoted_product_count }}</strong></div>
+        <div><span>最近报价</span><strong>{{ summary.latest_quote_date or "暂无" }}</strong></div>
+      {% endif %}
       <div><span>模板与文件</span><strong>{{ summary.file_count }}</strong></div>
     </section>
 

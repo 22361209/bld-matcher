@@ -8,7 +8,7 @@
     </div>
     <div class="command-actions">
       <a class="linear-button subtle customer-back-link" href="{{ url_for('customers') }}">← 返回客户列表</a>
-      {% if can("view_customer_prices") %}<a class="linear-button primary" href="{{ url_for('quote_web.quotes', customer_name=customer.name) }}">查看报价</a>{% endif %}
+      {% if can("view_price_history") and can("view_customer_prices") %}<a class="linear-button primary" href="{{ url_for('quote_web.quotes', customer_name=customer.name) }}">查看报价</a>{% endif %}
       {% if can("edit_customers") %}
       <form method="post" action="{{ url_for('set_customer_status', customer_id=customer.id) }}">
         {{ csrf_field() }}
@@ -26,6 +26,10 @@
 
   <nav class="customer-detail-tabs" aria-label="客户档案栏目">
     {% for key, label in (("overview", "概览"), ("contacts", "联系人"), ("business", "报价与合同"), ("products", "客户产品编码"), ("documents", "模板与文件")) %}
-      <a class="{% if active_view == key %}active{% endif %}" href="{{ url_for('customer_detail', customer_id=customer.id, view=key) }}" {% if active_view == key %}aria-current="page"{% endif %}>{{ label }}</a>
+      {% if key != "business" or can("view_price_history") or can("view_contracts") %}
+        {% if key == "business" and not can("view_price_history") %}{% set label = "销售合同" %}{% endif %}
+        {% if key == "business" and not can("view_contracts") %}{% set label = "历史报价" %}{% endif %}
+        <a class="{% if active_view == key %}active{% endif %}" href="{{ url_for('customer_detail', customer_id=customer.id, view=key) }}" {% if active_view == key %}aria-current="page"{% endif %}>{{ label }}</a>
+      {% endif %}
     {% endfor %}
   </nav>

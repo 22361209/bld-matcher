@@ -1,20 +1,12 @@
 from __future__ import annotations
 
-import logging
 from datetime import datetime
-from pathlib import Path
 from typing import Any
-from uuid import UUID, uuid4
 
-from flask import flash, make_response, redirect, render_template, request, send_file, url_for
+from flask import flash, make_response, redirect, render_template, request, send_file
 
-from app.helpers import unique_prefixed_path, user_file_label, user_output_dir, user_upload_dir
-from app.locks import ImportLockError, import_lock
-from app.modules.products.catalog_import import CatalogImportPreviewChangedError
-from app.modules.products.catalog_template import build_catalog_import_template
-from app.modules.products.domain import (
-    ProductFilterValidationError,
-)
+from app.helpers import unique_prefixed_path, user_file_label, user_output_dir
+from app.modules.products.domain import ProductFilterValidationError
 from app.modules.products.factory import get_product_service
 from app.modules.products.catalog_navigation import (
     PRODUCT_PAGE_SIZE, _product_filters, _product_query_args, _request_page,
@@ -22,9 +14,6 @@ from app.modules.products.catalog_navigation import (
 )
 from app.modules.products.presentation import product_web_payload
 from app.security import actor_name, can, permission_required
-
-
-logger = logging.getLogger(__name__)
 
 
 def _product_list_payload(record, *, include_price: bool, language: str) -> dict[str, Any]:
@@ -84,96 +73,7 @@ def _product_list_context(*, include_admin_preview: bool) -> dict[str, Any]:
     return context
 
 
-def _catalog_preview_path(preview_id: str) -> Path:
-    try:
-        normalized = str(UUID(preview_id))
-    except (TypeError, ValueError) as exc:
-        raise ValueError("导入预览已失效，请重新上传文件。") from exc
-    return user_upload_dir() / f"catalog-preview-{normalized}.xlsx"
-
-
 def register(app) -> None:
-    @app.get("/catalog/template")
-    @permission_required("import_catalog")
-    def download_catalog_template():
-        try:
-            template = build_catalog_import_template(get_product_service().catalog_import_choices())
-        except ValueError as exc:
-            return str(exc), 409, {"Content-Type": "text/plain; charset=utf-8"}
-        return send_file(
-            template,
-            as_attachment=True,
-            download_name="产品目录导入模板.xlsx",
-            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        )
-
-    @app.post("/catalog")
-    @permission_required("import_catalog")
-    def upload_catalog():
-        redirect_target = url_for("products") if request.form.get("next") == "products" else url_for("index")
-        file = request.files.get("catalog")
-        if not file or not file.filename:
-            flash("请选择产品目录 Excel 文件。", "error")
-            return redirect(redirect_target)
-        if not file.filename.lower().endswith(".xlsx"):
-            flash("产品目录请使用 .xlsx 文件。", "error")
-            return redirect(redirect_target)
-        preview_id = str(uuid4())
-        upload_path = _catalog_preview_path(preview_id)
-        try:
-            file.save(upload_path)
-            preview = get_product_service().preview_catalog_import(upload_path, include_price=can("edit_catalog_prices"))
-        except ValueError as exc:
-            upload_path.unlink(missing_ok=True)
-            flash(str(exc), "error")
-            return redirect(redirect_target)
-        except Exception:
-            upload_path.unlink(missing_ok=True)
-            logger.exception("Catalog import preview failed")
-            flash("目录预览失败，请稍后重试。", "error")
-            return redirect(redirect_target)
-        return render_template(
-            "catalog_import_preview.html",
-            preview=preview.web_payload(),
-            preview_id=preview_id,
-        )
-
-    @app.post("/catalog/confirm")
-    @permission_required("import_catalog")
-    def confirm_catalog_import():
-        try:
-            upload_path = _catalog_preview_path(request.form.get("preview_id", ""))
-            if not upload_path.is_file():
-                raise ValueError("导入预览已失效，请重新上传文件。")
-            with import_lock(actor_name(), "产品目录导入"):
-                result = get_product_service().apply_catalog_import(
-                    upload_path,
-                    expected_digest=request.form.get("snapshot_digest", ""),
-                    update_bld_nos=set(request.form.getlist("update_bld")),
-                    include_price=can("edit_catalog_prices"),
-                    actor=actor_name(),
-                )
-        except ImportLockError as exc:
-            flash(str(exc), "error")
-            return redirect(url_for("products"))
-        except CatalogImportPreviewChangedError as exc:
-            flash(str(exc), "error")
-            return redirect(url_for("products"))
-        except ValueError as exc:
-            logger.info("Catalog import rejected: %s", exc)
-            flash(str(exc), "error")
-            return redirect(url_for("products"))
-        except Exception:
-            logger.exception("Catalog import confirmation failed")
-            flash("目录导入失败，已恢复目录、产品资料和图片。", "error")
-            return redirect(url_for("products"))
-        upload_path.unlink(missing_ok=True)
-        flash(
-            f"产品目录已导入：新增 {result.created_count} 条，更新 {result.updated_count} 条，保留 {result.kept_count} 条。",
-            "success",
-        )
-        return redirect(url_for("products"))
-
     @app.get("/products")
     @permission_required("view_products")
     def products():

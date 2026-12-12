@@ -12,7 +12,9 @@ from app.modules.products.option_values import register_product_option_values
 from app.platform.audit_store import log_event
 from app.platform.sync_identity import stable_sync_id
 
+from ._authorization import SyncAccess, SyncPermissionError
 from ._comparison import (
+    changes_customer_identity,
     MATERIAL_IDENTITY_CONFLICT,
     bom_origin_matches,
     check_archived_material_changes,
@@ -76,81 +78,55 @@ def _customer_name_key(value: object) -> str:
 def _normalize_quote_customer_links(
     connection: sqlite3.Connection,
     *,
-    preexisting_quote_ids: set[int],
-    imported_quote_ids: set[int],
+    imported_quotes: dict[int, dict[str, object]],
+    renamed: dict[int, str],
+    new_names: set[str],
 ) -> None:
-    """Keep quote customer names aligned with device-local customer identities."""
-
-    customers = connection.execute("SELECT id, name FROM customers ORDER BY id").fetchall()
-    customers_by_id = {int(row["id"]): str(row["name"]) for row in customers}
-    customers_by_name: dict[str, list[tuple[int, str]]] = {}
-    for row in customers:
-        customer_id = int(row["id"])
-        customer_name = str(row["name"])
-        customers_by_name.setdefault(_customer_name_key(customer_name), []).append((customer_id, customer_name))
-
-    quotes = connection.execute("SELECT id, customer_id, customer_name FROM quote_records ORDER BY id").fetchall()
-    for row in quotes:
-        quote_id = int(row["id"])
-        raw_customer_id = row["customer_id"]
-        try:
-            local_customer_id = int(raw_customer_id) if raw_customer_id is not None else None
-        except (TypeError, ValueError):
-            local_customer_id = None
-
-        if quote_id in imported_quote_ids:
-            matches = customers_by_name.get(_customer_name_key(row["customer_name"]), [])
+    """Link written quotes and maintain only the customer identities changed in this transaction."""
+    if not (imported_quotes or renamed or new_names):
+        return
+    customers = {row["id"]: row["name"] for row in connection.execute("SELECT id, name FROM customers")}
+    by_name: dict[str, list[int]] = {}
+    for customer_id, name in customers.items():
+        by_name.setdefault(_customer_name_key(name), []).append(customer_id)
+    old_names = {_customer_name_key(old): cid for cid, old in renamed.items()}
+    added_names = {_customer_name_key(name) for name in new_names}
+    for row in connection.execute("SELECT id, customer_id, customer_name FROM quote_records ORDER BY id").fetchall():
+        quote_id = row["id"]
+        customer_id = row["customer_id"]
+        if quote_id in imported_quotes:
+            name = imported_quotes[quote_id]["customer_name"]
+            matches = by_name.get(_customer_name_key(name), [])
             if len(matches) != 1:
-                raise ValueError(f"报价客户 {row['customer_name']} 无法映射到本机客户。")
-            target_customer_id, target_customer_name = matches[0]
+                raise ValueError(f"报价客户 {name} 无法映射到本机客户。")
+            target_id = matches[0]
+        elif customer_id in renamed:
+            target_id = customer_id
+        elif customer_id is None:
+            name_key = _customer_name_key(row["customer_name"])
+            if name_key in old_names:
+                target_id = old_names[name_key]
+            elif name_key in added_names and len(by_name.get(name_key, [])) == 1:
+                target_id = by_name[name_key][0]
+            else:
+                continue
         else:
-            canonical_name = customers_by_id.get(local_customer_id) if local_customer_id is not None else None
-            if canonical_name is not None:
-                target_customer_id = local_customer_id
-                target_customer_name = canonical_name
-            else:
-                matches = customers_by_name.get(_customer_name_key(row["customer_name"]), [])
-                if len(matches) != 1:
-                    if raw_customer_id is not None:
-                        if quote_id in preexisting_quote_ids:
-                            connection.execute(
-                                """
-                                UPDATE quote_records
-                                SET customer_id = NULL, version = version + 1,
-                                    updated_at = datetime('now','localtime')
-                                WHERE id = ?
-                                """,
-                                (quote_id,),
-                            )
-                        else:
-                            connection.execute(
-                                "UPDATE quote_records SET customer_id = NULL WHERE id = ?",
-                                (quote_id,),
-                            )
-                    continue
-                target_customer_id, target_customer_name = matches[0]
-
-        if raw_customer_id != target_customer_id or row["customer_name"] != target_customer_name:
-            if quote_id in imported_quote_ids:
-                connection.execute(
-                    "UPDATE quote_records SET customer_id = ?, customer_name = ? WHERE id = ?",
-                    (target_customer_id, target_customer_name, quote_id),
-                )
-            elif quote_id in preexisting_quote_ids:
-                connection.execute(
-                    """
-                    UPDATE quote_records
-                    SET customer_id = ?, customer_name = ?, version = version + 1,
-                        updated_at = datetime('now','localtime')
-                    WHERE id = ?
-                    """,
-                    (target_customer_id, target_customer_name, quote_id),
-                )
-            else:
-                connection.execute(
-                    "UPDATE quote_records SET customer_id = ?, customer_name = ? WHERE id = ?",
-                    (target_customer_id, target_customer_name, quote_id),
-                )
+            continue
+        target_name = customers[target_id]
+        if customer_id == target_id and row["customer_name"] == target_name:
+            continue
+        # Imported rows already received their revision in _write_values.
+        if quote_id in imported_quotes:
+            connection.execute(
+                "UPDATE quote_records SET customer_id = ?, customer_name = ? WHERE id = ?",
+                (target_id, target_name, quote_id),
+            )
+        else:
+            connection.execute(
+                """UPDATE quote_records SET customer_id = ?, customer_name = ?, version = version + 1,
+                   updated_at = datetime('now','localtime') WHERE id = ?""",
+                (target_id, target_name, quote_id),
+            )
 
 
 def _write_values(
@@ -221,6 +197,7 @@ def _apply_package(
     original_package_path: Path,
     allow_development: bool = True,
     allow_costing: bool = False,
+    access: SyncAccess | None = None,
 ) -> dict[str, dict[str, int]]:
     initial_digest = package_digest(package_path)
     manifest, payload = content
@@ -258,6 +235,9 @@ def _apply_package(
             connection, payload.get("quotes", []), cast(dict, manifest.get("quote_batch_peers", {})),
             legacy_v1=manifest["version"] == 1,
         )
+        if access is not None:
+            if any(key not in permitted_deletions for key in selected_deletions):
+                raise SyncPermissionError("没有所选业务数据的删除权限，整包操作已取消。")
         media_requests = {
             "drawings": include_drawings,
             "product_images": include_images,
@@ -274,13 +254,10 @@ def _apply_package(
         if structured_product_images:
             legacy_media_requests["product_images"] = False
         media_copy_fn(package_path, manifest, legacy_media_requests, media_backup_root, media_changes)
-        preexisting_quote_ids = {
-            int(row["id"])
-            for row in connection.execute("SELECT id FROM quote_records").fetchall()
-        }
-        imported_quote_ids: set[int] = set()
+        imported_quotes: dict[int, dict[str, object]] = {}
+        renamed: dict[int, str] = {}
+        new_names: set[str] = set()
         imported_numbers: set[str] = set()
-        resolve_quote_customers_fn(connection, payload, customer_mappings)
         for key, incoming_rows in payload.items():
             if key == "costing":
                 result[key] = apply_costing(connection, incoming_rows[0], selected_conflicts.get(key, set()))
@@ -330,6 +307,18 @@ def _apply_package(
                 counts[row_status] += 1
                 if row_status in {"unchanged", "conflict"}:
                     continue
+                if access is not None:
+                    denied = access.row_denial(
+                        key, new=row_status == "new",
+                        identity_changed=key == "customers" and changes_customer_identity(local_row, incoming),
+                    )
+                    if denied:
+                        raise SyncPermissionError(f"缺少权限（{denied}），整包操作已取消。")
+                if key == "customers":
+                    if local_row is None:
+                        new_names.add(str(incoming["name"]))
+                    elif local_row["name"] != incoming["name"]:
+                        renamed[int(local_row["id"])] = str(local_row["name"])
                 if selected_conflict and str(incoming[identity]) in bom_matches:
                     previous_id = bom_matches[str(incoming[identity])]["sync_id"]
                     # Other historical sources may still own the previous relationship.
@@ -344,7 +333,7 @@ def _apply_package(
                         _write_values(key, write_columns, incoming, local_row) + [local_row["id"]],
                     )
                     if key == "quotes":
-                        imported_quote_ids.add(int(local_row["id"]))
+                        imported_quotes[int(local_row["id"])] = incoming
                     continue
                 if adopt_sync_id and local_row is not None:
                     if key == "materials":
@@ -373,7 +362,7 @@ def _apply_package(
                     ).fetchone()
                     if imported is None:
                         raise RuntimeError("Imported quote could not be reloaded.")
-                    imported_quote_ids.add(int(imported["id"]))
+                    imported_quotes[int(imported["id"])] = incoming
                     imported_numbers.add(str(incoming.get("quote_no") or ""))
             result[key] = counts
         if imported_numbers:
@@ -396,12 +385,18 @@ def _apply_package(
                 [datetime.now().strftime("%Y-%m-%d %H:%M:%S"), *sorted(incoming_bld)],
             )
             result["products"]["deactivated"] = int(cursor.rowcount)
-        if {"customers", "quotes"}.intersection(payload):
-            _normalize_quote_customer_links(
-                connection,
-                preexisting_quote_ids=preexisting_quote_ids,
-                imported_quote_ids=imported_quote_ids,
-            )
+        if imported_quotes:
+            # A conflict kept local must not create an unrelated customer. Resolve only rows actually written.
+            written = {"quotes": list(imported_quotes.values())}
+            for name in unresolved_customers(connection, written):
+                if access is not None:
+                    access.require("view_customers" if customer_mappings.get(name) else "add_customers")
+                if name in customer_mappings and customer_mappings[name] is None:
+                    new_names.add(name)
+            resolve_quote_customers_fn(connection, written, customer_mappings)
+        _normalize_quote_customer_links(
+            connection, imported_quotes=imported_quotes, renamed=renamed, new_names=new_names,
+        )
         for key, count in apply_deletions(connection, database_path, date_changes["deletions"] if date_changes else [],
                                           selected_deletions, permitted_deletions, actor).items():
             result[key]["deleted"] = count

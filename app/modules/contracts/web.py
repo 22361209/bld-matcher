@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 
-from flask import flash, jsonify, redirect, render_template, request, send_file, url_for
+from flask import abort, flash, jsonify, redirect, render_template, request, send_file, url_for
 
 from app.helpers import (
     all_recent_outputs,
@@ -12,7 +12,7 @@ from app.helpers import (
     user_output_dir,
     user_recent_outputs,
 )
-from app.security import actor_name, can, permission_required
+from app.security import actor_name, can, can_generate_contract_from_quote, permission_required
 
 from .factory import get_contract_service
 
@@ -49,6 +49,8 @@ def register(app) -> None:
     @app.get("/contracts/sales")
     @permission_required("view_contracts")
     def sales_contracts():
+        if request.args.get("source_quote_no") and not can_generate_contract_from_quote():
+            abort(403)
         try:
             return _render_contract_management("sales")
         except ValueError as exc:
@@ -108,6 +110,8 @@ def register(app) -> None:
     @app.post("/sales-contracts/generate")
     @permission_required("generate_contract")
     def generate_sales_contract():
+        if request.form.get("source_quote_no", "").strip() and not can_generate_contract_from_quote():
+            abort(403)
         try:
             output_path = get_contract_service().generate(
                 "sales",

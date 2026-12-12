@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import IO
 
 from ._date_changes import DateRange, Selection
+from ._authorization import SyncAccess
 
 from ._comparison import media_summary, normalized_incoming
 from ._database_apply import resolve_quote_customers
@@ -42,8 +43,10 @@ class BusinessSyncRepository:
         allow_costing: bool = False,
         allow_catalog_prices: bool = True,
         allow_drawings: bool = True,
+        access: SyncAccess | None = None,
     ) -> None:
         self.database_path = database_path
+        self.access = access
         self.development_file_dir = development_file_dir
         self.allow_development = allow_development
         self.allow_costing = allow_costing
@@ -66,6 +69,8 @@ class BusinessSyncRepository:
         include_material_drawings: bool = False,
         date_range: DateRange | None = None,
     ) -> Path:
+        if self.access is not None:
+            self.access.check(selected, self._requested_drawings(include_drawings, include_material_drawings))
         self._check_catalog_access("products" in selected, include_drawings)
         if "development" in selected and not self.allow_development:
             raise ValueError("没有开发资料及文件访问权限。")
@@ -101,11 +106,18 @@ class BusinessSyncRepository:
         if drawings and not self.allow_drawings:
             raise ValueError("没有产品图纸查看权限。")
 
-    def _read_for_import(self, snapshot: Path) -> tuple[dict[str, object], dict[str, list[dict[str, object]]]]:
+    @staticmethod
+    def _requested_drawings(products: bool, materials: bool) -> set[str]:
+        return {key for key, selected in (("drawings", products), ("material_drawings", materials)) if selected}
+
+    def _read_for_import(self, snapshot: Path, *, write: bool = False) -> tuple[dict[str, object], dict[str, list[dict[str, object]]]]:
         # The uploaded path may have changed since the preliminary route check.
         # Enforce the request's rights on the private, validated import snapshot.
         manifest, payload = self.read(snapshot)
         media = manifest.get("media")
+        if self.access is not None:
+            included = {key for key, selected in media.items() if selected is True} if isinstance(media, dict) else set()
+            self.access.check(payload, included, write=write)
         self._check_catalog_access("products" in payload, isinstance(media, dict) and media.get("drawings") is True)
         return manifest, payload
 
@@ -120,6 +132,7 @@ class BusinessSyncRepository:
             development_file_dir=self.development_file_dir,
             allow_development=self.allow_development,
             allow_costing=self.allow_costing,
+            access=self.access,
         )
 
     @staticmethod
@@ -154,6 +167,9 @@ class BusinessSyncRepository:
         selected_deletions: Selection | None = None,
         permitted_deletions: Collection[str] = (),
     ) -> dict[str, dict[str, int]]:
+        if self.access is not None:
+            self.access.check((), self._requested_drawings(include_drawings, include_material_drawings), write=True)
+            permitted_deletions = set(permitted_deletions).intersection(self.access.deletions())
         return apply_package(
             self.database_path,
             package_path,
@@ -168,7 +184,7 @@ class BusinessSyncRepository:
             deactivate_local_only=deactivate_local_only,
             selected_deletions=selected_deletions or {},
             permitted_deletions=permitted_deletions,
-            read_package_fn=self._read_for_import,
+            read_package_fn=lambda snapshot: self._read_for_import(snapshot, write=True),
             normalized_incoming_fn=self._normalized_incoming,
             media_copy_fn=self._copy_requested_media,
             media_restore_fn=self._restore_media,
@@ -177,6 +193,7 @@ class BusinessSyncRepository:
             development_file_dir=self.development_file_dir,
             allow_development=self.allow_development,
             allow_costing=self.allow_costing,
+            access=self.access,
         )
 
     def _copy_requested_media(

@@ -8,7 +8,7 @@ from flask import abort, flash, jsonify, redirect, render_template, request, sen
 from app.config import CATALOG_PATH, OUTPUT_DIR
 from app.helpers import all_recent_outputs, download_name, user_file_label, user_output_dir, user_recent_outputs
 from app.matcher import ProductCatalog, catalog_summary
-from app.modules.business_sync.access import can_access_package
+from app.modules.business_sync.access import SyncPermissionError, require_package_access
 from app.modules.inquiry.factory import get_inquiry_service
 from app.modules.products.factory import get_product_service
 from app.platform.retention import MATERIAL_OUTPUT_PATTERN
@@ -181,9 +181,9 @@ def register(app) -> None:
             abort(403)
         if filename.startswith("business-data-") and filename.endswith(".tar.gz"):
             try:
-                allowed = can_access_package(path)
+                require_package_access(path)
+            except SyncPermissionError as exc:
+                abort(403, description=str(exc))
             except ValueError:
                 abort(404)
-            if not allowed:
-                abort(403)
         return send_file(path, as_attachment=True)

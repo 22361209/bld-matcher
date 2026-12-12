@@ -837,90 +837,49 @@ class TestWebProductImportAndSync(WebAppTestBase):
             row = conn.execute("SELECT active FROM products WHERE bld_no = ?", ("SYNC-LOCAL-ONLY",)).fetchone()
         self.assertEqual(row["active"], 0)
 
-    def test_catalog_import_template_and_conflict_preview_require_explicit_update_choice(self):
-        from openpyxl import Workbook, load_workbook
-        from app.modules.products.persistence import upsert_product
+    def test_retired_catalog_import_cannot_publish_a_saved_preview_or_download_a_template(self):
+        from uuid import uuid4
+
+        from openpyxl import Workbook
+
+        from app.modules.products.factory import get_product_service
 
         self.login()
-        with self.web.connect(self.web.DB_PATH) as connection:
-            upsert_product(
-                connection,
-                {
-                    "bld_no": "WEB-CATALOG-CONFLICT",
-                    "series": "TOYOTA",
-                    "item": "Old item",
-                    "oe_no_1": "OLD-OE",
-                    "models": "CAMRY",
-                    "price_cny": "10",
-                    "product_status": "1 个球头",
-                },
-                actor="test",
-            )
-            upsert_product(
-                connection,
-                {
-                    "bld_no": "WEB-CATALOG-ITEM-CHOICE",
-                    "series": "TOYOTA",
-                    "item": "New item",
-                    "oe_no_1": "NEW-ITEM-OE",
-                    "models": "CAMRY",
-                    "price_cny": "10",
-                    "product_status": "1 个球头",
-                },
-                actor="test",
-            )
-        response = self.client.get("/catalog/template")
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.mimetype, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-        self.assertIn("filename*=UTF-8''", response.headers["Content-Disposition"])
-        template = load_workbook(io.BytesIO(response.data))
-        try:
-            sheet = template["产品目录"]
-            self.assertEqual(sheet.cell(1, 2).value, "SERIES")
-            self.assertEqual(sheet.cell(1, 7).value, "SERIES 6")
-            self.assertEqual(sheet.cell(1, 8).value, "ITEM")
-            self.assertEqual(len(sheet.data_validations.dataValidation), 7)
-        finally:
-            template.close()
-        response.close()
+        products = get_product_service()
+        original = products.save({
+            "bld_no": "WEB-CATALOG-CONFLICT", "series": "TOYOTA", "item": "Arm", "oe_no_1": "OLD-OE",
+            "models": "CAMRY", "price_cny": "10", "product_status": "1 个球头", "active": "1",
+        }, actor="007")
+        with self.client.session_transaction() as session:
+            folder = self.root / "uploads" / f"u{session['user_id']}-007"
+        folder.mkdir(parents=True, exist_ok=True)
+        preview_id = str(uuid4())
+        path = folder / f"catalog-preview-{preview_id}.xlsx"
         workbook = Workbook()
         sheet = workbook.active
         sheet.append(["BLD NO.", "SERIES", "ITEM", "OE NO.1", "Models", "产品状态", "导入单价"])
-        sheet.append(["WEB-CATALOG-CONFLICT", "TOYOTA", "New item", "NEW-OE", "CAMRY", "2 个球头", 88])
-        stream = io.BytesIO()
-        workbook.save(stream)
+        for code in [original.bld_no, "WEB-CATALOG-NEW"]:
+            sheet.append([code, "TOYOTA", "Arm", "NEW-OE", "CAMRY", "2 个球头", 88])
+        workbook.save(path)
         workbook.close()
-        stream.seek(0)
+        raw = path.read_bytes()
+        old = products.preview_catalog_import(path)
+        self.assertEqual((len(old.conflicts), len(old.new_rows)), (1, 1))
+        source = self.root / "data" / "catalog.xlsx"
+        baseline = source.read_bytes() if source.exists() else None
 
-        preview_response = self.client.post(
-            "/catalog",
-            data={"next": "products", "catalog": (stream, "catalog.xlsx")},
-            content_type="multipart/form-data",
-        )
-        html = preview_response.get_data(as_text=True)
-        self.assertEqual(preview_response.status_code, 200)
-        self.assertIn("确认产品目录导入", html)
-        self.assertIn("使用 Excel 更新", html)
-        self.assertIn('name="update_bld" value="WEB-CATALOG-CONFLICT"', html)
-        preview_id = re.search(r'name="preview_id" value="([^"]+)"', html).group(1)
-        digest = re.search(r'name="snapshot_digest" value="([^"]+)"', html).group(1)
-
-        kept = self.client.post(
-            "/catalog/confirm",
-            data={"preview_id": preview_id, "snapshot_digest": digest},
-            follow_redirects=False,
-        )
-        self.assertEqual(kept.status_code, 302)
-        with self.web.connect(self.web.DB_PATH) as connection:
-            product = connection.execute(
-                "SELECT item FROM products WHERE bld_no = ?",
-                ("WEB-CATALOG-CONFLICT",),
-            ).fetchone()
-            connection.execute("DELETE FROM products WHERE bld_no = ?", ("WEB-CATALOG-CONFLICT",))
-            connection.execute("DELETE FROM products WHERE bld_no = ?", ("WEB-CATALOG-ITEM-CHOICE",))
-            connection.commit()
-        self.assertEqual(product["item"], "Old item")
-        (self.root / "data" / "catalog.xlsx").unlink(missing_ok=True)
+        self.assertEqual(self.client.get("/catalog/template").status_code, 404)
+        anonymous = self.web.app.test_client()
+        self.assertEqual(anonymous.get("/static/catalog-import-template.xlsx").status_code, 404)
+        self.assertEqual(self.client.post("/catalog", data={"catalog": (io.BytesIO(raw), "catalog.xlsx")}).status_code, 404)
+        self.assertEqual(self.client.post("/catalog/confirm", data={
+            "preview_id": preview_id, "snapshot_digest": old.digest, "update_bld": original.bld_no,
+        }).status_code, 404)
+        self.assertEqual(products.get(original.id), original)
+        self.assertIsNone(products.find_by_bld("WEB-CATALOG-NEW", active_only=False))
+        self.assertEqual(source.read_bytes() if source.exists() else None, baseline)
+        self.assertEqual(path.read_bytes(), raw)
+        self.assertEqual(list(folder.glob("catalog-preview-*.xlsx")), [path])
 
     def test_catalog_import_recognizes_chinese_brand_number_header(self):
         from app.matcher import ProductCatalog

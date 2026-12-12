@@ -31,7 +31,21 @@ def _path_from_env(name: str, default: Path) -> Path:
     return Path(value).expanduser().resolve()
 
 
-_load_env_file(BASE_DIR / ".env")
+def _check_test_directories() -> None:
+    protected = [(BASE_DIR / folder).resolve() for folder in ("data", "uploads", "outputs")]
+    original = os.environ.get("BLD_TEST_PROTECTED_DATA_DIR")
+    if original:
+        protected.append(Path(original).expanduser().resolve())
+    for setting in ("BLD_DATA_DIR", "BLD_UPLOAD_DIR", "BLD_OUTPUT_DIR"):
+        directory = Path(os.environ.get(setting, "")).expanduser()
+        if not directory.is_absolute() or any(directory.resolve().is_relative_to(root) for root in protected):
+            raise RuntimeError(f"隔离测试必须为 {setting} 指定独立临时目录。")
+
+
+if os.environ.get("BLD_TEST_ISOLATION") == "1":
+    _check_test_directories()
+else:
+    _load_env_file(BASE_DIR / ".env")
 
 DATA_DIR = _path_from_env("BLD_DATA_DIR", BASE_DIR / "data")
 UPLOAD_DIR = _path_from_env("BLD_UPLOAD_DIR", BASE_DIR / "uploads")

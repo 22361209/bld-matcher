@@ -55,6 +55,7 @@
     {% endif %}
 
     <div class="data-table-scroll">
+      {% set show_history = can("view_price_history") %}
       <table class="data-table customer-directory-table">
         <thead>
           <tr>
@@ -62,9 +63,11 @@
             <th>状态</th>
             <th>负责人</th>
             <th>主要联系人</th>
-            <th>报价单数</th>
-            <th>报价产品</th>
-            <th>最近报价</th>
+            {% if show_history %}
+              <th>报价单数</th>
+              <th>报价产品</th>
+              <th>最近报价</th>
+            {% endif %}
             <th>模板与文件</th>
           </tr>
         </thead>
@@ -86,13 +89,15 @@
                   <span class="customer-muted">未登记</span>
                 {% endif %}
               </td>
-              <td><a href="{{ url_for('customer_detail', customer_id=customer.id, view='business') }}">{{ summary.quote_count }}</a></td>
-              <td>{{ summary.quoted_product_count }}</td>
-              <td>{{ summary.latest_quote_date or "暂无" }}</td>
+              {% if show_history %}
+                <td><a href="{{ url_for('customer_detail', customer_id=customer.id, view='business') }}">{{ summary.quote_count }}</a></td>
+                <td>{{ summary.quoted_product_count }}</td>
+                <td>{{ summary.latest_quote_date or "暂无" }}</td>
+              {% endif %}
               <td><a href="{{ url_for('customer_detail', customer_id=customer.id, view='documents') }}">{{ summary.file_count }}</a></td>
             </tr>
           {% else %}
-            <tr><td colspan="8">{{ "没有找到匹配客户。" if filters.q or filters.status else "暂无客户，请先新增。" }}</td></tr>
+            <tr><td colspan="{{ 8 if show_history else 5 }}">{{ "没有找到匹配客户。" if filters.q or filters.status else "暂无客户，请先新增。" }}</td></tr>
           {% endfor %}
         </tbody>
       </table>

@@ -124,6 +124,10 @@ class LegacyDevelopmentDeletionTest(WebAppTestBase):
     def test_worker_exit_before_or_after_commit_preserves_attachments(self):
         worker = """
 import os, sys
+from pathlib import Path
+from app.config import DB_PATH
+if DB_PATH.resolve() != Path(sys.argv[4]).resolve() or os.environ.get("BLD_TEST_ISOLATION") != "1":
+    raise RuntimeError("Worker must share the disposable development test database.")
 from app.modules.development.document_factory import get_development_document_service
 from app.modules.development.repository import SQLiteDevelopmentUnitOfWork
 original = SQLiteDevelopmentUnitOfWork.commit
@@ -140,7 +144,7 @@ get_development_document_service().delete_legacy_project(sys.argv[1], expected_v
                 project = self.legacy_project("QA crash " + phase)
                 identifier = project["id"]
                 revision = self.attach_drawing(project)
-                response = subprocess.run([sys.executable, "-c", worker, identifier, project["title"], phase],
+                response = subprocess.run([sys.executable, "-c", worker, identifier, project["title"], phase, str(self.web.DB_PATH)],
                                           timeout=15, check=False)
                 self.assertEqual(response.returncode, 79)
                 download = self.client.get(f"/development/{identifier}/documents/{revision['id']}/download")

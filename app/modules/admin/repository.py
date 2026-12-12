@@ -54,6 +54,10 @@ class SQLiteAdminRepository:
     def role(self, role_key: str) -> dict[str, object] | None:
         return _mapping(get_role(self.connection, role_key))
 
+    def begin_read(self) -> None:
+        if not self.connection.in_transaction:
+            self.connection.execute("BEGIN")
+
     def begin_write(self) -> None:
         if not self.connection.in_transaction:
             self.connection.execute("BEGIN IMMEDIATE")

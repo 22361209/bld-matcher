@@ -38,6 +38,7 @@ def register(app) -> None:
         session.clear()
         session.permanent = True
         session["user_id"] = int(str(user["id"]))
+        session["session_version"] = user["session_version"]
         flash("登录成功。", "success")
         preferred_page = (
             user.get("default_mobile_page")
@@ -100,11 +101,12 @@ def register(app) -> None:
                 raise ValueError("新密码不能为空。")
             if new_password != confirm_password:
                 raise ValueError("两次输入的新密码不一致。")
-            get_admin_service().change_password(
+            session["session_version"] = get_admin_service().change_password(
                 int(g.user["id"]),
                 old_password=request.form.get("old_password", ""),
                 new_password=new_password,
                 actor=actor_name(),
+                session_version=g.user["session_version"],
             )
         except ValueError as exc:
             flash(str(exc), "error")
@@ -113,5 +115,5 @@ def register(app) -> None:
             logger.exception("Password change failed")
             flash("密码修改失败，请稍后重试。", "error")
             return render_template("account_password.html"), 500
-        flash("密码已修改，下次登录请使用新密码。", "success")
+        flash("密码已修改，当前设备保持登录，其他设备需要重新登录。", "success")
         return redirect(url_for("change_password"))

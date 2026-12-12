@@ -14,12 +14,13 @@
       <form action="{{ url_for('save_user_route') }}" method="post" class="access-editor-form" data-submit-wait data-submit-wait-text="正在保存账号，请稍候..." data-submit-wait-button-text="保存中...">
         {{ csrf_field() }}
         <input type="hidden" name="id" value="{{ editing_user.id if editing_user else '' }}">
+        {% if is_editing_user %}<input type="hidden" name="revision" value="{{ editing_user.revision }}">{% endif %}
 
         <section class="access-editor-surface" aria-labelledby="account-editor-title">
           <div class="access-editor-toolbar">
             <div>
               <h2 id="account-editor-title">{{ "编辑账号" if is_editing_user else "新增账号" }}</h2>
-              <p>角色用于快速建号；个人权限例外在“账号”页管理。</p>
+              <p>在“账号”页管理个人权限。切换角色会保留个人设置，管理员转回普通角色后原设置重新生效。</p>
             </div>
             <div class="access-command-area">
               <div class="command-actions">

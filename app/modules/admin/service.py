@@ -4,6 +4,25 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Callable, Protocol
 
+from app.platform.record_revision import EditConflict, record_revision
+
+
+def _access_revision(record: Mapping[str, object]) -> str:
+    # Include the role baseline and personal overrides shown in the matrix.
+    # The session version changes when credentials are replaced.
+    fields = (
+        ("id", "username", "display_name", "active", "role", "role_name", "role_permissions",
+         "permission_overrides", "session_version", "updated_at")
+        if "id" in record
+        else ("role_key", "name", "description", "is_system", "permissions", "user_count", "updated_at")
+    )
+    return record_revision({field: record.get(field) for field in fields})
+
+
+def _require_revision(record: Mapping[str, object] | None, expected: object) -> None:
+    if not record or not expected or _access_revision(record) != expected:
+        raise EditConflict("账号、角色或权限已变更，或页面版本已失效。本次未保存，请刷新并核对最新设置。")
+
 
 class UpdateReader(Protocol):
     @property
@@ -65,18 +84,18 @@ class AdminService:
         editing_role_key: str = "",
     ) -> AccessPage:
         with self.unit_of_work_factory() as unit_of_work:
+            unit_of_work.repository.begin_read()
             users = unit_of_work.repository.users()
             roles = unit_of_work.repository.roles()
-            editing_user = (
-                unit_of_work.repository.user(editing_user_id)
-                if editing_user_id is not None
-                else None
-            )
-            editing_role = (
-                unit_of_work.repository.role(editing_role_key)
-                if editing_role_key
-                else None
-            )
+        editing_user = next((user for user in users if user["id"] == editing_user_id), None)
+        if editing_user is not None:
+            editing_user["revision"] = _access_revision(editing_user)
+        for user in users:
+            user.pop("password_hash", None)
+            user.pop("session_version", None)
+        for role in roles:
+            role["revision"] = _access_revision(role)
+        editing_role = next((role for role in roles if role["role_key"] == editing_role_key), None)
         non_system_role_keys = [
             str(role["role_key"])
             for role in roles
@@ -105,6 +124,9 @@ class AdminService:
     ) -> int:
         with self.unit_of_work_factory() as unit_of_work:
             unit_of_work.repository.begin_write()
+            if data.get("id"):
+                current = unit_of_work.repository.user(int(str(data["id"])))
+                _require_revision(current, data.get("revision"))
             user_id = unit_of_work.repository.save_user(
                 data,
                 actor=actor,
@@ -122,13 +144,17 @@ class AdminService:
     ) -> str:
         with self.unit_of_work_factory() as unit_of_work:
             unit_of_work.repository.begin_write()
+            role = str(data.get("role_key") or "").strip()
+            if role:
+                _require_revision(unit_of_work.repository.role(role), data.get("revision"))
             role_key = unit_of_work.repository.save_role(data, permissions, actor=actor)
             unit_of_work.commit()
         return role_key
 
-    def delete_role(self, role_key: str, *, actor: str) -> None:
+    def delete_role(self, role_key: str, *, actor: str, expected_revision: str) -> None:
         with self.unit_of_work_factory() as unit_of_work:
             unit_of_work.repository.begin_write()
+            _require_revision(unit_of_work.repository.role(role_key), expected_revision)
             unit_of_work.repository.delete_role(role_key, actor=actor)
             unit_of_work.commit()
 
@@ -139,16 +165,18 @@ class AdminService:
         old_password: str,
         new_password: str,
         actor: str,
-    ) -> None:
+        session_version: int,
+    ) -> int:
         with self.unit_of_work_factory() as unit_of_work:
             unit_of_work.repository.begin_write()
             user = unit_of_work.repository.user(user_id)
-            if not user:
-                raise ValueError("账号不存在。")
+            if not user or not user["active"] or user["session_version"] != session_version:
+                raise ValueError("账号状态已变化，请重新登录。")
             if not self.password_verifier(str(user.get("password_hash") or ""), old_password):
                 raise ValueError("原密码不正确。")
             unit_of_work.repository.change_password(user_id, new_password, actor=actor)
             unit_of_work.commit()
+            return session_version + 1
 
     def update_default_pages(
         self,
@@ -168,15 +196,21 @@ class AdminService:
             )
             unit_of_work.commit()
 
-    def update_user_overrides(self, user_id: int, overrides: object, *, actor: str) -> None:
+    def update_user_overrides(
+        self, user_id: int, overrides: object, *, actor: str, expected_revision: str
+    ) -> None:
         with self.unit_of_work_factory() as unit_of_work:
             unit_of_work.repository.begin_write()
+            _require_revision(unit_of_work.repository.user(user_id), expected_revision)
             unit_of_work.repository.update_user_overrides(user_id, overrides, actor=actor)
             unit_of_work.commit()
 
-    def update_role_permissions(self, role_key: str, permissions: Iterable[str], *, actor: str) -> None:
+    def update_role_permissions(
+        self, role_key: str, permissions: Iterable[str], *, actor: str, expected_revision: str
+    ) -> None:
         with self.unit_of_work_factory() as unit_of_work:
             unit_of_work.repository.begin_write()
+            _require_revision(unit_of_work.repository.role(role_key), expected_revision)
             unit_of_work.repository.update_role_permissions(role_key, permissions, actor=actor)
             unit_of_work.commit()
 

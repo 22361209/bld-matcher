@@ -58,6 +58,10 @@ def status(
     return "updated"
 
 
+def changes_customer_identity(local: sqlite3.Row | None, incoming: dict[str, object]) -> bool:
+    return local is not None and any(local[key] != incoming.get(key, local[key]) for key in ("name", "code"))
+
+
 def unresolved_customers(
     connection: sqlite3.Connection,
     payload: dict[str, list[dict[str, object]]],

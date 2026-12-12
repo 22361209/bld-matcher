@@ -54,3 +54,4 @@ ADR 用于记录难以撤销或会影响多个领域的决定。新增框架、�
 - [ADR 0053: 按日期导出业务变更包](0053-business-date-change-packages.md)
 
 - [ADR 0055 目录访问权限和报价处理规则](0055-catalog-access-and-quote-rules.md)
+- [ADR 0056 账号授权与网页登录有效期](0056-access-management-and-web-sessions.md)

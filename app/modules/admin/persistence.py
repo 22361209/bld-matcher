@@ -16,6 +16,7 @@ from app.platform.permissions import (
     ASSIGNABLE_PERMISSION_KEYS,
     effective_permissions,
 )
+from app.platform.record_revision import revision_time
 
 
 PASSWORD_HASH_METHOD = "pbkdf2:sha256"
@@ -217,7 +218,8 @@ def save_user(
     submitted_overrides = data.get("permission_overrides")
     normalized_overrides = _permission_overrides(submitted_overrides) if submitted_overrides is not None else None
     if role == ADMIN_ROLE_KEY:
-        normalized_overrides = {}
+        # Fixed full access ignores personal settings without destroying them.
+        normalized_overrides = None
     try:
         saved_user_id: int
         if user_id:
@@ -225,6 +227,9 @@ def save_user(
             before = get_user(connection, saved_user_id)
             if not before:
                 raise ValueError("用户不存在。")
+            timestamp = revision_time(str(before["updated_at"]))
+            if before["role"] == ADMIN_ROLE_KEY:
+                normalized_overrides = None
             is_self = actor_user_id is not None and saved_user_id == actor_user_id
             if is_self and not active:
                 raise ValueError("不能停用当前登录账号。")
@@ -245,6 +250,7 @@ def save_user(
                 "display_name": display_name,
                 "role": role,
                 "active": active,
+                "revoke_sessions": int(bool(password) or (bool(before["active"]) and not active)),
                 "updated_at": timestamp,
             }
             password_sql = ""
@@ -255,6 +261,7 @@ def save_user(
                 f"""
                 UPDATE users
                 SET username=:username, display_name=:display_name, role=:role, active=:active,
+                    session_version = session_version + :revoke_sessions,
                     updated_at=:updated_at {password_sql}
                 WHERE id=:id
                 """,
@@ -341,7 +348,7 @@ def change_password(
     if not user:
         raise ValueError("用户不存在。")
     connection.execute(
-        "UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?",
+        "UPDATE users SET password_hash = ?, updated_at = ?, session_version = session_version + 1 WHERE id = ?",
         (hash_password(password), now_text(), user_id),
     )
     log_event(
@@ -407,8 +414,10 @@ def update_user_overrides(
     user = get_user(connection, user_id)
     if not user:
         raise ValueError("用户不存在。")
-    normalized = {} if user["role"] == ADMIN_ROLE_KEY else _permission_overrides(overrides)
-    timestamp = now_text()
+    if user["role"] == ADMIN_ROLE_KEY:
+        raise ValueError("管理员固定拥有全部权限，保留的个人权限不可在任期内修改。")
+    normalized = _permission_overrides(overrides)
+    timestamp = revision_time(str(user["updated_at"]))
     connection.execute("DELETE FROM user_permission_overrides WHERE user_id = ?", (user_id,))
     connection.executemany(
         """
@@ -449,7 +458,7 @@ def update_role_permissions(
         raise ValueError("角色包含未知权限。")
     if permission_set - ASSIGNABLE_PERMISSION_KEYS:
         raise ValueError("账号与角色管理权限只能由管理员角色持有。")
-    timestamp = now_text()
+    timestamp = revision_time(str(role["updated_at"]))
     connection.execute("DELETE FROM role_permissions WHERE role_key = ?", (role_key,))
     connection.executemany(
         "INSERT INTO role_permissions (role_key, permission, created_at) VALUES (?, ?, ?)",
@@ -502,6 +511,7 @@ def save_role(
                 raise ValueError("角色不存在。")
             if bool(before["is_system"]):
                 raise ValueError("管理员角色是系统固定角色，不能修改。")
+            timestamp = revision_time(str(before["updated_at"]))
             connection.execute(
                 "UPDATE roles SET name = ?, description = ?, updated_at = ? WHERE role_key = ?",
                 (name, description, timestamp, role_key),

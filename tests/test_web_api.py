@@ -12,7 +12,7 @@ class TestWebApi(WebAppTestBase):
         from app.modules.products.persistence import upsert_product
         from openpyxl import load_workbook
 
-        token = self.create_internal_api_token()
+        token = self.create_internal_api_token(scopes=["inquiries:run"])
         with self.web.connect(self.web.DB_PATH) as conn:
             upsert_product(
                 conn,
@@ -77,7 +77,7 @@ class TestWebApi(WebAppTestBase):
     def test_internal_api_numbers_use_oe_suffix_variant_matching(self):
         from app.modules.products.persistence import upsert_product
 
-        token = self.create_internal_api_token()
+        token = self.create_internal_api_token(scopes=["inquiries:run"])
         with self.web.connect(self.web.DB_PATH) as conn:
             upsert_product(
                 conn,
@@ -109,7 +109,7 @@ class TestWebApi(WebAppTestBase):
         from app.modules.products.persistence import upsert_product
         from openpyxl import load_workbook
 
-        token = self.create_internal_api_token()
+        token = self.create_internal_api_token(scopes=["inquiries:run"])
         with self.web.connect(self.web.DB_PATH) as conn:
             upsert_product(
                 conn,
@@ -202,7 +202,7 @@ class TestWebApi(WebAppTestBase):
     def test_internal_api_numbers_use_psa_352x_dot_rule(self):
         from app.modules.products.persistence import upsert_product
 
-        token = self.create_internal_api_token()
+        token = self.create_internal_api_token(scopes=["inquiries:run"])
         with self.web.connect(self.web.DB_PATH) as conn:
             upsert_product(
                 conn,
@@ -244,7 +244,7 @@ class TestWebApi(WebAppTestBase):
         from app.modules.products.persistence import upsert_product
         from openpyxl import Workbook, load_workbook
 
-        token = self.create_internal_api_token()
+        token = self.create_internal_api_token(scopes=["inquiries:run"])
         with self.web.connect(self.web.DB_PATH) as conn:
             upsert_product(
                 conn,
@@ -348,7 +348,7 @@ class TestWebApi(WebAppTestBase):
         from app.modules.products.persistence import upsert_product
         from openpyxl import Workbook
 
-        token = self.create_internal_api_token()
+        token = self.create_internal_api_token(scopes=["inquiries:run"])
         with self.web.connect(self.web.DB_PATH) as conn:
             upsert_product(
                 conn,
@@ -437,7 +437,7 @@ class TestWebApi(WebAppTestBase):
                 },
                 actor="tester",
             )
-        token = self.create_internal_api_token()
+        token = self.create_internal_api_token(scopes=["inquiries:run"])
         response = self.client.post(
             "/api/internal/inquiry/analyze",
             json={"numbers": ["API-AUTH-OE"]},

@@ -114,6 +114,7 @@ class CustomerService:
         query: object = "",
         status: object = "",
         owner_usernames: Sequence[object] = (),
+        include_quote_stats: bool = True,
     ) -> list[CustomerSummary]:
         normalized_query = _bounded_filter_text(query, limit=200)
         normalized_status = _bounded_filter_text(status, limit=20).lower()
@@ -134,7 +135,10 @@ class CustomerService:
                 owner_usernames=normalized_owner_usernames,
             )
             contacts = repository.primary_contacts(connection, [customer.id for customer in customers])
-        stats = self.business_reader.quote_stats([(customer.id, customer.name) for customer in customers])
+        stats = (
+            self.business_reader.quote_stats([(customer.id, customer.name) for customer in customers])
+            if include_quote_stats else {}
+        )
         return [
             _customer_summary(customer, contacts.get(customer.id), stats.get(customer.id))
             for customer in customers
@@ -161,11 +165,17 @@ class CustomerService:
             raise CustomerValidationError("customer.not_found", "客户不存在。")
         return customer
 
-    def detail(self, customer_id: int, *, include_business: bool = True) -> CustomerDetail:
+    def detail(
+        self, customer_id: int, *, include_quote_stats: bool = True,
+        include_quote_history: bool = True, include_contracts: bool = True,
+    ) -> CustomerDetail:
         customer = self.get(customer_id)
         with self.connection_factory() as connection:
             contacts = repository.list_contacts(connection, customer_id)
-        stats = self.business_reader.quote_stats([(customer.id, customer.name)]).get(customer.id)
+        stats = (
+            self.business_reader.quote_stats([(customer.id, customer.name)]).get(customer.id)
+            if include_quote_stats else None
+        )
         primary = next((contact for contact in contacts if contact.is_primary), None)
         summary = _customer_summary(customer, primary, stats)
         return {
@@ -173,8 +183,8 @@ class CustomerService:
             "summary": summary,
             "contacts": contacts,
             "contacts_version": contacts_version(customer, contacts),
-            "quotes": self.business_reader.quote_history(customer.id, customer.name) if include_business else [],
-            "contracts": self.contract_reader.documents(customer.id, customer.name) if include_business else [],
+            "quotes": self.business_reader.quote_history(customer.id, customer.name) if include_quote_history else [],
+            "contracts": self.contract_reader.documents(customer.id, customer.name) if include_contracts else [],
         }
 
     def create(self, name: object, *, actor: str) -> Customer:

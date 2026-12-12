@@ -1,22 +1,13 @@
 from __future__ import annotations
 
-import gc
 import io
-import os
-import sys
-import tempfile
 import unittest
 from html.parser import HTMLParser
-from importlib.util import module_from_spec, spec_from_file_location
-from pathlib import Path
-from typing import Any, ClassVar
 
-from flask.testing import FlaskClient
 from openpyxl import load_workbook
 from werkzeug.datastructures import MultiDict
 
-
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
+from tests.web_app_test_base import WebAppTestBase
 
 
 class ExportFormParser(HTMLParser):
@@ -45,51 +36,7 @@ class ExportFormParser(HTMLParser):
             self._inside_export_form = False
 
 
-def load_isolated_web_module() -> Any:
-    module_name = "bld_matcher_catalog_export_form_test_web"
-    spec = spec_from_file_location(module_name, PROJECT_ROOT / "app.py")
-    assert spec and spec.loader
-    module = module_from_spec(spec)
-    sys.modules[module_name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-class ProductCatalogExportFormTest(unittest.TestCase):
-    temporary: ClassVar[tempfile.TemporaryDirectory[str]]
-    root: ClassVar[Path]
-    web: ClassVar[Any]
-    client: ClassVar[FlaskClient]
-
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.temporary = tempfile.TemporaryDirectory()
-        cls.root = Path(cls.temporary.name)
-        os.environ.update(
-            {
-                "SECRET_KEY": "catalog-export-form-test-secret",
-                "MAX_UPLOAD_MB": "20",
-                "PRODUCT_SYNC_MAX_UPLOAD_MB": "512",
-                "BLD_DATA_DIR": str(cls.root / "data"),
-                "BLD_UPLOAD_DIR": str(cls.root / "uploads"),
-                "BLD_OUTPUT_DIR": str(cls.root / "outputs"),
-                "DEFAULT_ADMIN_PASSWORD": "test-admin-pw",
-                "INTERNAL_API_TOKEN": "",
-            }
-        )
-        for module_name in [name for name in sys.modules if name == "app" or name.startswith("app.")]:
-            sys.modules.pop(module_name, None)
-        cls.web = load_isolated_web_module()
-        if not cls.web.DB_PATH.resolve().is_relative_to(cls.root.resolve()):
-            raise RuntimeError(f"Test database escaped the isolated root: {cls.web.DB_PATH}")
-        cls.web.app.config["TESTING"] = True
-        cls.client = cls.web.app.test_client()
-
-    @classmethod
-    def tearDownClass(cls) -> None:
-        gc.collect()
-        cls.temporary.cleanup()
-
+class ProductCatalogExportFormTest(WebAppTestBase):
     def test_rendered_export_form_submits_current_multiselect_filters(self) -> None:
         from app.modules.products.persistence import upsert_product
 

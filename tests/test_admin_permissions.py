@@ -113,16 +113,30 @@ class AdminPermissionTest(unittest.TestCase):
         return self.service.save_user(
             {
                 "id": user_id,
+                "revision": self._user_revision(user_id),
                 "username": username,
                 "display_name": username,
                 "password": "",
                 "role": role,
                 "active": active,
-                "permission_overrides": overrides if overrides is not None else {},
+                "permission_overrides": overrides,
             },
             actor="root-admin",
             actor_user_id=self.admin_id if actor_user_id is None else actor_user_id,
         )
+
+    def _user_revision(self, user_id: int) -> str:
+        user = self.service.access_page(editing_user_id=user_id).editing_user
+        assert user is not None
+        return str(user["revision"])
+
+    def _role_revision(self, role_key: str) -> str:
+        role = self.service.access_page(editing_role_key=role_key).editing_role
+        assert role is not None
+        return str(role["revision"])
+
+    def _delete_role(self, role_key: str) -> None:
+        self.service.delete_role(role_key, actor="root-admin", expected_revision=self._role_revision(role_key))
 
     def test_migration_preserves_legacy_roles_and_permissions(self) -> None:
         for role_key in ("editor", "user", "viewer"):
@@ -151,7 +165,9 @@ class AdminPermissionTest(unittest.TestCase):
         self.assertIn("046_cost_detail_permission", [identifier for identifier, _ in MIGRATIONS])
 
     def test_cost_details_migration_copies_existing_role_and_account_access_once(self) -> None:
-        self.service.update_role_permissions("editor", ["view_costs", "manage_costs"], actor="root-admin")
+        self.service.update_role_permissions(
+            "editor", ["view_costs", "manage_costs"], actor="root-admin", expected_revision=self._role_revision("editor")
+        )
         editor_id = self._save_user("cost-editor", "editor")
         denied_id = self._save_user("cost-denied", "editor", overrides={"view_costs": "deny"})
         allowed_id = self._save_user("cost-reader", "viewer", overrides={"view_costs": "allow"})
@@ -498,7 +514,7 @@ class AdminPermissionTest(unittest.TestCase):
         )
 
         self.service.save_role(
-            {"role_key": role_key, "name": "询价专员", "description": "询价与合同"},
+            {"role_key": role_key, "name": "询价专员", "description": "询价与合同", "revision": self._role_revision(role_key)},
             ["manage_aliases", "generate_contract"],
             actor="root-admin",
         )
@@ -510,7 +526,7 @@ class AdminPermissionTest(unittest.TestCase):
             {"generate_contract", "view_customer_prices"},
         )
         with self.assertRaisesRegex(ValueError, "仍有账号"):
-            self.service.delete_role(role_key, actor="root-admin")
+            self._delete_role(role_key)
 
         self._edit_user(
             user_id,
@@ -529,11 +545,31 @@ class AdminPermissionTest(unittest.TestCase):
             user["permission_overrides"],
             {"manage_aliases": "deny", "view_customer_prices": "allow"},
         )
-        self.service.delete_role(role_key, actor="root-admin")
+        self._delete_role(role_key)
         with connect(self.database_path) as connection:
             self.assertIsNone(
                 connection.execute("SELECT 1 FROM roles WHERE role_key = ?", (role_key,)).fetchone()
             )
+
+    def test_temporary_admin_preserves_personal_grants_and_denials(self) -> None:
+        overrides = {"view_product_drawings": "deny", "view_logs": "allow"}
+        user_id = self._save_user("temporary-admin", "viewer", overrides=overrides)
+        self._edit_user(user_id, "temporary-admin", ADMIN_ROLE_KEY)
+        self._edit_user(user_id, "temporary-admin", ADMIN_ROLE_KEY)
+        admin = self.service.user(user_id)
+        assert admin is not None
+        self.assertEqual(set(admin["permissions"]), ALL_PERMISSION_KEYS)
+        self.assertEqual(admin["permission_overrides"], overrides)
+        with self.assertRaisesRegex(ValueError, "管理员固定"):
+            self.service.update_user_overrides(
+                user_id, {}, actor="root-admin", expected_revision=self._user_revision(user_id)
+            )
+        self._edit_user(user_id, "temporary-admin", "viewer")
+        restored = self.service.user(user_id)
+        assert restored is not None
+        self.assertEqual(restored["permission_overrides"], overrides)
+        self.assertIn("view_logs", restored["permissions"])
+        self.assertNotIn("view_product_drawings", restored["permissions"])
 
     def test_fixed_admin_and_last_admin_guards_cannot_be_bypassed(self) -> None:
         with self.assertRaisesRegex(ValueError, "不能停用当前"):
@@ -554,12 +590,13 @@ class AdminPermissionTest(unittest.TestCase):
             )
         with self.assertRaisesRegex(ValueError, "系统固定"):
             self.service.save_role(
-                {"role_key": ADMIN_ROLE_KEY, "name": "新管理员", "description": ""},
+                {"role_key": ADMIN_ROLE_KEY, "name": "新管理员", "description": "",
+                 "revision": self._role_revision(ADMIN_ROLE_KEY)},
                 [],
                 actor="root-admin",
             )
         with self.assertRaisesRegex(ValueError, "系统固定"):
-            self.service.delete_role(ADMIN_ROLE_KEY, actor="root-admin")
+            self._delete_role(ADMIN_ROLE_KEY)
         with self.assertRaisesRegex(ValueError, "只能由管理员"):
             self.service.save_role(
                 {"name": "越权角色", "description": ""},
@@ -619,7 +656,7 @@ class AdminPermissionTest(unittest.TestCase):
 
     def test_new_account_never_defaults_to_admin_without_non_system_roles(self) -> None:
         for role_key in ("editor", "user", "viewer"):
-            self.service.delete_role(role_key, actor="root-admin")
+            self._delete_role(role_key)
 
         page = self.service.access_page()
 

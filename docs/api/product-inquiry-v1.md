@@ -2,6 +2,8 @@
 
 本合同供 OpenClaw、Hermes、WorkBuddy、MCP 适配器和内部脚本使用。所有请求使用管理员生成的 Bearer API Key；完整机器合同以 `GET /api/v1/openapi.json` 和 `contracts/openapi-v1.json` 为准。
 
+新 Key 默认只勾选 `api:read`，可查看 API 基本信息与接口文档。管理员按需勾选业务权限。已有 Key 和兼容令牌继续沿用原授权。
+
 ## Product Search
 
 ```http
@@ -9,7 +11,7 @@ GET /api/v1/products/search?oe=55270-2Z000&status=active&limit=50&offset=0
 Authorization: Bearer <key>
 ```
 
-Scope：`products:read`。
+查询产品需要 `products:read`，响应包含目录含税单价 `price_cny`。修改含税单价需另行授权 `products:write`。
 
 可用查询参数：
 
@@ -75,7 +77,7 @@ Content-Type: application/json
 }
 ```
 
-Scope：`inquiries:run`。也可以使用 `text` 传入逗号、分号、斜杠、换行或空格分隔的号码。`numbers` 与 `text` 至少有一项。
+运行询价需要 `inquiries:run`，该权限包括含税、未税和美金价模式。也可以使用 `text` 传入逗号、分号、斜杠、换行或空格分隔的号码。`numbers` 与 `text` 至少有一项。
 
 价格模式：
 

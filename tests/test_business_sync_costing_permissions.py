@@ -13,6 +13,7 @@ class CostSyncPermissionTest(WebAppTestBase):
 
         admin = get_admin_service()
         permissions = {"sync_product_data": "allow", "generate_match": "allow",
+                       "view_customers": "allow",
                        "view_costs": "allow", "view_cost_list_full": "allow", "view_cost_details": "allow", "manage_costs": "deny"}
         user_id = admin.save_user({
             "username": "qa-cost-sync", "password": "fixture-password", "display_name": "测试同步员",
@@ -44,7 +45,11 @@ class CostSyncPermissionTest(WebAppTestBase):
         self.assertEqual(client.post("/business-data-sync/apply", data=form).status_code, 403)
 
         for revoked in ("view_cost_details", "view_cost_list_full", "view_costs"):
-            admin.update_user_overrides(user_id, {**permissions, revoked: "deny", "manage_costs": "allow"}, actor="007")
+            user = admin.access_page(editing_user_id=user_id).editing_user
+            admin.update_user_overrides(
+                user_id, {**permissions, revoked: "deny", "manage_costs": "allow"},
+                actor="007", expected_revision=user["revision"],
+            )
             self.assertNotIn('value="costing"', client.get("/business-data-sync").get_data(as_text=True))
             self.assertEqual(client.post("/business-data-sync/export", data={"dataset": "costing"}).status_code, 403)
             self.assertEqual(preview().status_code, 403)

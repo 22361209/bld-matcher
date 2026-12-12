@@ -123,7 +123,7 @@ class InquiryService:
     def _catalog(self):
         catalog = self.catalog_port.catalog()
         if catalog is None:
-            raise CatalogUnavailableError("请先导入产品目录。")
+            raise CatalogUnavailableError("产品目录暂无可用型号，请先维护产品或通过业务数据同步更新目录。")
         return catalog
 
     def run_numbers(

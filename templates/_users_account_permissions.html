@@ -37,17 +37,24 @@
       <form action="{{ url_for('save_user_permissions_route', user_id=editing_user.id) }}" method="post" class="access-editor-form" data-user-access-form data-system-role="{{ 1 if selected_role.is_system else 0 }}" data-submit-wait data-submit-wait-text="正在保存账号权限，请稍候..." data-submit-wait-button-text="保存中...">
         {{ csrf_field() }}
         <input type="hidden" name="permission_selection_present" value="1">
+        <input type="hidden" name="revision" value="{{ editing_user.revision }}">
 
         <section class="access-editor-surface" aria-labelledby="account-editor-title">
           <div class="access-editor-toolbar">
             <div>
               <h2 id="account-editor-title">{{ editing_user.username }}{% if editing_user.display_name %}（{{ editing_user.display_name }}）{% endif %}</h2>
-              <p>角色 {{ selected_role.name }} 的权限作为基线，个人权限只处理例外。</p>
+              {% if selected_role.is_system %}
+                <p>管理员固定拥有全部权限。已保留 {{ editing_user.permission_overrides | length }} 项个人设置，转回普通角色后重新生效。</p>
+              {% else %}
+                <p>角色 {{ selected_role.name }} 的权限作为基线，个人权限只处理例外。</p>
+              {% endif %}
             </div>
             <div class="access-command-area">
               <div class="command-actions">
-                <button class="linear-button primary" type="submit">保存权限</button>
-                <button class="linear-button subtle" type="button" data-reset-permission-overrides hidden>全部跟随角色</button>
+                {% if not selected_role.is_system %}
+                  <button class="linear-button primary" type="submit">保存权限</button>
+                  <button class="linear-button subtle" type="button" data-reset-permission-overrides hidden>全部跟随角色</button>
+                {% endif %}
               </div>
               <p class="submit-wait-message" data-submit-wait-message aria-live="polite"></p>
             </div>
@@ -55,7 +62,7 @@
 
           <div class="access-effective-summary" data-permission-summary aria-live="polite">
             <span>当前角色 <strong data-role-summary>{{ selected_role.name }}</strong></span>
-            <span>个性覆盖 <strong data-override-count>{{ editing_user.permission_overrides | length }}</strong> 项</span>
+            <span>个性覆盖 <strong data-override-count>{{ 0 if selected_role.is_system else editing_user.permission_overrides | length }}</strong> 项</span>
             <span>最终允许 <strong data-allow-count>—</strong> 项</span>
             <span>最终禁止 <strong data-deny-count>—</strong> 项</span>
           </div>

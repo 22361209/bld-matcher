@@ -19,6 +19,8 @@ def _route_document() -> dict[str, object]:
     with tempfile.TemporaryDirectory(prefix="bld-route-contract-") as temporary_dir:
         root = Path(temporary_dir)
         environment = {
+            "BLD_TEST_ISOLATION": "1",
+            "DEFAULT_ADMIN_USERNAME": "007",
             "SECRET_KEY": "route-contract-secret",
             "DEFAULT_ADMIN_PASSWORD": "route-contract-admin",
             "BLD_DATA_DIR": str(root / "data"),

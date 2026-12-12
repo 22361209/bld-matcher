@@ -75,7 +75,10 @@ class CatalogPriceWebTests(WebAppTestBase):
         self.client.post("/login", data={"username": username, "password": "fixture-price-password"})
 
     def change(self, **overrides):
-        self.admin.update_user_overrides(self.user_id, {**self.baseline, **overrides}, actor="007")
+        user = self.admin.access_page(editing_user_id=self.user_id).editing_user
+        self.admin.update_user_overrides(
+            self.user_id, {**self.baseline, **overrides}, actor="007", expected_revision=user["revision"]
+        )
 
     def posted_result(self):
         response = self.client.post("/match", data={"quick_oe": "CAT-X-99\nK9845LA"})
@@ -115,7 +118,7 @@ class CatalogPriceWebTests(WebAppTestBase):
         self.assertIn("data-quotes-url=", shown)
         self.assertNotIn("data-set-catalog-price", shown)
 
-    def test_read_only_form_and_catalog_import_preserve_price(self):
+    def test_read_only_form_preserves_price_and_brand_permission_does_not_enable_import(self):
         self.change(view_catalog_prices="allow")
         html = self.client.get(f"/products/{self.product.id}/edit").get_data(as_text=True)
         self.assertIn("673.41", html)
@@ -135,15 +138,16 @@ class CatalogPriceWebTests(WebAppTestBase):
         book.save(stream)
         book.close()
         stream.seek(0)
-        preview = self.client.post("/catalog", data={"catalog": (stream, "catalog.xlsx")}).get_data(as_text=True)
-        self.assertIn("忽略单价列", preview)
-        self.assertNotIn("673.41", preview)
-        self.assertNotIn("343.76", preview)
-        data = {key: re.search(f'name="{key}" value="([^"]+)"', preview)[1] for key in ("preview_id", "snapshot_digest")}
-        self.assertEqual(self.client.post("/catalog/confirm", data={**data, "update_bld": self.code}).status_code, 302)
+        self.assertIn("检查品牌规范", self.client.get("/products").text)
+        self.assertEqual(self.client.get("/catalog/template").status_code, 404)
+        preview = self.client.post("/catalog", data={"catalog": (stream, "catalog.xlsx")})
+        self.assertEqual(preview.status_code, 404)
+        self.assertNotIn("673.41", preview.text)
+        self.assertNotIn("343.76", preview.text)
+        self.assertEqual(self.client.post("/catalog/confirm", data={"update_bld": self.code}).status_code, 404)
         self.assertEqual(self.products.get(self.product.id).price_cny, 673.41)
-        self.assertEqual(self.products.get(self.product.id).oe_no_1, "OE-NEW")
-        self.assertIsNone(self.products.find_by_bld("K9845NC").price_cny)
+        self.assertEqual(self.products.get(self.product.id).oe_no_1, "CAT-X-99")
+        self.assertIsNone(self.products.find_by_bld("K9845NC", active_only=False))
         self.change(edit_catalog_prices="allow")
         self.assertEqual(self.client.post("/products/save", data={**form, "price_cny": "99.02", "revision": self.product_revision(self.code)}, headers=self.headers).status_code, 200)
         self.assertEqual(self.products.get(self.product.id).price_cny, 99.02)
