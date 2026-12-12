@@ -9,6 +9,7 @@ from typing import TypeAlias
 from openpyxl import load_workbook
 import xlrd
 
+from app.platform.excel_cells import identifier_value, xls_number_format
 from ..domain import InquiryValidationError
 from .reader import _column_label, has_source_value
 from .header_rows import detect_header
@@ -77,11 +78,13 @@ def _workbook_preview(
 
 
 def _xls_rows(sheet, start: int, end: int | None):
-    return (sheet.row_values(i) for i in range(start - 1, min(end or sheet.nrows, sheet.nrows)))
+    for i in range(start - 1, min(end or sheet.nrows, sheet.nrows)):
+        yield [identifier_value(cell.value, xls_number_format(sheet, cell), strict=False) for cell in sheet.row(i)]
 
 
 def _xlsx_rows(sheet, start: int, end: int | None):
-    return sheet.iter_rows(min_row=start, max_row=end, values_only=True)
+    for row in sheet.iter_rows(min_row=start, max_row=end):
+        yield tuple(identifier_value(cell.value, cell.number_format, strict=False) for cell in row)
 
 
 def _range_payload(rows: Iterable[Sequence], sheet_number: int, start: int) -> dict:
@@ -142,9 +145,7 @@ def preview_inquiry_columns(
             sheets = [(item.name, partial(_xls_rows, item)) for item in book.sheets()]
             return _workbook_preview(sheets, max_rows, header_rows or {}, match_columns)
         cols = min(sheet.ncols, max_cols)
-        rows = []
-        for row_index in range(min(sheet.nrows, max_rows)):
-            rows.append([sheet.cell_value(row_index, col_index) for col_index in range(cols)])
+        rows = [row[:cols] for row in _xls_rows(sheet, 1, max_rows)]
         return {
             "sheet": sheet.name,
             "columns": [{"index": i, "label": _column_label(i)} for i in range(cols)],
@@ -161,7 +162,7 @@ def preview_inquiry_columns(
             sheets = [(item.title, partial(_xlsx_rows, item)) for item in workbook.worksheets]
             return _workbook_preview(sheets, max_rows, header_rows or {}, match_columns)
         rows = []
-        for values in sheet.iter_rows(min_row=1, max_row=max_rows, values_only=True):
+        for values in _xlsx_rows(sheet, 1, max_rows):
             rows.append(list(values[:max_cols]))
         cols = min(max((len(row) for row in rows), default=0), max_cols)
         rows = [row + [None] * (cols - len(row)) for row in rows]

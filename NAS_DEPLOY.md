@@ -178,6 +178,8 @@ sudo -n /usr/local/sbin/rebuild-bld-matcher status
 非空 WAL 必须连同现有共享内存被正常读取，不能按裸文件复制。
 输出 JSON 中 `/backups/<目录>` 对应 NAS 的 `/volume1/docker/bld-matcher-backups/<目录>`。
 备份失败会保留 `INCOMPLETE.json`，服务保持停止。成功后才执行 `rebuild`，并照常核对健康与业务探针。
+
+更新 Git 工作树不会更新独立安装的备份程序。启用零字节库、业务表及外键校验时，由管理员核对已验证提交，按上面的安装步骤更新 `/usr/local/libexec/bld-matcher/backup_local_runtime.py` 后再执行备份。出现 `snapshot-schema` 或 `snapshot-references` 时，保留失败证据并核对数据库，解决问题后重新备份。
 备份、重建与快速更新共用发布锁；异常中断遗留锁时先核实没有发布进程，再由管理员处理。
 
 本机：

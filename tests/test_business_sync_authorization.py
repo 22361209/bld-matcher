@@ -116,7 +116,8 @@ class BusinessSyncAuthorizationTests(WebAppTestBase):
         self.authorize("view_customers", "add_customers")
         self.apply(html)
         with connect(self.source) as db:
-            db.execute("UPDATE customers SET code='ABC' WHERE sync_id='identity-one'")
+            db.execute("""UPDATE customers SET code='ABC', updated_at=datetime(updated_at,'+1 second')
+                          WHERE sync_id='identity-one'""")
         package = self.package("customers", dated=True)
         self.authorize("view_customers", "edit_customers")
         self.assertIn("变更客户名称与编号", self.preview(package))
@@ -226,7 +227,8 @@ class BusinessSyncAuthorizationTests(WebAppTestBase):
             row = db.execute("SELECT customer_id, version FROM quote_records WHERE sync_id='rename-quote'").fetchone()
             self.assertEqual(tuple(row), (None, 1))
         with connect(self.source) as db:
-            db.execute("UPDATE customers SET name='New Name' WHERE sync_id='rename-one'")
+            db.execute("""UPDATE customers SET name='New Name', updated_at=datetime(updated_at,'+1 second')
+                          WHERE sync_id='rename-one'""")
         self.authorize("view_customers", "edit_customers", "change_customer_identity")
         self.apply(self.preview(self.package("customers")))
         with connect(self.web.DB_PATH) as db:
@@ -296,3 +298,29 @@ class BusinessSyncAuthorizationTests(WebAppTestBase):
                                 JOIN quote_records q ON c.id=q.customer_id
                                 WHERE q.sync_id='for-conflicting-customer'""").fetchone()
             self.assertEqual(tuple(row), ("Local Identity", "Local Identity"))
+
+    def test_homonym_mapping_is_explicit_and_rechecks_quote_permissions(self):
+        with connect(self.web.DB_PATH) as db:
+            self.customer(db, "Known Owner", "owner-one")
+            self.customer(db, "Other Owner", "owner-two")
+        with connect(self.source) as db:
+            self.customer(db, "Other Owner", "owner-one")
+            self.quote(db, "Other Owner", "for-homonym")
+        package = self.package("customers", "quotes")
+        rights = ("view_customers", "view_customer_prices", "add_customer_prices")
+        self.authorize(*rights)
+        html = self.preview(package)
+        self.assertIn("同名客户的同步标识不同", html)
+        self.assertIn('name="customer_mapping_target" required', html)
+        self.assertIn("映射到：Known Owner", html)
+        self.assertNotIn("映射到：Other Owner", html)
+        mapping = dict(customer_mapping_name="Other Owner", customer_mapping_target="Known Owner")
+        for denied in rights:
+            self.authorize(*[right for right in rights if right != denied], deny=(denied,))
+            self.apply(html, status=403, **mapping)
+        self.authorize(*rights)
+        self.apply(html, **mapping)
+        with connect(self.web.DB_PATH) as db:
+            row = db.execute("""SELECT c.sync_id, q.customer_name FROM quote_records q
+                                JOIN customers c ON c.id=q.customer_id WHERE q.sync_id='for-homonym'""").fetchone()
+            self.assertEqual(tuple(row), ("owner-one", "Known Owner"))

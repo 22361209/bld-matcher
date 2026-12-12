@@ -461,7 +461,7 @@ class CustomerProductRouteTest(unittest.TestCase):
             catalog=CatalogProductInfo(bld_no="K8053", item_name="支架总成", has_drawing=True),
         )
         service = SimpleNamespace(
-            list_for_customer=lambda customer_id: [product],
+            get_with_catalog=lambda customer_id, product_id: product,
             kinds=lambda: CUSTOMER_DRAWING_KINDS,
         )
         with patch.object(products_web, "get_customer_product_service", return_value=service):
@@ -488,7 +488,7 @@ class CustomerProductRouteTest(unittest.TestCase):
     def test_versions_json_empty_slot(self) -> None:
         app = self._route_app({"view_customers"})
         service = SimpleNamespace(
-            list_for_customer=lambda customer_id: [_product()],
+            get_with_catalog=lambda customer_id, product_id: _product(),
             kinds=lambda: CUSTOMER_DRAWING_KINDS,
         )
         with patch.object(products_web, "get_customer_product_service", return_value=service):
@@ -502,7 +502,10 @@ class CustomerProductRouteTest(unittest.TestCase):
 
     def test_versions_json_unknown_product_returns_404(self) -> None:
         app = self._route_app({"view_customers"})
-        service = SimpleNamespace(list_for_customer=lambda customer_id: [], kinds=lambda: CUSTOMER_DRAWING_KINDS)
+        def missing(customer_id, product_id):
+            raise CustomerProductValidationError("customer_product.not_found", "客户商品不存在。")
+
+        service = SimpleNamespace(get_with_catalog=missing, kinds=lambda: CUSTOMER_DRAWING_KINDS)
         with patch.object(products_web, "get_customer_product_service", return_value=service):
             response = app.test_client().get("/customers/1/products/99/drawings/bld/versions.json")
         self.assertEqual(response.status_code, 404)

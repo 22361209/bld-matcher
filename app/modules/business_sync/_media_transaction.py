@@ -50,6 +50,13 @@ def normalized_media_target(relative: Path) -> str:
     return unicodedata.normalize("NFC", relative.as_posix()).casefold()
 
 
+def media_copy_path(key: str, relative: Path) -> Path:
+    # Early product packages put PDFs at the top level. Only pdf/ is the active fallback.
+    if key == "drawings" and relative.parent == Path("."):
+        return Path("pdf") / relative
+    return relative
+
+
 def existing_media_targets(destination: Path, key: str) -> dict[str, Path]:
     if not destination.exists():
         return {}
@@ -128,7 +135,8 @@ def archive_media_state(manifest: dict[str, object], destinations: dict[str, Pat
     state = {}
     for key, destination in destinations.items():
         existing = existing_media_targets(destination, key)
-        targets = [existing.get(normalized_media_target(path), path) for path in manifest.media_paths[key]]
+        paths = (media_copy_path(key, entry) for entry in manifest.media_paths[key])
+        targets = [existing.get(normalized_media_target(path), path) for path in paths]
         state[key] = media_digests(destination, targets)
     return state
 
@@ -182,7 +190,7 @@ def _copy_media_members(
     for member in members:
         if not member.isfile() or not member.name.startswith(prefix):
             continue
-        relative = media_relative_path(member.name, key)
+        relative = media_copy_path(key, media_relative_path(member.name, key))
         normalized_target = normalized_media_target(relative)
         target_relative = existing_targets.get(normalized_target, relative)
         target = safe_media_target(destination, target_relative)

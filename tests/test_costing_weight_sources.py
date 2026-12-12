@@ -8,6 +8,7 @@ import unittest
 from app.modules.costing.business_sync import validate_costing
 from app.modules.costing.domain import CostingValidationError, calculate_cost
 from app.modules.costing.grid import EMPTY_FILTER_VALUE
+from app.modules.costing.pair_catalog import CostingPairCatalog
 from app.modules.costing.repository import initialize_costing_database
 from app.modules.costing.service import CostingService
 from app.modules.costing.transfer_service import CostingTransferService, snapshot_digest
@@ -206,6 +207,38 @@ class CostingWeightSourceTest(unittest.TestCase):
         left = self.service.get(left["id"])
         self.update(left, items=[dict(left["items"][0], product_code="KE7001", weight_source=tube("KE7001", "0.5"))])
         self.assertEqual(self.service.get(right_id)["items"][0]["weight"], "0.75")
+
+    def test_handed_mirror_requires_new_catalog_weight_but_keeps_manual_weight(self):
+        def tube(side, weight):
+            code = "KE7001" + side
+            return stamp(kind="tube", product_code=code, source_id=code, gross_weight=weight,
+                         net_weight=None, scrap_weight=None, pieces=None)
+
+        row = dict(name="焊接管", product_code="KE7001L", mode="weight", unit_price="10",
+                   weight_source=tube("L", "0.5"))
+        left = self.service.create(sheet(create_pair=True, items=[row]), actor="qa")
+        right = self.service.get(left["pair"]["peer_id"])
+        self.assertTrue(left["peer_missing_weight"])
+        self.assertEqual((left["calculated_cost"], left["minimum_tax_price"]), ("5", "6.88"))
+        self.assertEqual((right["status"], right["calculated_cost"], right["minimum_tax_price"]), ("draft", None, None))
+        peer = right["items"][0]
+        self.assertEqual((peer["product_code"], peer["weight"], peer["weight_source"]), ("KE7001R", None, None))
+        right = self.update(right, items=[dict(peer, weight_source=tube("R", "1.5"))])
+        self.assertEqual((right["calculated_cost"], right["minimum_tax_price"]), ("15", "20.63"))
+        left = self.service.get(left["id"])
+        manual = dict(row, weight_source=None, weight="0.7")
+        left = self.update(left, items=[*left["items"], manual, row])
+        right = self.service.get(right["id"])
+        self.assertTrue(left["peer_missing_weight"])
+        self.assertEqual([r["weight"] for r in right["items"]], ["1.5", "0.7", None])
+        self.assertIsNone(right["minimum_tax_price"])
+        old = self.service.create(sheet(code="QA2000LB", items=[row], approved_cost="5",
+                                        suggested_tax_price_override="8"), actor="qa")
+        self.assertEqual(CostingPairCatalog(self.service).mirror_with_review([old], actor="qa"), (1, ["QA2000RB"]))
+        left = self.service.get(old["id"])
+        self.assertEqual((left["approved_cost"], left["suggested_tax_price_override"]), ("5", "8"))
+        right = self.service.get(left["pair"]["peer_id"])
+        self.assertEqual((right["approved_cost"], right["minimum_tax_price"], right["suggested_tax_price"]), (None, None, None))
 
     def test_sync_preserves_sources_and_rejects_inconsistent_new_financial_fields(self):
         r = self.service.create(sheet(create_pair=True), actor="qa")

@@ -78,7 +78,7 @@ def _new_record(code: str, kind: str, sheet: str, filename: str, digest: str) ->
 
 def _record_identity(record: dict, values: WorkbookValues, sheet: str, row: int) -> None:
     for field, column in (("brand", "B"), ("models", "C")):
-        value = text(values.cell(sheet, f"{column}{row}"))
+        value = values.display_text(sheet, f"{column}{row}")
         if value and not record[field]:
             record[field] = value
         elif value and value != record[field]:
@@ -119,7 +119,7 @@ def parse_cost_workbook(path: Path) -> dict:
             record = grouped.setdefault(code, _new_record(code, kind, sheet, path.name, digest))
             _record_identity(record, values, sheet, row)
             raw_amount = values.cell(sheet, f"{amount_column}{row}")
-            label = text(values.cell(sheet, f"E{row}"))
+            label = values.display_text(sheet, f"E{row}")
             is_subtotal = bool(re.fullmatch(
                 rf"=\s*(?:SUBTOTAL\(\s*(?:9|109)\s*,|SUM\()\s*\$?{amount_column}\$?\d+\s*:\s*\$?{amount_column}\$?\d+\s*\)",
                 text(raw_amount), re.IGNORECASE,

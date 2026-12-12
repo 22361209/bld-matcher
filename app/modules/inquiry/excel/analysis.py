@@ -43,21 +43,6 @@ def option_payload(row: dict) -> dict:
     }
 
 
-def _conflict_option_payloads(match) -> list[dict]:
-    if match.candidate_rows:
-        return [option_payload(row) for row in match.candidate_rows]
-    return [
-        {
-            "bld_no": part.strip(),
-            "product_status": "",
-            "price_cny": None,
-            **{field: "" for field in PRODUCT_IMAGE_FIELDS},
-        }
-        for part in match.bld_no.split(" / ")
-        if normalize_code(part)
-    ]
-
-
 def annotate_row_summary_with_match_columns(
     row_summary: dict,
     match_values: list[tuple[str, object]],
@@ -98,7 +83,7 @@ def summary_row(
     price_cny = None
     product_status = ""
     image_fields = {field: "" for field in PRODUCT_IMAGE_FIELDS}
-    is_conflict = bool(match and " / " in (match.bld_no or ""))
+    is_conflict = bool(match and match.candidate_rows)
     if match and not is_conflict:
         price_cny = numeric_price(match.row.get("price_cny"))
         product_status = str(match.row.get("product_status") or "").strip()
@@ -114,7 +99,7 @@ def summary_row(
             notes = [f"命中号码：{', '.join(match.matched_codes)}"]
             if match.unmatched_codes:
                 notes.append(f"未命中号码：{', '.join(match.unmatched_codes)}")
-            if " / " in match.bld_no:
+            if is_conflict:
                 notes.append(f"命中 BLD：{match.bld_no}")
             match_note = "；".join(notes)
         elif not match:
@@ -135,7 +120,7 @@ def summary_row(
         "matched_oe_codes": [],
         "unmatched_oe_codes": [],
         "adjustment_allowed": bool(match and not is_conflict),
-        "conflict_candidates": _conflict_option_payloads(match) if is_conflict else [],
+        "conflict_candidates": [option_payload(row) for row in match.candidate_rows] if is_conflict else [],
         "variant_options": (
             [option_payload(row) for row in variant_option_rows]
             if match and not is_conflict and variant_option_rows
@@ -294,14 +279,15 @@ def analyze_xlsx_with_bld(
                     unnamed_match_column=manual_match_columns[0] if unnamed_match else None,
                 )
             first_data_row = header_row + 1
-            inputs = set(selected_match_columns).union(columns.values())
+            identifiers = set(selected_match_columns)
             if customer_code_column is not None:
-                inputs.add(customer_code_column + 1)
+                identifiers.add(customer_code_column + 1)
+            inputs = identifiers.union(columns.values())
             layout = SheetLayout(
                 sheet_number, first_data_row, columns, selected_match_columns, skip_headers=override != 0,
             )
             first_result = len(summary["rows"])
-            with closing(cached_xlsx_rows(inquiry_path, sheet, first_data_row, inputs)) as rows:
+            with closing(cached_xlsx_rows(inquiry_path, sheet, first_data_row, inputs, identifiers=identifiers)) as rows:
                 consumed_adjustment_keys.update(_append_rows(
                     summary, catalog, rows, layout, price_mode=price_mode, customer_code_column=customer_code_column,
                     adjustments=adjustments, source=source,

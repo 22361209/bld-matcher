@@ -123,6 +123,12 @@ def validated_stored_worksheet(data) -> dict:
 
 
 _SERIES = re.compile(r"(?<![0-9])([0-9]{4})(?![0-9])")
+_HAND = re.compile(r"^([LR])(?=[-_.])|(?<=[0-9-])([LR])(?:D|[ABC][-0-9]*)?$", re.I | re.ASCII)
+
+
+def _side_in_code(code, side):
+    hands = {(match[1] or match[2]).upper() for match in _HAND.finditer(code)}
+    return hands == {"L" if side == "left" else "R"}
 
 
 def worksheet_for_display(sheet) -> dict:
@@ -138,8 +144,11 @@ def worksheet_for_display(sheet) -> dict:
     for original in sheet["rows"]:
         row = dict(original)
         side = row.pop("side")
-        if side != "shared" and identities[(row["name"], row["code"].casefold())] > 1:
-            row["name"] += " (L)" if side == "left" else " (R)"
+        if side != "shared":
+            duplicate = identities[(row["name"], row["code"].casefold())] > 1
+            marker = "(L)" if side == "left" else "(R)"
+            if (duplicate or not _side_in_code(row["code"], side)) and not row["name"].endswith(marker):
+                row["name"] += " " + marker
         rows.append(row)
     return {"core_code": core, "started": sheet["started"], "rows": rows}
 

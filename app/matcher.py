@@ -198,10 +198,18 @@ def find_catalog_header_row(rows: list[tuple], max_scan: int = 20) -> tuple[int,
 
 
 class ProductCatalog:
-    def __init__(self, rows: list[dict], manual_map: dict[str, str] | None = None, headers: list[str] | None = None):
+    def __init__(
+        self, rows: list[dict], manual_map: dict[str, str] | None = None, headers: list[str] | None = None,
+        *, legacy_aliases: dict[str, str] | None = None,
+    ):
         self.rows = rows
         self.headers = headers or []
-        self.manual_map = manual_map or {}
+        current, legacy = manual_map or {}, legacy_aliases or {}
+        self.legacy_alias_conflicts = sorted(
+            (code, old, current[code]) for code, old in legacy.items()
+            if code in current and old.upper() != current[code].upper()
+        )
+        self.manual_map = {code: target for code, target in (legacy | current).items() if target}
         self._bld_groups: dict[str, list[dict]] = {}
         self.by_oe: dict[str, list[dict]] = {}
         self.by_oe_zero_o: dict[str, list[dict]] = {}
@@ -309,54 +317,56 @@ class ProductCatalog:
         finally:
             workbook.close()
 
+    def literal_bld(self, value: object) -> bool:
+        """A literal can contain punctuation, but cannot span separate input columns or lines."""
+        text = str(value or "").strip()
+        if not text or re.search(r"[\n\r\t]", text):
+            return False
+        row = self.bld_row(text)
+        return bool(row and compact_text(row["BLD NO."]).upper() == compact_text(text).upper())
+
     def match(self, inquiry_name: object, inquiry_oe: object, inquiry_desc: object = "") -> CatalogMatch | None:
-        oe_key = normalize_code(inquiry_oe)
-        name_key = normalize_code(inquiry_name)
-        oe_parts = split_codes(inquiry_oe)
+        parts = split_codes(inquiry_oe)
+        if len(parts) > 1 and not self.literal_bld(inquiry_oe):
+            return self._match_split_oe_parts(parts)
+        return self._match_number(inquiry_oe, name=inquiry_name)
 
-        manual_bld = self.manual_map.get(oe_key) or self.manual_map.get(name_key)
-        if manual_bld:
-            row = self.bld_row(manual_bld)
-            if row:
-                matched_codes = tuple(oe_parts) if len(oe_parts) > 1 else ((compact_text(inquiry_oe),) if compact_text(inquiry_oe) else ())
-                return CatalogMatch(compact_text(row.get("BLD NO.")), 100, "人工确认映射", row, matched_codes=matched_codes)
+    def _match_number(self, value: object, *, name: object = "", multiple: bool = False) -> CatalogMatch | None:
+        if bld := self._bld_match(value, multiple=multiple):
+            return bld
+        key = normalize_code(value)
+        codes = (compact_text(value),) if compact_text(value) else ()
+        manual = self.manual_map.get(key)
+        if not manual and name and len(split_codes(name)) == 1:
+            manual = self.manual_map.get(normalize_code(name))
+            if manual and self.literal_bld(name):
+                return self._bld_match(name)
+        if manual and (row := self.bld_row(manual)):
+            reason = "多号码人工确认映射" if multiple else "人工确认映射"
+            return CatalogMatch(compact_text(row["BLD NO."]), 100, reason, row, matched_codes=codes)
 
-        bld_match = self._bld_match(inquiry_oe)
-        if len(oe_parts) > 1:
-            # Punctuation in a literal catalog code is significant. Otherwise a separator
-            # must not concatenate distinct codes into a third, unrelated product.
-            if bld_match and bld_match.bld_no.upper() == compact_text(inquiry_oe).upper():
-                return bld_match
-            return self._match_split_oe_parts(oe_parts)
-        if bld_match:
-            return bld_match
-
-        psa_probe = psa_352x_key(inquiry_oe)
-        psa_match = self._match_psa_352x(inquiry_oe)
-        if psa_match:
+        psa_probe = psa_352x_key(value)
+        psa_match = self._match_psa_352x(value)
+        if psa_match or (psa_probe and psa_probe[1]):
             return psa_match
-        if psa_probe and psa_probe[1]:
-            return None
+        if key and key in self.by_oe:
+            return self._exact_oe_match(key, codes, multiple=multiple)
 
-        if oe_key and oe_key in self.by_oe:
-            return self._exact_oe_match(oe_key, (compact_text(inquiry_oe),))
-
-        prefix_match = self._match_unique_oe_prefix(oe_key, inquiry_oe)
-        if prefix_match:
-            return prefix_match
-
-        suffix_variant_match = self._match_oe_suffix_variant(oe_key, inquiry_oe)
-        if suffix_variant_match:
-            return suffix_variant_match
-
-        oe_zero_o_key = zero_o_key(inquiry_oe)
-        if oe_zero_o_key and oe_zero_o_key != oe_key and oe_zero_o_key in self.by_oe_zero_o:
-            rows = self._unique_rows(self.by_oe_zero_o[oe_zero_o_key])
+        # Exact character substitutions in either direction precede partial matches.
+        tolerant = zero_o_key(value)
+        if tolerant and tolerant in self.by_oe_zero_o:
+            rows = self._unique_rows(self.by_oe_zero_o[tolerant])
             row = rows[0] if len(rows) == 1 else self._pick_variant_row(rows)
-            if row is not None:
-                return CatalogMatch(compact_text(row.get("BLD NO.")), 88, self._tolerant_reason(oe_zero_o_key), row, matched_codes=((compact_text(inquiry_oe),) if compact_text(inquiry_oe) else ()))
-
-        return self._bld_match(inquiry_name)
+            if row is None:
+                return self._ambiguous_match(rows, 80, "字符容错命中不同 BLD，请人工确认", codes)
+            reason = self._multi_tolerant_reason(tolerant) if multiple else self._tolerant_reason(tolerant)
+            return CatalogMatch(compact_text(row["BLD NO."]), 88, reason, row, matched_codes=codes)
+        if not multiple and (prefix := self._match_unique_oe_prefix(key, value)):
+            return prefix
+        suffix = self._match_oe_suffix_variant(key, value)
+        if suffix or not name or (len(split_codes(name)) > 1 and not self.literal_bld(name)):
+            return suffix
+        return self._bld_match(name)
 
     def _match_unique_oe_prefix(self, key: str, inquiry_oe: object) -> CatalogMatch | None:
         if len(key) < 5:
@@ -397,6 +407,8 @@ class ProductCatalog:
         rows: list[dict] = []
         fields: set[str] = set()
         for code_key in self._oe_keys_with_prefix(base_key):
+            if not re.fullmatch(r"[A-Z]*", code_key[len(base_key):]):
+                continue
             rows.extend(self.by_oe[code_key])
             fields.update(self.by_oe_fields.get(code_key, set()))
 
@@ -460,45 +472,7 @@ class ProductCatalog:
         if len(oe_parts) <= 1:
             return None
 
-        matches: list[tuple[str, CatalogMatch]] = []
-        for part in oe_parts:
-            part_key = normalize_code(part)
-            manual_bld = self.manual_map.get(part_key)
-            if manual_bld:
-                row = self.bld_row(manual_bld)
-                if row:
-                    matches.append((part, CatalogMatch(compact_text(row.get("BLD NO.")), 100, "多号码人工确认映射", row)))
-                    continue
-
-            if bld_match := self._bld_match(part, multiple=True):
-                matches.append((part, bld_match))
-                continue
-
-            psa_probe = psa_352x_key(part)
-            psa_match = self._match_psa_352x(part)
-            if psa_match:
-                matches.append((part, psa_match))
-                continue
-            if psa_probe and psa_probe[1]:
-                continue
-
-            if part_key in self.by_oe:
-                if exact := self._exact_oe_match(part_key, (part,), multiple=True):
-                    matches.append((part, exact))
-                continue
-
-            suffix_variant_match = self._match_oe_suffix_variant(part_key, part)
-            if suffix_variant_match:
-                matches.append((part, suffix_variant_match))
-                continue
-
-            part_zero_o_key = zero_o_key(part)
-            if part_zero_o_key and part_zero_o_key != part_key and part_zero_o_key in self.by_oe_zero_o:
-                rows = self._unique_rows(self.by_oe_zero_o[part_zero_o_key])
-                row = rows[0] if len(rows) == 1 else self._pick_variant_row(rows)
-                if row is not None:
-                    matches.append((part, CatalogMatch(compact_text(row.get("BLD NO.")), 88, self._multi_tolerant_reason(part_zero_o_key), row)))
-
+        matches = [(part, hit) for part in oe_parts if (hit := self._match_number(part, multiple=True))]
         unique: dict[str, CatalogMatch] = {}
         matched_parts = tuple(part for part, _ in matches)
         matched_keys = {normalize_code(part) for part in matched_parts}
@@ -508,8 +482,8 @@ class ProductCatalog:
 
         if not unique:
             return None
-        if any(match.candidate_rows for match in unique.values()):
-            candidates = [row for match in unique.values() for row in (match.candidate_rows or (match.row,))]
+        if any(match.candidate_rows for _, match in matches):
+            candidates = [row for _, match in matches for row in (match.candidate_rows or (match.row,))]
             rows = tuple(self._unique_rows(candidates))
             return CatalogMatch(" / ".join(compact_text(row["BLD NO."]) for row in rows), 80,
                                 "命中多个 BLD，请人工确认", rows[0], matched_codes=matched_parts,
@@ -593,7 +567,7 @@ def matcher_strategies() -> list[dict]:
         {"name": "品牌号码尾字母容错命中", "description": "查询号码末尾多出一个或多个字母，去掉后仍能唯一命中目录品牌号时命中。"},
         {"name": "品牌号码字符容错命中", "description": "查询号码将数字 0 与字母 O 互换后能唯一命中目录品牌号时命中。"},
         {"name": "PSA 号码点号容错命中", "description": "3520/3521 系列 PSA 号码忽略点号位置差异后命中。"},
-        {"name": "人工确认映射", "description": "管理员维护的号码到 BLD NO. 映射优先命中。"},
+        {"name": "人工确认映射", "description": "优先识别完整 BLD，再按各号码查询人工映射。"},
     ]
 
 

@@ -80,7 +80,7 @@ def _lines(rows: list[dict], options: PriceOptions) -> list[_Line]:
     for row in rows:
         bld_no = compact_text(row.get("bld_no"))
         tax_price = row.get("price_cny")
-        if not bld_no or " / " in bld_no or tax_price is None:
+        if not bld_no or row.get("conflict_candidates") or tax_price is None:
             continue
         price = export_price(tax_price, options)
         if price is None:

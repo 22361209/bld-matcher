@@ -25,6 +25,8 @@ PROJECT_DIR = Path(__file__).resolve().parents[1]
 DEFAULT_BACKUP_ROOT = Path.home() / "Library/Application Support/BLD/backups"
 RUNTIME_DIRS = ("data", "uploads", "outputs")
 DATABASE_PATHS = ("data/products.sqlite3", "data/costing-trial/costing.sqlite3")
+# These identifiers predate the current migrations. Empty business tables are valid.
+DATABASE_IDENTITIES = {"products.sqlite3": ("products", "bld_no"), "costing.sqlite3": ("costing_records", "code")}
 DATABASE_FILES = {f"{database}{suffix}" for database in DATABASE_PATHS for suffix in ("", "-wal", "-shm", "-journal")}
 DATABASE_SHM_FILES = {f"{database}-shm" for database in DATABASE_PATHS}
 ERROR_MESSAGES = {
@@ -38,6 +40,8 @@ ERROR_MESSAGES = {
     "unsafe-journal-state": "A SQLite rollback journal remains; recover and cleanly stop its owning process first.",
     "backup-timeout": "The SQLite snapshot could not finish within 30 seconds.",
     "snapshot-integrity": "The SQLite backup failed its integrity check.",
+    "snapshot-schema": "An existing database is empty or missing its BLD business table.",
+    "snapshot-references": "The snapshot contains broken foreign keys. Inspect the retained incomplete copy.",
     "source-changed": "Runtime files changed during the backup; the backup remains incomplete.",
     "copy-mismatch": "A copied file did not match its source fingerprint.",
     "backup-failed": "The backup did not complete; inspect the retained incomplete evidence.",
@@ -45,9 +49,10 @@ ERROR_MESSAGES = {
 
 
 class BackupError(RuntimeError):
-    def __init__(self, code: str, backup_dir: Path | None = None) -> None:
+    def __init__(self, code: str, backup_dir: Path | None = None, *, violations: int = 0) -> None:
         self.code = code
         self.backup_dir = backup_dir
+        self.violations = violations
         super().__init__(ERROR_MESSAGES[code])
 
 
@@ -178,7 +183,22 @@ def _inventory(project: Path) -> tuple[list[str], dict[str, FileState]]:
     return sorted(directories), result
 
 
+def check_business_database(connection: sqlite3.Connection, name: str) -> None:
+    table, column = DATABASE_IDENTITIES[name]
+    if not connection.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)
+    ).fetchone() or not connection.execute(
+        "SELECT 1 FROM pragma_table_info(?) WHERE name = ?", (table, column)
+    ).fetchone():
+        raise BackupError("snapshot-schema")
+    violations = sum(1 for _ in connection.execute("PRAGMA foreign_key_check"))
+    if violations:
+        raise BackupError("snapshot-references", violations=violations)
+
+
 def _snapshot_database(source_path: Path, target_path: Path) -> None:
+    if source_path.stat().st_size == 0:
+        raise BackupError("snapshot-schema")
     wal_path = source_path.with_name(source_path.name + "-wal")
     shm_path = source_path.with_name(source_path.name + "-shm")
     if source_path.with_name(source_path.name + "-journal").exists():
@@ -203,6 +223,7 @@ def _snapshot_database(source_path: Path, target_path: Path) -> None:
         target.execute("PRAGMA journal_mode=DELETE")
         if target.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
             raise BackupError("snapshot-integrity")
+        check_business_database(target, source_path.name)
     finally:
         target.close()
         source.close()
@@ -276,14 +297,16 @@ def create_backup(project_dir: Path, backup_root: Path, *, port: int = 5055) -> 
         marker.unlink()
     except BaseException as error:
         code = error.code if isinstance(error, BackupError) else "backup-failed"
+        violations = error.violations if isinstance(error, BackupError) else 0
         try:
             _write_json(marker, {
                 **evidence, "stage": stage, "error_code": code, "error_type": type(error).__name__,
+                **({"foreign_key_violations": violations} if violations else {}),
                 "failed_at": _now().isoformat(),
             })
         except OSError:
             pass  # The existing incomplete marker still identifies an interrupted backup.
-        raise BackupError(code, destination) from None
+        raise BackupError(code, destination, violations=violations) from None
     return destination
 
 
@@ -297,6 +320,7 @@ def main(argv: list[str] | None = None) -> int:
     except BackupError as error:
         print(json.dumps({
             "status": "incomplete", "error_code": error.code, "message": str(error),
+            **({"foreign_key_violations": error.violations} if error.violations else {}),
             "backup_dir": str(error.backup_dir) if error.backup_dir else None,
         }, ensure_ascii=False), file=sys.stderr)
         return 1

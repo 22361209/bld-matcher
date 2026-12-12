@@ -110,14 +110,21 @@ class WorkbookValues:
 
     def identity(self, sheet: str, reference: str) -> str:
         """Grouping keys must come from the saved result, never from an Excel expression."""
+        return self.display_text(sheet, reference, identity=True)
+
+    def display_text(self, sheet: str, reference: str, *, identity: bool = False) -> str:
+        """Keep expressions in source snapshots only, including names used to classify charges."""
         raw = self.cell(sheet, reference)
         if not text(raw):
             return ""
         value = self.cell(sheet, reference, cached=True) if text(raw).startswith("=") else raw
         key = text(value)
+        if not identity and isinstance(value, (date, time, timedelta)):
+            return key
         if (not key or key.startswith("=") or key.upper() in ERROR_CODES or isinstance(value, bool)
                 or not isinstance(value, (str, int, float))):
-            raise WorkbookImportError(f"{sheet}!{reference} 编码缺少有效结果，请核对并在 Excel 中重新计算、保存。")
+            label = "编码" if identity else "文本"
+            raise WorkbookImportError(f"{sheet}!{reference} {label}缺少有效结果，请核对并在 Excel 中重新计算、保存。")
         return key
 
     def resolve(self, sheet: str, reference: str, stack: tuple = ()) -> Decimal:
@@ -150,11 +157,11 @@ class WorkbookValues:
         source_sheet = match[2].strip("'")
         if source_sheet not in self.raw:
             raise FormulaUnavailable("查表来源工作表不存在")
-        key = text(self.cell(sheet, match[1])).casefold()
+        key = self.display_text(sheet, match[1]).casefold()
         key_col, result_col = column_index_from_string(match[3]), column_index_from_string(match[4])
         matches = [
             row for row, values in enumerate(self.raw[source_sheet], 1)
-            if len(values) >= key_col and text(values[key_col - 1]).casefold() == key
+            if len(values) >= key_col and self.display_text(source_sheet, f"{match[3]}{row}").casefold() == key
         ]
         if not key or not matches:
             raise FormulaUnavailable("查表未找到对应规格")

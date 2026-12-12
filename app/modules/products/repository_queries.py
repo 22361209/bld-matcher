@@ -267,6 +267,23 @@ class ProductQueryRepositoryMixin(ProductRepositoryContext):
             ).fetchone()
         )
 
+    def get_by_blds(self, codes: list[str]) -> dict[str, ProductRecord]:
+        records: dict[str, ProductRecord] = {}
+        for offset in range(0, len(codes), 400):
+            batch = codes[offset:offset + 400]
+            placeholders = ",".join("(?, ?)" for _ in batch)
+            rows = self.connection.execute(
+                f"""WITH requested(original, code) AS (VALUES {placeholders})
+                    SELECT r.original AS requested_bld, p.* FROM requested r
+                    JOIN products p ON p.bld_no = r.code COLLATE NOCASE ORDER BY p.id""",
+                [item for code in batch for item in (code, compact_text(code))],
+            )
+            for row in rows:
+                record = _record(row)
+                if record is not None:
+                    records.setdefault(row["requested_bld"], record)
+        return records
+
     def stats(self) -> ProductStats:
         return ProductStats(**product_stats(self.connection))
 
@@ -287,13 +304,14 @@ class ProductQueryRepositoryMixin(ProductRepositoryContext):
             "SELECT COUNT(*), COALESCE(MAX(updated_at), '') FROM products"
         ).fetchone()
         alias_version = self.connection.execute(
-            "SELECT COUNT(*), COALESCE(MAX(updated_at), '') FROM aliases WHERE active = 1"
+            "SELECT COUNT(*), COALESCE(MAX(updated_at), ''), COALESCE(SUM(active), 0) FROM aliases"
         ).fetchone()
         return (
             int(product_version[0] or 0),
             str(product_version[1] or ""),
             int(alias_version[0] or 0),
             str(alias_version[1] or ""),
+            int(alias_version[2] or 0),
             *file_signatures,
         )
 

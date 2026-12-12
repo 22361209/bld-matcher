@@ -23,21 +23,27 @@ from ._comparison import (
     MATERIAL_IDENTITY_CONFLICT,
     bom_origin_matches,
     check_archived_material_changes,
+    check_bom_identities,
     columns,
+    customer_collisions,
+    customer_name_key,
     package_digest,
     incoming_status,
     legacy_material_matches,
     local_media_state,
+    newer_revision,
     normalized_incoming,
     state_token,
     syncable_incoming_rows,
     unresolved_customers,
 )
-from ._date_changes import Selection, apply_deletions, check_product_identities, local_deletions
+from ._date_changes import Selection, apply_deletions, check_product_identities, date_scope, local_deletions
 from ._media_transaction import archive_media_files
 from ._package_archive import Manifest, PackageReader, Payload
 from ._package_snapshot import prepared_package
-from ._product_drawings import archive_deleted_drawings, check_imported_drawings, deletion_paths, drawing_import_problem
+from ._product_drawings import (
+    apply_drawing_references, archive_deleted_drawings, check_imported_drawings, deletion_paths, drawing_import_problem,
+)
 from ._product_image_transfer import PRODUCT_IMAGE_SLOTS_FIELD, product_image_entries
 from ._quote_numbers import plan_quote_numbers, reserve_imported_numbers
 from ._schema import DATASETS, LOCAL_MEDIA_COLUMNS, MEDIA_DATASETS
@@ -66,7 +72,7 @@ def _reconcile_bom_removals(connection: sqlite3.Connection, payload: Payload) ->
         removed = connection.execute("SELECT removed_at FROM bom_removed_links WHERE sync_id=?", (incoming["sync_id"],)).fetchone()
         if not removed:
             continue
-        if str(incoming.get("updated_at") or "") <= removed["removed_at"]:
+        if not newer_revision(incoming.get("updated_at"), removed["removed_at"]):
             raise ValueError(f"本机已移除 {incoming['parent']} / {incoming['child']}，请使用包含最新移除或恢复记录的数据包。")
         connection.execute("DELETE FROM bom_removed_sources WHERE relation=?", (incoming["sync_id"],))
         connection.execute("DELETE FROM bom_removed_links WHERE sync_id=?", (incoming["sync_id"],))
@@ -74,14 +80,10 @@ def _reconcile_bom_removals(connection: sqlite3.Connection, payload: Payload) ->
         active = connection.execute("SELECT updated_at FROM bom_links WHERE sync_id=?", (incoming["sync_id"],)).fetchone()
         if not active:
             continue
-        if active["updated_at"] > incoming["removed_at"]:
+        if not newer_revision(incoming["removed_at"], active["updated_at"]):
             raise ValueError(f"{incoming['parent']} / {incoming['child']} 在移除后又有修改，请重新核对。")
         connection.execute("DELETE FROM bom_source_aliases WHERE relation=?", (incoming["sync_id"],))
         connection.execute("DELETE FROM bom_links WHERE sync_id=?", (incoming["sync_id"],))
-
-
-def _customer_name_key(value: object) -> str:
-    return " ".join(str(value or "").split()).casefold()
 
 
 def _normalize_quote_customer_links(
@@ -97,22 +99,22 @@ def _normalize_quote_customer_links(
     customers = {row["id"]: row["name"] for row in connection.execute("SELECT id, name FROM customers")}
     by_name: dict[str, list[int]] = {}
     for customer_id, name in customers.items():
-        by_name.setdefault(_customer_name_key(name), []).append(customer_id)
-    old_names = {_customer_name_key(old): cid for cid, old in renamed.items()}
-    added_names = {_customer_name_key(name) for name in new_names}
+        by_name.setdefault(customer_name_key(name), []).append(customer_id)
+    old_names = {customer_name_key(old): cid for cid, old in renamed.items()}
+    added_names = {customer_name_key(name) for name in new_names}
     for row in connection.execute("SELECT id, customer_id, customer_name FROM quote_records ORDER BY id").fetchall():
         quote_id = row["id"]
         customer_id = row["customer_id"]
         if quote_id in imported_quotes:
             name = imported_quotes[quote_id]["customer_name"]
-            matches = by_name.get(_customer_name_key(name), [])
+            matches = by_name.get(customer_name_key(name), [])
             if len(matches) != 1:
                 raise ValueError(f"报价客户 {name} 无法映射到本机客户。")
             target_id = matches[0]
         elif customer_id in renamed:
             target_id = customer_id
         elif customer_id is None:
-            name_key = _customer_name_key(row["customer_name"])
+            name_key = customer_name_key(row["customer_name"])
             if name_key in old_names:
                 target_id = old_names[name_key]
             elif name_key in added_names and len(by_name.get(name_key, [])) == 1:
@@ -171,7 +173,7 @@ def resolve_quote_customers(
             existing = connection.execute("SELECT name FROM customers WHERE sync_id = ?", (sync_id,)).fetchone()
             if existing is None:
                 connection.execute("INSERT INTO customers (name, sync_id) VALUES (?, ?)", (name, sync_id))
-            elif _customer_name_key(existing["name"]) != _customer_name_key(name):
+            elif customer_name_key(existing["name"]) != customer_name_key(name):
                 raise ValueError(f"「{name}」是已有客户的历史名称，不能重复新建。请重新预览并映射到已有客户。")
             continue
         local = connection.execute(
@@ -245,10 +247,13 @@ def _apply_package(
                 "SELECT origin FROM bom_links WHERE origin IS NOT NULL UNION SELECT origin FROM bom_source_aliases UNION SELECT origin FROM bom_removed_sources"))
         deletions = local_deletions(connection, payload) if date_changes else {}
         if state_token(connection, package_path, tuple(payload), material_sources=material_sources, deletions=deletions,
+                       scope=date_scope(connection, payload, date_changes),
                        media_state=local_media_state(connection, manifest, media_dirs),
                        development_file_dir=development_file_dir, development_rows=payload.get("development", [])) != expected_token:
             raise ValueError("预览后数据包或本机数据已变化，请重新上传预览。")
         check_product_identities(connection, payload, date_changes)
+        check_bom_identities(connection, payload)
+        blocked_customers = customer_collisions(connection, payload)
         plan_quote_numbers(
             connection, payload.get("quotes", []), cast(dict, manifest.get("quote_batch_peers", {})),
             legacy_v1=manifest["version"] == 1,
@@ -325,12 +330,15 @@ def _apply_package(
                     material_matches,
                     bom_matches,
                     deletions.get(key, {}).get(str(incoming[identity])),
+                    blocked_customers,
                 )
                 selected_conflict = (
                     row_status == "conflict"
                     and str(incoming[identity]) in selected_conflicts.get(key, set())
                 )
                 if selected_conflict:
+                    if key == "customers" and customer_name_key(incoming["name"]) in blocked_customers:
+                        raise ValueError("本机已有同名客户，不能将另一客户改为此名称，请核对客户标识。")
                     if material_matches is not None and str(incoming[identity]) in material_matches.protected:
                         raise ValueError(MATERIAL_IDENTITY_CONFLICT)
                     row_status = "updated"
@@ -416,6 +424,9 @@ def _apply_package(
             normalize_imported_borrows(connection, imported_tubes)
         if previous_tubes:
             validate_tube_import(connection, previous_tubes)
+        drawing_root = media_dirs.get("drawings")
+        if requested_media.get("drawings") and drawing_root is not None:
+            apply_drawing_references(connection, manifest, payload["products"], drawing_root, media_backup_root, media_changes)
         check_imported_drawings(connection, imported_products)
         if structured_product_images:
             if kept_deleted_products:
@@ -437,6 +448,15 @@ def _apply_package(
         if imported_quotes:
             # A conflict kept local must not create an unrelated customer. Resolve only rows actually written.
             written = {"quotes": list(imported_quotes.values())}
+            for quote in written["quotes"]:
+                name = str(quote["customer_name"]).strip()
+                expected = blocked_customers.get(customer_name_key(name))
+                if expected is not None:
+                    if access is not None:
+                        access.require("view_customers")
+                    if customer_mappings.get(name) != expected:
+                        raise ValueError(f"「{name}」与本机另一客户同名，请明确映射到同一标识的客户「{expected}」。")
+                    quote["customer_name"] = expected
             for name in unresolved_customers(connection, written):
                 if access is not None:
                     access.require("view_customers" if customer_mappings.get(name) else "add_customers")
@@ -446,7 +466,6 @@ def _apply_package(
         _normalize_quote_customer_links(
             connection, imported_quotes=imported_quotes, renamed=renamed, new_names=new_names,
         )
-        drawing_root = media_dirs.get("drawings")
         deleting = selected_deletions.get("products", set())
         pdfs = deletion_paths(connection, deleting) if drawing_root else set()
         images = product_image_deletion_paths(connection, deleting, image_root) if image_root else set()

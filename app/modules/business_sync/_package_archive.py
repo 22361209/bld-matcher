@@ -27,6 +27,7 @@ from ._comparison import columns
 from ._tube_weights import TUBE_WEIGHT_FIELDS, has_tube_weight_fields, normalize_synced_tube, prepare_tube_export
 from ._media_transaction import CheckedManifest, media_relative_path, normalized_media_target
 from ._product_media_snapshot import stage_product_media
+from ._product_drawings import display_name
 from ._product_image_transfer import (
     PRODUCT_IMAGE_MEMBER_PREFIX,
     PRODUCT_IMAGE_SLOTS_FIELD,
@@ -497,6 +498,8 @@ def export_package(
             )
             if includes["drawings"]:
                 manifest["product_drawing_owners"] = identities
+                names = {row["bld_no"]: display_name(row.get("drawing_original_name")) for row in product_rows}
+                manifest["product_drawing_names"] = {path: names[code] for path, code in identities.items() if names[code]}
             staged_images = root / "product_images" if product_image_dir is not None else None
             product_image_entries, product_image_sources = (
                 collect_product_image_exports(product_rows, staged_images) if includes["product_images"] else ([], {})

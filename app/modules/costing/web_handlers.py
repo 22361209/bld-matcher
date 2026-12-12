@@ -157,9 +157,15 @@ def preview():
     return jsonify(ok=True, record=result)
 
 
+def _warn_peer_weight(record):
+    if record.get("peer_missing_weight"):
+        flash(f"对侧 {record['peer_code']} 的配对零件缺少重量，请打开对侧重新取重或核对后手填。", "warning")
+
+
 def create():
     _raw, data = _body()
     record = service().create(data, actor=actor())
+    _warn_peer_weight(record)
     return jsonify(ok=True, record=record, url=url_for(costing_endpoint() + ".edit", record_id=record["id"])), 201
 
 
@@ -169,8 +175,7 @@ def update(record_id: str):
     if type(version) is not int or version < 1:
         raise CostingValidationError("请提供当前成本单版本。", "version")
     record = service().update(record_id, data, expected_version=version, actor=actor())
-    if record.get("peer_missing_weight"):
-        flash(f"对侧 {record['peer_code']} 的共用件缺少重量，请打开对侧重新取重或核对后手填。", "warning")
+    _warn_peer_weight(record)
     return jsonify(ok=True, record=record, url=url_for(costing_endpoint() + ".edit", record_id=record["id"]))
 
 

@@ -186,13 +186,7 @@ def split_text_codes(text: str) -> list[str]:
     text = str(text or "").strip()
     if not text:
         return []
-    parts = [part.strip() for part in re.split(r"[\n\r\t,，;；、/]+", text) if normalize_code(part)]
-    if len(parts) > 1:
-        return parts
-    whitespace_parts = [part.strip() for part in re.split(r"\s+", text) if normalize_code(part)]
-    if len(whitespace_parts) > 1:
-        return whitespace_parts
-    return parts or ([text] if normalize_code(text) else [])
+    return [part for part in re.split(r"[\s,，;；、/]+", text) if normalize_code(part)]
 
 
 def extract_numbers(payload: Mapping[str, object]) -> tuple[list[str], list[str]]:
@@ -276,7 +270,7 @@ def product_payload(row: dict | None) -> dict | None:
 def attach_product_details(summary: dict, catalog: ProductCatalog) -> dict:
     rows = []
     for row in summary.get("rows", []):
-        if row.get("product") or not row.get("bld_no") or " / " in str(row.get("bld_no") or ""):
+        if row.get("product") or not row.get("bld_no") or row.get("conflict_candidates"):
             rows.append(row)
             continue
         product_row = catalog.bld_row(row.get("bld_no"))
@@ -443,8 +437,16 @@ def pasted_inquiry_codes(value: str, catalog: ProductCatalog) -> list[str]:
     if not text:
         return []
     codes: list[str] = []
-    for segment in re.split(r"[\n\r\t,，;；、/]+", text):
-        codes.extend(pasted_segment_codes(segment, catalog))
+    for line in re.split(r"[\n\r\t]+", text):
+        if catalog.literal_bld(line):
+            codes.append(line.strip())
+            continue
+        for group in re.split(r"[,，;；、]+", line):
+            if "/" in group and catalog.literal_bld(group):
+                codes.append(group.strip())
+            else:
+                for segment in group.split("/"):
+                    codes.extend(pasted_segment_codes(segment, catalog))
     return codes
 
 
@@ -503,6 +505,12 @@ def quick_candidate_matches(catalog: ProductCatalog, query: str) -> list[QuickCa
     key = normalize_code(query)
     if len(key) < QUICK_SEARCH_MIN_LENGTH:
         return []
+    if catalog.literal_bld(query):
+        row = catalog.bld_row(query)
+        assert row is not None
+        bld = compact_text(row["BLD NO."])
+        match = CatalogMatch(bld, 96, "BLD NO. 精准命中", row, matched_codes=(query,))
+        return [QuickCandidate(match, "bld", bld, "BLD号")]
     psa_probe = psa_352x_key(query)
     if psa_probe:
         psa_match = catalog.match("", query)
@@ -566,6 +574,10 @@ def quick_candidate_matches(catalog: ProductCatalog, query: str) -> list[QuickCa
             _add_quick_candidate(candidates, query=query, row=row, score=82, reason="人工映射号码片段命中", match_type="oe", hit_code=source_key, hit_label="人工映射")
     if not candidates:
         match = catalog.match("", query)
+        if match and match.candidate_rows:
+            return [_candidate_from_match(CatalogMatch(compact_text(row["BLD NO."]), match.score,
+                                                       match.reason, row, matched_codes=(query,)))
+                    for row in match.candidate_rows]
         if match:
             fallback = _candidate_from_match(match)
             _add_quick_candidate(
@@ -587,7 +599,7 @@ def quick_candidate_matches(catalog: ProductCatalog, query: str) -> list[QuickCa
 def quick_search(catalog: ProductCatalog | None, query: str) -> list[dict]:
     if not catalog:
         return []
-    codes = split_codes(query)
+    codes = [query.strip()] if catalog.literal_bld(query) else split_codes(query)
     if not codes and query.strip():
         codes = [query.strip()]
     results = []

@@ -139,7 +139,10 @@
               <td>{% if can_import and item.selectable %}
                 <label><input type="checkbox" name="use_deletion" value="{{ item.dataset }}:{{ item.identity }}"> 删除 {{ item.identity }}</label>
               {% else %}{{ item.reason or '仅查看' }}{% endif %}</td>
-              <td>{{ item.label }} · {{ item.identity }}</td>
+              <td>{{ item.label }} · {{ item.identity }}
+                {% if item.impact_count and item.dataset == "products" %}<br>将停用 {{ item.impact_count }} 条人工映射
+                {% elif item.impact_count %}<br>将解除 {{ item.impact_count }} 条报价图纸关联，保留图纸文件{% endif %}
+              </td>
               <td>包内删除 {{ item.deleted_at }}{% if item.local_updated_at %}<br>本机更新 {{ item.local_updated_at }}{% endif %}
                 {% if item.local_updated_at > item.deleted_at %}<br><strong>本机条目更新较晚</strong>{% endif %}</td>
             </tr>
@@ -176,15 +179,16 @@
             {% for name in preview.unresolved_customers %}
               <tr>
                 <td><strong>{{ name }}</strong>
-                  {% if name in preview.conditional_customer_mappings %}<br><small>仅在处理客户冲突后仍无同名客户时使用</small>
+                  {% if name in preview.disputed_customers %}<br><small>本机同名客户的同步标识不同，导入此报价须确认原客户。</small>
+                  {% elif name in preview.conditional_customer_mappings %}<br><small>仅在处理客户冲突后仍无同名客户时使用</small>
                   {% elif name not in preview.required_customer_mappings %}<br><small>仅采用冲突报价时需处理</small>{% endif %}
                 </td>
                 <td>
                   <input type="hidden" name="customer_mapping_name" value="{{ name }}">
-                  <select name="customer_mapping_target"{% if not can_import %} disabled{% elif name in preview.required_customer_mappings and not can("add_customers") %} required{% endif %}>
-                    {% if can("add_customers") %}<option value="" selected>新建客户「{{ name }}」</option>
+                  <select name="customer_mapping_target"{% if not can_import %} disabled{% elif name in preview.required_customer_mappings and (name in preview.disputed_customers or not can("add_customers")) %} required{% endif %}>
+                    {% if can("add_customers") and name not in preview.disputed_customers %}<option value="" selected>新建客户「{{ name }}」</option>
                     {% else %}<option value="" selected>请选择已有客户</option>{% endif %}
-                    {% for option in preview.customer_options %}
+                    {% for option in preview.customer_options if name not in preview.disputed_customers or option == preview.disputed_customers[name] %}
                       <option value="{{ option }}">映射到：{{ option }}</option>
                     {% endfor %}
                   </select>

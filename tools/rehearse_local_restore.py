@@ -27,8 +27,9 @@ else:
 
 
 class RestoreError(RuntimeError):
-    def __init__(self, code: str) -> None:
+    def __init__(self, code: str, *, violations: int = 0) -> None:
         self.code = code
+        self.violations = violations
         super().__init__(code)
 
 
@@ -183,6 +184,10 @@ def _integrity(root: Path, database: Path) -> None:
     with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as connection:
         if connection.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
             raise RestoreError("integrity-failed")
+        try:
+            backup.check_business_database(connection, database.name)
+        except backup.BackupError as error:
+            raise RestoreError(error.code, violations=error.violations) from None
 
 
 def _probe() -> None:
@@ -274,7 +279,10 @@ def main(argv: list[str] | None = None) -> int:
             report = copy.summary.copy()
     except (RestoreError, OSError) as error:
         code = error.code if isinstance(error, RestoreError) else "temporary-storage-error"
-        print(json.dumps({"status": "failed", "error_code": code}), file=sys.stderr)
+        failure: dict[str, object] = {"status": "failed", "error_code": code}
+        if isinstance(error, RestoreError) and error.violations:
+            failure["foreign_key_violations"] = error.violations
+        print(json.dumps(failure), file=sys.stderr)
         return 1
     audit = report.pop("file_audit")
     assert isinstance(audit, dict)

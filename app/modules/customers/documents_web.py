@@ -92,7 +92,9 @@ def register(app) -> None:
     @permission_required("delete_customers")
     def archive_customer_document(customer_id: int, group_id: int):
         try:
-            get_customer_document_service().archive(customer_id, group_id, actor=actor_name())
+            get_customer_document_service().archive(
+                customer_id, group_id, actor=actor_name(), expected_version=request.form.get("version", "")
+            )
         except Exception as exc:
             _failed("归档客户资料", customer_id, exc)
         else:

@@ -12,6 +12,7 @@ from openpyxl import Workbook
 
 from app.modules.costing.domain import calculate_cost
 from app.modules.costing.import_values import FormulaUnavailable, WorkbookValues
+from app.modules.costing.quote_scenarios import Scope, scope_quote
 from app.modules.costing.scrap_detail import scrap_detail
 from app.modules.costing.workbook_import import WorkbookImportError, parse_cost_workbook
 
@@ -108,6 +109,31 @@ class CostingImportTests(unittest.TestCase):
         with self.assertRaisesRegex(WorkbookImportError, "透视表!C4"):
             self.parse(book, {"透视表": {"C4": "#N/A", "F4": 2}})
 
+    def test_formula_labels_and_part_codes_use_cached_text_for_scope_pricing(self):
+        book = arm_book()
+        add_arm(book, 8, "主板", 40)
+        add_arm(book, 9, "成品运费", 10, G="SHIP", F="物流", P="直送")
+        add_arm(book, 10, "主板", 40, code="K1002B")
+        add_arm(book, 11, "=E9", 10, code="K1002B", D="=D9", F="=F9", G="=G9", P="=P9")
+        cached = {"D11": "焊接组件", "E11": "成品运费", "F11": "物流", "G11": "SHIP", "P11": "直送"}
+        for cell in cached:
+            for bad in (None, "#REF!"):
+                values = {k: v for k, v in cached.items() if k != cell}
+                if bad:
+                    values[cell] = bad
+                with self.subTest(cell=cell, bad=bad), self.assertRaisesRegex(WorkbookImportError, "摆臂成本核算!" + cell):
+                    self.parse(book, {"摆臂成本核算": values})
+        result = self.parse(book, {"摆臂成本核算": cached})
+        self.assertEqual(result["warnings"], [])
+        first, second = result["records"]
+        self.assertEqual(second["items"][1]["source_info"]["raw"]["E"], "=E9")
+        for field in ("category", "name", "part_code", "supplier", "remark"):
+            self.assertEqual(first["items"][1][field], second["items"][1][field])
+        scope = Scope(stage="weld", inner=False, outer=False, freight=False, ecoat=False)
+        for record in (first, second):
+            quote = scope_quote(calculate_cost(record), scope, details=True)
+            self.assertEqual(quote["minimum_tax_price"], "55")
+
     def test_mixed_costs_preserve_approved_value_and_quantity_meaning(self):
         book = arm_book()
         add_arm(book, 8, "固定工费", 1)
@@ -198,6 +224,15 @@ class CostingImportTests(unittest.TestCase):
         self.assertEqual(item["mode"], "fixed")
         self.assertEqual(item["amount"], "0.52464")
         self.assertIn("规格重复", item["review_note"])
+
+    def test_carton_lookup_and_reference_use_the_same_displayed_size(self):
+        book = self._carton_book()
+        book["摆臂成本核算"]["E8"] = "=纸箱!B2"
+        book["纸箱"]["B2"] = '="40*20*10"'
+        result = self.parse(book, {"摆臂成本核算": {"E8": "40*20*10"}, "纸箱": {"B2": "40*20*10"}})
+        item = result["records"][0]["items"][0]
+        self.assertEqual((item["product_code"], item["mode"], item["unit_price"]), ("40*20*10", "package", "5"))
+        self.assertEqual(result["references"]["cartons"][0]["name"], "40*20*10")
 
     def test_unsupported_cross_row_formula_is_snapshot_not_live_link(self):
         book = arm_book()

@@ -390,9 +390,10 @@ class TubeRepository:
         if not self.connection.in_transaction:
             self.connection.execute("BEGIN IMMEDIATE")
         for row in rows:
-            existing = self.connection.execute("SELECT weight_mode FROM tube_items WHERE code = ?", (row.code,)).fetchone()
+            existing = self.connection.execute("SELECT weight_mode,weight_kg FROM tube_items WHERE code = ?", (row.code,)).fetchone()
             if existing is not None and existing["weight_mode"] == "auto":
                 raise ValueError(f"管件 {row.code} 已启用自动计重，请在管件编辑页核对参数后更新，不能用旧式导入覆盖。")
+            weight = row.verified_weight(existing["weight_kg"] if existing else None)
             self.connection.execute(
                 """
                 INSERT INTO tube_items (
@@ -423,7 +424,7 @@ class TubeRepository:
                     row.code,
                     row.tube_type,
                     row.spec_text,
-                    row.weight_kg,
+                    weight,
                     row.weight_length_mm,
                     row.tolerance_mm,
                     row.consumption_mm,
@@ -440,18 +441,35 @@ class TubeRepository:
                     now,
                 ),
             )
-        # The 2026 workbook parser expands abbreviated borrow notes in uppercase.
-        # Wait until all source rows exist, then restore the one actual spelling.
-        sources = {row.borrowed_from for row in rows if row.borrowed_from}
-        spellings = {source: resolve_tube_code(self.connection, source) for source in sources}
+        self._resolve_workbook_sources(rows)
+        normalize_imported_borrows(self.connection, {row.code for row in rows})
+        log_event(self.connection, "导入管件明细", "tube_import", "2026", f"导入或更新 {len(rows)} 条管件明细", actor=actor)
+        return len(rows)
+
+    def _resolve_workbook_sources(self, rows: list[TubeImportRow]) -> None:
+        # Resolve abbreviations only once all rows, including later sources, exist.
+        spellings = {}
+        for row in rows:
+            source = row.borrowed_from
+            if not source:
+                continue
+            if source not in spellings:
+                actual = resolve_tube_code(self.connection, source)
+                if not actual:
+                    raise ValueError(f"2026 第 {row.source_row} 行 {row.code} 未找到借用来源 {source}，请核对完整编号。")
+                spellings[source] = actual
+            if row.abbreviated_borrow:
+                variants = self.connection.execute(
+                    "SELECT code FROM tube_items WHERE code LIKE ? AND code NOT IN (?,?)",
+                    (source + "%", spellings[source], row.code),
+                )
+                if any(not code[len(source)].isdigit() for (code,) in variants):
+                    raise ValueError(f"2026 第 {row.source_row} 行 {row.code} 借用简写无法唯一确认，请填写完整来源编号。")
         self.connection.executemany(
             "UPDATE tube_items SET borrowed_from=? WHERE code=? AND borrowed_from=?",
             [(actual, row.code, row.borrowed_from) for row in rows
              if (actual := spellings.get(row.borrowed_from)) and actual != row.borrowed_from],
         )
-        normalize_imported_borrows(self.connection, {row.code for row in rows})
-        log_event(self.connection, "导入管件明细", "tube_import", "2026", f"导入或更新 {len(rows)} 条管件明细", actor=actor)
-        return len(rows)
 
 
 class TubeUnitOfWork:

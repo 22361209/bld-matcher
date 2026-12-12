@@ -6,6 +6,7 @@ from typing import Literal
 
 import xlrd
 
+from app.platform.excel_cells import identifier_value, xls_number_format
 from .reader import _column_label, has_source_value
 
 
@@ -26,7 +27,9 @@ def _source_text(value: object) -> str:
 def xls_source_values(sheet, row_index: int, datemode: Literal[0, 1]) -> Iterator[object]:
     for cell in sheet.row(row_index):
         value = cell.value
-        if cell.ctype == xlrd.XL_CELL_BOOLEAN:
+        if cell.ctype == xlrd.XL_CELL_NUMBER:
+            value = identifier_value(value, xls_number_format(sheet, cell), strict=False)
+        elif cell.ctype == xlrd.XL_CELL_BOOLEAN:
             value = bool(value)
         elif cell.ctype == xlrd.XL_CELL_DATE:
             try:

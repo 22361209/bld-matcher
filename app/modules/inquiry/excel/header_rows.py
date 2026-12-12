@@ -5,7 +5,7 @@ from contextlib import closing
 from datetime import date
 import re
 
-from .reader import _is_cover_title, _is_manual_header_label, _looks_like_match_code, cached_xlsx_rows, has_source_value
+from .reader import _xls_cell_value, _is_cover_title, _is_manual_header_label, _looks_like_match_code, cached_xlsx_rows, has_source_value
 
 
 def validate_header_rows(overrides: dict[int, int] | None, sheet_count: int, match_columns: Sequence[int]) -> None:
@@ -156,6 +156,14 @@ def read_only_xlsx_header(path, sheet, selected, override, *, include_headers: b
     return number, ()
 
 
+def _xls_header_rows(sheet, selected: list[int]):
+    for index in range(sheet.nrows):
+        # A failed formula must not make a headerless sheet look empty.
+        for column in selected:
+            _xls_cell_value(sheet, index, column, identifier=False)
+        yield sheet.row_values(index)
+
+
 def xls_manual_headers(book, selected: list[int], overrides: dict[int, int] | None) -> dict[str, int | None]:
     validate_header_rows(overrides, book.nsheets, selected)
     headers = {}
@@ -167,8 +175,7 @@ def xls_manual_headers(book, selected: list[int], overrides: dict[int, int] | No
                     raise _invalid_header(sheet.name, override)
                 detected = override
             else:
-                rows = (sheet.row_values(index) for index in range(sheet.nrows))
-                detected = detect_header(rows, selected, headerless=override == 0)
+                detected = detect_header(_xls_header_rows(sheet, selected), selected, headerless=override == 0)
             if detected is not None:
                 headers[sheet.name] = detected - 1 if detected else None
     return headers

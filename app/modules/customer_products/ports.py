@@ -72,6 +72,7 @@ class CustomerFilePayload:
 class CatalogDrawingSource:
     path: Path = field(repr=False)
     original_name: str = ""
+    revision: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -184,6 +185,8 @@ class QuoteHistoryPort(Protocol):
 
 class ProductCatalogPort(Protocol):
     def info(self, bld_no: str) -> CatalogProductInfo | None: ...
+
+    def infos(self, codes: list[str]) -> dict[str, CatalogProductInfo]: ...
 
     def drawing_source(self, bld_no: str) -> CatalogDrawingSource | None: ...
 

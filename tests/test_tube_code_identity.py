@@ -2,7 +2,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 
 from app.database import connect
 from app.modules.costing.domain import CostingValidationError
@@ -11,6 +11,7 @@ from app.modules.materials.bom_query import MaterialBOM
 from app.modules.materials.bom_store import update_bom
 from app.modules.tubes.repository import TubeUnitOfWork
 from app.modules.tubes.service import TubeService
+from tests.test_costing_import import write_fixture
 
 
 class TubeCodeIdentityTest(unittest.TestCase):
@@ -96,3 +97,76 @@ class TubeCodeIdentityTest(unittest.TestCase):
         for alias in ("ke1002", "ke1003"):
             self.assertEqual(self.detail(alias)["source_code"], "ke1001")
             self.assertEqual(self.detail(alias)["weight_kg"], 1.5)
+
+    def tube_workbook(self, *records):
+        book = Workbook()
+        page = book.worksheets[0]
+        page.title = "2026"
+        for index, (code, weight, note, count) in enumerate(records, 3):
+            page.cell(index, 4, code)
+            page.cell(index, 5, "Ø40×32")
+            page.cell(index, 12, note)
+            for col, value in enumerate((40, 32, .1, 0, 0, count, weight), 13):
+                page.cell(index, col, value)
+        path = self.root / "test.xlsx"
+        book.save(path)
+        book.close()
+        return path
+
+    def test_workbook_fallback_is_per_tube_and_does_not_overwrite_special_manual_weight(self):
+        path = self.tube_workbook(("KE3001", "=M3*N3", "一只产品用2个管", 2), ("KE3002", None, "", 1))
+        self.tubes.import_workbook(path, actor="test")
+        for code in ("KE3001", "KE3002"):
+            self.assertEqual(self.tubes.costing_candidates(code)[0]["gross_weight"], "0.355104")
+        self.tubes.save(self.tube | {"code": "KG6028", "weight_kg": "0.75"}, actor="test")
+        for weight in (None, "=M4*N4", .9):
+            path = self.tube_workbook(("NEW", .1, "", 1), ("KG6028", weight, "", 1))
+            with self.subTest(weight=weight), self.assertRaisesRegex(ValueError, "第 4 行.*KG6028.*手工"):
+                self.tubes.import_workbook(path, actor="test")
+            self.assertEqual(self.detail("KG6028")["weight_kg"], .75)
+            self.assertIsNone(self.tubes.bom_detail("NEW"))
+
+    def test_missing_weight_and_incomplete_dimensions_cannot_erase_existing_weight(self):
+        self.tubes.save(self.tube, actor="test")
+        path = self.tube_workbook(("KE1001", "=M3*N3", "", 1))
+        with self.assertRaisesRegex(ValueError, "第 3 行.*KE1001.*手工重量"):
+            self.tubes.import_workbook(path, actor="test")
+        self.assertEqual(self.detail("KE1001")["weight_kg"], .5)
+        book = load_workbook(path)
+        book["2026"]["O3"] = None
+        book.save(path)
+        book.close()
+        with self.assertRaisesRegex(ValueError, "第 3 行.*KE1001.*重量"):
+            self.tubes.import_workbook(path, actor="test")
+        self.assertEqual(self.detail("KE1001")["weight_kg"], .5)
+
+    def test_cached_group_weight_is_verified_against_single_weight_before_import(self):
+        single = "=(M3^2-N3^2)/4*0.02466*(O3+P3+Q3)"
+        for formula, result in ((single + "*R3", .710208), (single, .355104), (single, .9)):
+            path = self.tube_workbook(("KE7001", formula, "一只产品用2个管", 2))
+            book = load_workbook(path)
+            write_fixture(path, book, {"2026": {"S3": result}})
+            book.close()
+            if result == .9:
+                with self.assertRaisesRegex(ValueError, "第 3 行.*KE7001.*单根"):
+                    self.tubes.import_workbook(path, actor="test")
+            else:
+                self.tubes.import_workbook(path, actor="test")
+            self.assertEqual(self.detail("KE7001")["weight_kg"], .355104)
+
+    def test_borrowed_source_preserves_suffix_and_requires_unambiguous_shorthand(self):
+        path = self.tube_workbook(("KE2001", .2, "", 1), ("KE2001A", .9, "", 1),
+                                  ("KE2002", None, "借用KE2001A", 1), ("KE2003", .3, "", 1),
+                                  ("KE2004", None, "借用2003", 1), ("KE2001-B", .8, "", 1),
+                                  ("KE2005", None, "借用KE2001-B，已核对", 1))
+        self.tubes.import_workbook(path, actor="test")
+        for alias, source, weight in (("KE2002", "KE2001A", .9), ("KE2004", "KE2003", .3),
+                                      ("KE2005", "KE2001-B", .8)):
+            self.assertEqual(self.detail(alias)["source_code"], source)
+            self.assertEqual(self.detail(alias)["weight_kg"], weight)
+        for note in ("借用2001", "借用2001管", "借用KE2001A/KE2001", "借用KE2001A、借用KE2001", "借用KE2001C", "=L2"):
+            path = self.tube_workbook(("KE2002", None, note, 1))
+            with self.subTest(note=note), self.assertRaisesRegex(ValueError, "第 3 行.*借用"):
+                self.tubes.import_workbook(path, actor="test")
+            self.assertEqual(self.detail("KE2002")["source_code"], "KE2001A")
+            self.assertEqual(self.detail("KE2002")["weight_kg"], .9)

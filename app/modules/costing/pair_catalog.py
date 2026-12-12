@@ -114,7 +114,11 @@ class CostingPairCatalog:
             raise CostingConflict("成本单已变化，请重新核对左右件。")
 
     def mirror_selected(self, selected: list[dict], *, actor: str) -> int:
+        return self.mirror_with_review(selected, actor=actor)[0]
+
+    def mirror_with_review(self, selected: list[dict], *, actor: str) -> tuple[int, list[str]]:
         actor = self.service._actor(actor)
+        missing = []
         if not isinstance(selected, list) or not 1 <= len(selected) <= 500:
             raise CostingValidationError("请勾选 1 至 500 个待镜像的型号。")
         with self.service._uow(True) as uow:
@@ -131,9 +135,11 @@ class CostingPairCatalog:
                                          or {row.get("id") for row in rows if isinstance(row.get("id"), str)}
                                          != {item["id"] for item in record["items"]}):
                     raise CostingValidationError("请核对本张成本单的所有明细。")
-                self.service._mirror_in_uow(uow.repository, record, rows, actor)
+                result = self.service._mirror_in_uow(uow.repository, record, rows, actor)
+                if result.get("peer_missing_weight"):
+                    missing.append(result["peer_code"])
             uow.commit()
-        return len(selected)
+        return len(selected), missing
 
     def link_existing(self, record_id: str, *, version: int, other_version: int,
                       matches: list[dict], actor: str) -> dict:

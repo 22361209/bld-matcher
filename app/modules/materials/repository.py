@@ -162,7 +162,7 @@ class SQLiteMaterialRepository:
         return MaterialBOM(self.connection).production(models)
 
     def preview_import(self, path) -> dict[str, Any]:
-        rows = read_material_rows(path)
+        rows = read_material_rows(path, require_details=True)
         seen = {r["sync_id"]: dict(r) for r in self.connection.execute("SELECT * FROM material_items")}
         fresh, conflicts = [], []
         for r in rows:

@@ -671,8 +671,9 @@ def rows_for_catalog(connection: sqlite3.Connection) -> tuple[list[dict], dict[s
                 },
             }
         )
+    # An inactive choice still overrides the legacy JSON mapping for this key.
     aliases = {
-        str(row["source_code"]): str(row["bld_no"])
-        for row in connection.execute("SELECT source_code, bld_no FROM aliases WHERE active = 1")
+        str(row["source_code"]): str(row["bld_no"]) if row["active"] else ""
+        for row in connection.execute("SELECT source_code, bld_no, active FROM aliases")
     }
     return products, aliases

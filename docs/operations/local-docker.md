@@ -71,6 +71,8 @@ uv run python tools/backup_local_runtime.py
 
 只有本机 5055 已停止、当前工作区采用默认本机运行目录时才允许备份。备份在 `~/Library/Application Support/BLD/backups/docker-desktop-<时间戳>/`，该目录不进入 Git、构建上下文或 NAS。主 SQLite 库及存在的 `data/costing-trial/costing.sqlite3` 均通过 SQLite Backup API 生成一致性副本，相关 WAL/SHM/journal 不裸拷；完整性检查作用于副本，不通过业务连接触发迁移。更新前也停止独立成本试用服务，避免备份期间源文件变化。配套保存 `data/`、`uploads/`、`outputs/`、`.env`，并生成校验清单。备份目录权限为 0700，`.env` 为 0600；失败备份保留明确的不完整标记。
 
+主库必须有产品表和型号列，已存在的成本试用库必须有核算单表和编码列。允许业务表空白或未安装试用库。零字节库、缺少必要表列或外键断裂会中止备份并保留 `INCOMPLETE.json`。发现 `snapshot-references` 时，查看 `foreign_key_violations` 数量，在隔离副本中核对引用，禁止直接清除关联。恢复演练会在迁移前检查两库，迁移后再次检查主库。
+
 验收命令：
 
 ```bash

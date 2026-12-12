@@ -10,6 +10,8 @@ from pathlib import Path, PurePosixPath
 from uuid import uuid4
 
 from app.helpers import safe_upload_name
+from app.modules.products.domain import ProductRecord
+from app.platform.record_revision import record_revision
 
 from .domain import (
     CatalogProductInfo,
@@ -76,22 +78,39 @@ class QuoteHistoryAdapter:
 class ProductCatalogAdapter:
     """惰性调用 products 模块：目录品名、首图与目录图纸来源。"""
 
-    def info(self, bld_no: str) -> CatalogProductInfo | None:
+    @staticmethod
+    def _drawing_revision(record: ProductRecord) -> str:
+        return record_revision({
+            "id": record.id, "bld_no": record.bld_no, "path": record.drawing_path,
+            "name": record.drawing_original_name, "updated_at": record.drawing_updated_at,
+        })
+
+    def _info(self, record: ProductRecord) -> CatalogProductInfo:
         from app.drawings import product_drawing_path
         from app.helpers import product_image_thumb_url, product_image_url
-        from app.modules.products.factory import get_product_service
 
-        record = get_product_service().find_by_bld(bld_no, active_only=False)
-        if record is None:
-            return None
         payload = record.web_payload()
+        has_drawing = product_drawing_path(payload) is not None
         return CatalogProductInfo(
             bld_no=record.bld_no,
             item_name=record.item,
             image_url=product_image_url(payload),
             thumb_url=product_image_thumb_url(payload),
-            has_drawing=product_drawing_path(payload) is not None,
+            has_drawing=has_drawing,
+            drawing_revision=self._drawing_revision(record) if has_drawing else "",
         )
+
+    def info(self, bld_no: str) -> CatalogProductInfo | None:
+        from app.modules.products.factory import get_product_service
+
+        record = get_product_service().find_by_bld(bld_no, active_only=False)
+        return self._info(record) if record else None
+
+    def infos(self, codes: list[str]) -> dict[str, CatalogProductInfo]:
+        from app.modules.products.factory import get_product_service
+
+        records = get_product_service().find_many_by_bld(codes, active_only=False)
+        return {code: self._info(record) for code, record in records.items()}
 
     def drawing_source(self, bld_no: str) -> CatalogDrawingSource | None:
         from app.drawings import product_drawing_path
@@ -103,7 +122,9 @@ class ProductCatalogAdapter:
         path = product_drawing_path(record.web_payload())
         if path is None:
             return None
-        return CatalogDrawingSource(path=path, original_name=record.drawing_original_name or path.name)
+        return CatalogDrawingSource(
+            path=path, original_name=record.drawing_original_name or path.name, revision=self._drawing_revision(record),
+        )
 
 
 class CustomerDrawingFileStore:

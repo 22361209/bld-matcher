@@ -163,6 +163,7 @@ def register(app) -> None:
                 version_text,
                 actor=actor_name(),
                 expected_file_id=request.form.get("file_id", "").strip(),
+                expected_version=request.form.get("version", ""),
             )
         except Exception as exc:
             return _failed("设置当前图纸版本", customer_id, exc)
@@ -180,6 +181,8 @@ def register(app) -> None:
                 customer_id,
                 product_id,
                 actor=actor_name(),
+                expected_version=request.form.get("version", ""),
+                expected_catalog_revision=request.form.get("catalog_revision", ""),
             )
         except Exception as exc:
             return _failed("引入产品目录图纸", customer_id, exc)
@@ -197,12 +200,7 @@ def register(app) -> None:
             abort(404)
         service = get_customer_product_service()
         try:
-            product = next(
-                (item for item in service.list_for_customer(customer_id) if item.id == product_id),
-                None,
-            )
-            if product is None:
-                raise CustomerProductValidationError("customer_product.not_found", "客户商品不存在。")
+            product = service.get_with_catalog(customer_id, product_id)
         except Exception as exc:
             if isinstance(exc, CustomerProductValidationError):
                 return jsonify({"ok": False, "error": exc.message}), 404
@@ -253,6 +251,8 @@ def register(app) -> None:
                 "kind_label": slot.kind_label if slot is not None else kind_labels[kind],
                 "bld_no": product.bld_no,
                 "current_version": slot.current_version if slot is not None else 0,
+                "version": product.edit_version,
+                "catalog_revision": product.catalog.drawing_revision if can("view_product_drawings") and product.catalog else "",
                 "catalog_has_drawing": bool(can("view_product_drawings") and product.catalog and product.catalog.has_drawing),
                 "versions": versions,
             }

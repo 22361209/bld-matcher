@@ -1208,7 +1208,7 @@ class BusinessSyncServiceTest(unittest.TestCase):
         read_modes = [call.args[1] for call in archive_open.call_args_list]
         self.assertEqual(read_modes.count("r:gz"), 3)
         self.assertEqual(result["products"]["deactivated"], 1)
-        self.assertEqual((target_drawings / "SYNC-PRODUCT.pdf").read_bytes(), b"source-drawing")
+        self.assertEqual((target_drawings / "pdf/SYNC-PRODUCT.pdf").read_bytes(), b"source-drawing")
         self.assertEqual((target_images / "SYNC-PRODUCT_1.webp").read_bytes(), source_image)
         self.assertEqual((target_images / "SYNC-PRODUCT_2.webp").read_bytes(), source_image_2)
         self.assertFalse((target_images / "LOCAL-OLD.webp").exists())

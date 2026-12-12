@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Mapping
 
-from app.matcher import CatalogMatch, ProductCatalog, compact_text, normalize_code
+from app.matcher import CatalogMatch, ProductCatalog, compact_text
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,11 +100,7 @@ def apply_adjustment(
         return None, None, ""
     if match is None:
         raise ValueError("只有唯一命中的产品可以进行本次报价调整。")
-    conflict_candidates: tuple[str, ...] = ()
-    if " / " in match.bld_no:
-        conflict_candidates = tuple(
-            part.strip() for part in match.bld_no.split(" / ") if normalize_code(part)
-        )
+    conflict_candidates = tuple(compact_text(row["BLD NO."]) for row in match.candidate_rows)
     if adjustment.expected_bld_no.upper() != match.bld_no.upper():
         raise ValueError("查询结果已变化，请重新查询后再调整产品或单价。")
 

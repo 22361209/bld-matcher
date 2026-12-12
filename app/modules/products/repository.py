@@ -72,6 +72,11 @@ ConnectionFactory = Callable[[Path], sqlite3.Connection]
 
 
 class SQLiteProductUnitOfWork:
+    def join(self, transaction: object) -> SQLiteProductRepository:
+        if not isinstance(transaction, sqlite3.Connection) or not transaction.in_transaction:
+            raise RuntimeError("Joining a product write requires an active transaction.")
+        return SQLiteProductRepository(transaction, self.database_path)
+
     def __init__(self, database_path: Path, *, connection_factory: ConnectionFactory = connect) -> None:
         self.database_path = database_path
         self.connection_factory = connection_factory

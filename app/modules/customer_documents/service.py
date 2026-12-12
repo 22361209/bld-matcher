@@ -212,14 +212,21 @@ class CustomerDocumentService:
                 self._cleanup(prepared, promoted=promoted, pending=pending)
             raise
 
-    def archive(self, customer_id: int, group_id: int, *, actor: str) -> CustomerDocumentGroup:
+    def archive(
+        self, customer_id: int, group_id: int, *, actor: str, expected_version: str | None = None,
+    ) -> CustomerDocumentGroup:
         with self.unit_of_work_factory() as unit_of_work:
+            unit_of_work.repository.begin_write()
             customer = unit_of_work.repository.customer_identity(customer_id)
             group = unit_of_work.repository.get_group(customer_id, group_id)
             if customer is None or group is None:
                 raise CustomerDocumentValidationError("customer_document.not_found", "客户资料不存在。")
             if group.archived:
                 return group
+            if expected_version is not None and group.edit_version != expected_version:
+                raise CustomerDocumentValidationError(
+                    "customer_document.conflict", "客户资料或文件版本已变化，请核对最新内容后再归档。"
+                )
             if not unit_of_work.repository.archive_group(customer_id, group_id, actor=actor):
                 raise CustomerDocumentValidationError("customer_document.conflict", "客户资料已发生变化，请刷新后重试。")
             unit_of_work.repository.audit(

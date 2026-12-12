@@ -5,15 +5,18 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from app.locks import ImportLockError, import_lock
-from app.quote_import import decode_rows, encode_rows, parse_quote_import_file
+from app.quote_import import QuoteSheetError, decode_rows, encode_rows, parse_quote_import_file
 
-from .domain import DrawingFileReference
+from .domain import DrawingFileReference, QuoteValidationError
 from .ports import ImportLockBusyError
 
 
 class ExcelQuoteImportAdapter:
     def parse(self, path: Path, *, customer_name: str, currency: str) -> dict:
-        return parse_quote_import_file(path, customer_name=customer_name, currency=currency)
+        try:
+            return parse_quote_import_file(path, customer_name=customer_name, currency=currency)
+        except QuoteSheetError as exc:
+            raise QuoteValidationError("quote.invalid_worksheet", str(exc), field="quote_file") from exc
 
     def encode(self, rows: list[dict]) -> str:
         return encode_rows(rows)

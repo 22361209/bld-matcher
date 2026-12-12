@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Lock
@@ -131,6 +132,12 @@ class ProductService:
             return None
         return product
 
+    def find_many_by_bld(self, codes: list[str], *, active_only: bool = True) -> dict[str, ProductRecord]:
+        self.bootstrap_port()
+        with self.unit_of_work_factory() as unit_of_work:
+            records = unit_of_work.repository.get_by_blds(list(dict.fromkeys(codes)))
+        return {key: record for key, record in records.items() if not active_only or record.active}
+
     def stats(self) -> ProductStats:
         self.bootstrap_port()
         with self.unit_of_work_factory() as unit_of_work:
@@ -148,8 +155,7 @@ class ProductService:
             catalog: ProductCatalog | None = None
             for _ in range(3):
                 snapshot, rows, aliases = repository.catalog_snapshot()
-                aliases.update(legacy_aliases)
-                catalog = ProductCatalog(rows, manual_map=aliases) if rows else None
+                catalog = ProductCatalog(rows, manual_map=aliases, legacy_aliases=legacy_aliases) if rows else None
                 current_aliases = self.legacy_alias_port()
                 with self._catalog_lock:
                     if legacy_aliases == current_aliases and repository.catalog_version() == snapshot:
@@ -509,6 +515,17 @@ class ProductService:
         self.invalidate_catalog()
         return models
 
+    @contextmanager
+    def _price_repository(self, transaction: object | None) -> Iterator[ProductRepository]:
+        if transaction is not None:
+            # API writes already have a writer lock. Bootstrapping here could need another one.
+            yield self.unit_of_work_factory().join(transaction)
+            return
+        self.bootstrap_port()
+        with self.unit_of_work_factory() as unit_of_work:
+            yield unit_of_work.repository
+            unit_of_work.commit()
+
     def update_price(
         self,
         product_id: int,
@@ -516,24 +533,20 @@ class ProductService:
         price_cny: float,
         expected_updated_at: str,
         actor: str,
+        transaction: object | None = None,
     ) -> ProductRecord:
-        self.bootstrap_port()
-        with self.unit_of_work_factory() as unit_of_work:
-            current = unit_of_work.repository.get(product_id)
-            if current is None:
-                raise ProductNotFoundError(product_id)
-            product = unit_of_work.repository.update_price(
+        with self._price_repository(transaction) as repository:
+            product = repository.update_price(
                 product_id,
                 price_cny=price_cny,
                 expected_updated_at=expected_updated_at,
                 actor=actor,
             )
             if product is None:
-                latest = unit_of_work.repository.get(product_id)
+                latest = repository.get(product_id)
                 if latest is None:
                     raise ProductNotFoundError(product_id)
                 raise ProductVersionConflictError(product_id, latest.updated_at)
-            unit_of_work.commit()
         self.invalidate_catalog()
         return product
 

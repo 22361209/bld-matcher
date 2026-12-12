@@ -4,12 +4,14 @@ import os
 import re
 import shutil
 import unicodedata
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 from uuid import uuid4
+
+from openpyxl import load_workbook
 
 from app.helpers import clean_original_filename, safe_upload_name
 from app.locks import ImportLockError, import_lock
@@ -28,6 +30,16 @@ DEFAULT_DRAWING_CATEGORY = "球销"
 
 def _portable_filename_key(filename: str) -> str:
     return unicodedata.normalize("NFC", filename).casefold()
+
+
+def _has_formulas(path: Path) -> bool:
+    # openpyxl drops saved formula results on every sheet when rewriting even one cell.
+    with closing(load_workbook(path, read_only=True)) as book:
+        for sheet in book.worksheets:
+            sheet.reset_dimensions()
+            if any(cell.data_type == "f" for row in sheet.rows for cell in row):
+                return True
+    return False
 
 
 class MaterialImportBusyError(RuntimeError):
@@ -135,7 +147,8 @@ class MaterialFileAdapter:
         )
         try:
             shutil.copy2(upload_path, temporary)
-            normalized = sync_material_specs_from_dimensions(temporary)
+            # Archive formula workbooks unchanged. The importer derives the spec from I:K in either case.
+            normalized = 0 if _has_formulas(temporary) else sync_material_specs_from_dimensions(temporary)
             os.replace(temporary, self.material_data_path)
         finally:
             temporary.unlink(missing_ok=True)

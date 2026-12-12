@@ -31,8 +31,8 @@ class LocalRuntimeBackupTest(unittest.TestCase):
         (self.project / ".env").write_text("SECRET_KEY=private-fixture-secret\n", encoding="utf-8")
         self.database = self.project / "data/products.sqlite3"
         with sqlite3.connect(self.database) as connection:
-            connection.execute("CREATE TABLE fixture (value TEXT)")
-            connection.execute("INSERT INTO fixture VALUES ('baseline')")
+            connection.execute("CREATE TABLE products (bld_no TEXT)")
+            connection.execute("INSERT INTO products VALUES ('baseline')")
         self.backup_root = self.root / "backups"
         self.environment = patch.dict(os.environ)
         self.environment.start()
@@ -48,9 +48,39 @@ class LocalRuntimeBackupTest(unittest.TestCase):
         path = self.project / "data/costing-trial/costing.sqlite3"
         path.parent.mkdir()
         with sqlite3.connect(path) as connection:
-            connection.execute("CREATE TABLE costs (code TEXT, amount TEXT)")
-            connection.execute("INSERT INTO costs VALUES ('COST-BASE', '100')")
+            connection.execute("CREATE TABLE costing_records (code TEXT, amount TEXT)")
+            connection.execute("INSERT INTO costing_records VALUES ('COST-BASE', '100')")
         return path
+
+    def test_zero_byte_or_wrong_business_database_keeps_backup_incomplete(self) -> None:
+        for path in (self.database, self._trial_database()):
+            original = path.read_bytes()
+            for empty in (True, False):
+                with self.subTest(database=path.name, zero_bytes=empty):
+                    path.write_bytes(b"")
+                    if not empty:
+                        with sqlite3.connect(path) as db:
+                            db.execute("CREATE TABLE unrelated (id INTEGER)")
+                    with self.assertRaises(backup.BackupError) as caught:
+                        self._create()
+                    self.assertEqual(caught.exception.code, "snapshot-schema")
+                    self.assertTrue((caught.exception.backup_dir / "INCOMPLETE.json").is_file())
+                    self.assertFalse((caught.exception.backup_dir / "manifest.json").exists())
+            path.write_bytes(original)
+
+    def test_dangling_reference_retains_snapshot_but_fails_verification(self) -> None:
+        with sqlite3.connect(self.database) as db:
+            db.execute("PRAGMA foreign_keys=OFF")
+            db.execute("CREATE TABLE bom_parts(code TEXT PRIMARY KEY)")
+            db.execute("CREATE TABLE bom_links(child TEXT REFERENCES bom_parts(code))")
+            db.execute("INSERT INTO bom_links VALUES('missing')")
+        with self.assertRaises(backup.BackupError) as caught:
+            self._create()
+        self.assertEqual(caught.exception.code, "snapshot-references")
+        directory = caught.exception.backup_dir
+        self.assertTrue((directory / backup.DATABASE_PATHS[0]).is_file())
+        self.assertEqual(json.loads((directory / "INCOMPLETE.json").read_text())["foreign_key_violations"], 1)
+        self.assertFalse((directory / "manifest.json").exists())
 
     def test_complete_private_backup_preserves_source_and_manifest_has_no_secret(self) -> None:
         before = backup._inventory(self.project)
@@ -76,7 +106,7 @@ class LocalRuntimeBackupTest(unittest.TestCase):
         self.addCleanup(writer.close)
         writer.execute("PRAGMA journal_mode=WAL")
         writer.execute("PRAGMA wal_autocheckpoint=0")
-        writer.execute("INSERT INTO fixture VALUES ('committed-in-wal')")
+        writer.execute("INSERT INTO products VALUES ('committed-in-wal')")
         writer.commit()
         wal = Path(str(self.database) + "-wal")
         self.assertGreater(wal.stat().st_size, 0)
@@ -85,7 +115,7 @@ class LocalRuntimeBackupTest(unittest.TestCase):
         self.assertEqual(self.database.read_bytes(), before_database)
         self.assertEqual(wal.read_bytes(), before_wal)
         with sqlite3.connect(destination / "data/products.sqlite3") as snapshot:
-            self.assertEqual(snapshot.execute("SELECT value FROM fixture").fetchall(), [("baseline",), ("committed-in-wal",)])
+            self.assertEqual(snapshot.execute("SELECT bld_no FROM products").fetchall(), [("baseline",), ("committed-in-wal",)])
         self.assertFalse((destination / "data/products.sqlite3-wal").exists())
         self.assertFalse((destination / "data/products.sqlite3-shm").exists())
 
@@ -100,7 +130,7 @@ class LocalRuntimeBackupTest(unittest.TestCase):
         self.assertEqual(backup._inventory(self.project), before)
         self.assertFalse(Path(str(self.database) + "-shm").exists())
         with connect(destination / "data/products.sqlite3") as snapshot:
-            self.assertEqual(snapshot.execute("SELECT value FROM fixture").fetchall(), [("baseline",)])
+            self.assertEqual(snapshot.execute("SELECT bld_no FROM products").fetchall(), [("baseline",)])
 
     def test_optional_trial_cost_database_uses_backup_api_and_includes_committed_wal(self) -> None:
         trial = self._trial_database()
@@ -109,7 +139,7 @@ class LocalRuntimeBackupTest(unittest.TestCase):
         self.addCleanup(writer.close)
         writer.execute("PRAGMA journal_mode=WAL")
         writer.execute("PRAGMA wal_autocheckpoint=0")
-        writer.execute("INSERT INTO costs VALUES ('COST-WAL', '140')")
+        writer.execute("INSERT INTO costing_records VALUES ('COST-WAL', '140')")
         writer.commit()
         wal = Path(str(trial) + "-wal")
         self.assertGreater(wal.stat().st_size, 0)
@@ -119,7 +149,7 @@ class LocalRuntimeBackupTest(unittest.TestCase):
         self.assertEqual(trial.read_bytes(), before_database)
         self.assertEqual(wal.read_bytes(), before_wal)
         with sqlite3.connect(snapshot) as connection:
-            self.assertEqual(connection.execute("SELECT * FROM costs ORDER BY code").fetchall(),
+            self.assertEqual(connection.execute("SELECT * FROM costing_records ORDER BY code").fetchall(),
                              [("COST-BASE", "100"), ("COST-WAL", "140")])
             self.assertEqual(connection.execute("PRAGMA integrity_check").fetchall(), [("ok",)])
         for suffix in ("-wal", "-shm", "-journal"):

@@ -64,22 +64,22 @@ def read_references(values: WorkbookValues) -> dict:
             if not any(values.raw[sheet][row - 1]):
                 continue
             entry: dict[str, Any] = {
-                field: _numeric_cell(values, sheet, f"{column}{row}") if field in numeric else text(values.cell(sheet, f"{column}{row}"))
+                field: _numeric_cell(values, sheet, f"{column}{row}") if field in numeric else values.display_text(sheet, f"{column}{row}")
                 for field, column in fields.items()
             }
             entry["source_info"] = values.snapshot(sheet, row)
             references[kind].append(entry)
     references["rates"] = [
-        {"name": text(values.cell("摆臂成本核算", f"D{row}")), "amount": _numeric_cell(values, "摆臂成本核算", f"H{row}"),
+        {"name": name, "amount": _numeric_cell(values, "摆臂成本核算", f"H{row}"),
          "source_info": values.snapshot("摆臂成本核算", row)}
-        for row in range(1, 7) if text(values.cell("摆臂成本核算", f"D{row}"))
+        for row in range(1, 7) if (name := values.display_text("摆臂成本核算", f"D{row}"))
     ]
     references["scrap"] = []
     for row in range(2, len(values.raw.get("片件重量", [])) + 1):
         code = values.identity("片件重量", f"A{row}")
         if not code:
             continue
-        entry = {"code": code, "name": text(values.cell("片件重量", f"B{row}")), "source_info": values.snapshot("片件重量", row)}
+        entry = {"code": code, "name": values.display_text("片件重量", f"B{row}"), "source_info": values.snapshot("片件重量", row)}
         for field, column in {"unit_price": "C", "gross_weight": "D", "net_weight": "E", "scrap_weight": "F", "amount": "H"}.items():
             entry[field] = _numeric_cell(values, "片件重量", f"{column}{row}")
         gross, net = decimal_value(entry["gross_weight"]), decimal_value(entry["net_weight"])

@@ -1,13 +1,22 @@
 """Resolve PDFs by product identity using the repository's own drawing root."""
 from __future__ import annotations
 
+import hashlib
 import sqlite3
 from pathlib import Path
 
 from app.drawings import drawing_owners
 from app.media_names import drawing_storage_name, media_name_key
+from app.platform.record_revision import revision_time
 
-from ._media_transaction import CheckedManifest, archive_media_files
+from ._media_transaction import CheckedManifest, archive_media_files, media_copy_path, normalized_media_target
+
+
+def display_name(value: object) -> str:
+    """The original filename is an optional display label, never a storage path."""
+    if not isinstance(value, str) or not value.isprintable() or "/" in value or "\\" in value:
+        return ""
+    return value if value.lower().endswith(".pdf") and len(value) <= 255 else ""
 
 
 def product_drawing_sources(
@@ -28,9 +37,9 @@ def product_drawing_sources(
         stored = Path(str(product.get("drawing_path") or ""))
         relative = Path("pdf") / name
         source = root / relative
-        if (stored.parent == Path("drawings/pdf") and stored.suffix.lower() == ".pdf"
-                and (pdf / stored.name).is_file()):
-            source = pdf / stored.name
+        if (stored.parent in (Path("drawings/pdf"), Path("drawings")) and stored.suffix.lower() == ".pdf"
+                and (root / stored.relative_to("drawings")).is_file()):
+            source = root / stored.relative_to("drawings")
         elif not source.is_file():
             # Early packages kept active PDFs directly under drawings/.
             relative = Path(name)
@@ -83,6 +92,59 @@ def check_imported_drawings(connection: sqlite3.Connection, written: set[str]) -
             raise ValueError(f"产品 {'、'.join(sorted(owners))} 的图纸或图片文件名冲突，请先核对编号。")
 
 
+def previous_drawing_paths(connection: sqlite3.Connection, manifest: dict) -> set[Path]:
+    """Preview the existing explicit references that a canonical PDF can supersede."""
+    if not isinstance(manifest, CheckedManifest) or not manifest.media_paths["drawings"]:
+        return set()
+    names = {media_name_key(path.name) for path in manifest.media_paths["drawings"]}
+    result = set()
+    for code, reference in connection.execute("SELECT bld_no, drawing_path FROM products WHERE drawing_path <> ''"):
+        if media_name_key(drawing_storage_name(code)) not in names:
+            continue
+        stored = Path(reference)
+        if stored.parent in (Path("drawings/pdf"), Path("drawings")) and stored.suffix.lower() == ".pdf":
+            result.add(stored.relative_to("drawings"))
+    return result
+
+
+def _same_pdf(target: Path, backup: Path | None) -> bool:
+    if backup is None or target.stat().st_size != backup.stat().st_size:
+        return False
+    with target.open("rb") as current, backup.open("rb") as old:
+        return hashlib.file_digest(current, "sha256").digest() == hashlib.file_digest(old, "sha256").digest()
+
+
+def apply_drawing_references(
+    connection: sqlite3.Connection, manifest: dict, products: list[dict], root: Path, backup_root: Path,
+    changes: list[tuple[Path, Path | None]],
+) -> None:
+    """Bind verified PDF copies to the actual local filenames, then retire exclusive old files."""
+    if not isinstance(manifest, CheckedManifest) or not manifest.media_paths["drawings"]:
+        return
+    previous = previous_drawing_paths(connection, manifest)
+    copied = {normalized_media_target(path.relative_to(root)): (path, backup)
+              for path, backup in changes if path.is_relative_to(root)}
+    by_name = {media_name_key(drawing_storage_name(r["bld_no"])): r["bld_no"]
+               for r in products if r.get("active") not in (0, "0", False)}
+    originals = manifest.get("product_drawing_names")
+    for entry in manifest.media_paths["drawings"]:
+        code = by_name[media_name_key(entry.name)]  # checked by drawing_import_problem
+        key = normalized_media_target(media_copy_path("drawings", entry))
+        row = connection.execute("SELECT * FROM products WHERE bld_no=?", (code,)).fetchone()
+        if row is None or key not in copied:
+            raise ValueError(f"未找到产品 {code} 或其图纸，整包导入已取消。")
+        path, backup = copied[key]
+        reference = (Path("drawings") / path.relative_to(root)).as_posix()
+        original = display_name(originals.get(entry.as_posix())) if isinstance(originals, dict) else ""
+        if reference == row["drawing_path"] and row["drawing_updated_at"] and _same_pdf(path, backup):
+            if not original or original == row["drawing_original_name"]:
+                continue
+        connection.execute("""UPDATE products SET drawing_path=?, drawing_original_name=?, drawing_updated_at=?
+                              WHERE id=?""",
+                           (reference, original or path.name, revision_time(row["drawing_updated_at"]), row["id"]))
+    archive_deleted_drawings(connection, previous, root, backup_root, changes)
+
+
 def deletion_paths(connection: sqlite3.Connection, codes: set[str]) -> set[Path]:
     if not codes:
         return set()
@@ -103,6 +165,6 @@ def archive_deleted_drawings(
 ) -> None:
     # Resolve owners after the selected rows are gone. A surviving product
     # can still use the same file via its explicit path or legacy fallback.
-    remaining = drawing_owners(connection)
+    remaining = drawing_owners(connection, include_legacy_root=True)
     exclusive = {relative for relative in paths if media_name_key(relative.name) not in remaining}
     archive_media_files(exclusive, root, backup_root / "drawings", changes)

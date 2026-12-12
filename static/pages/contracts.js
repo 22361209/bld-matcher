@@ -152,9 +152,9 @@ export function setupContractProductLookup(body, { isSalesContract, syncRows }) 
     if (!previous || previous.code === code(input)) return;
     // Invalidate on input, even if the user types the same model again before blur.
     lookups.delete(row);
-    for (const [selector, key] of fields) {
+    for (const [selector] of fields) {
       const field = row.querySelector(selector);
-      if (!previous.edited.has(field) && field.value === previous.product?.[key]) field.value = "";
+      if (!previous.edited.has(field) && field.value === previous.filled.get(field)) field.value = "";
     }
     if (previous.autoPrice) {
       row.querySelector('[name="unit_price[]"]').value = "";
@@ -176,7 +176,7 @@ export function setupContractProductLookup(body, { isSalesContract, syncRows }) 
     const row = input.closest("tr");
     const key = code(input);
     if (!key || !row || lookups.has(row)) return;
-    const state = { code: key, autoPrice: false, edited: new Set() };
+    const state = { code: key, autoPrice: false, edited: new Set(), filled: new Map() };
     lookups.set(row, state);
     try {
       let product = productCache.get(key);
@@ -196,7 +196,10 @@ export function setupContractProductLookup(body, { isSalesContract, syncRows }) 
       for (const [selector, field] of fields) {
         const target = row.querySelector(selector);
         if (target.value.trim()) state.edited.add(target);
-        if (!state.edited.has(target)) target.value = product[field] || "";
+        if (!state.edited.has(target)) {
+          target.value = (product[field] || "").replace(/\s*[\r\n]+\s*/g, " / ");
+          state.filled.set(target, target.value);
+        }
       }
       const price = row.querySelector('[name="unit_price[]"]');
       if (isSalesContract && !price.readOnly && !price.value && !state.edited.has(price) && product.price_cny != null) {

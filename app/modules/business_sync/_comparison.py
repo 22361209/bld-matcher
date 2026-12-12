@@ -5,6 +5,7 @@ import json
 import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 from app.modules.costing.business_sync import costing_state, current_stamping_source_ids
@@ -16,7 +17,8 @@ from app.platform.sync_identity import material_match_key, quote_match_key
 from app.product_media import product_image_deletion_paths
 
 from ._media_transaction import archive_media_state, media_digests
-from ._product_drawings import deletion_paths
+from ._date_changes import DateScope
+from ._product_drawings import deletion_paths, previous_drawing_paths
 from ._product_image_transfer import product_image_state
 from ._schema import COMPARISON_EXCLUDED_COLUMNS, DATASETS, FIELD_LABELS, LOCAL_MEDIA_COLUMNS, MEDIA_DIRECTORIES
 from ._tube_weights import normalize_synced_tube
@@ -32,13 +34,8 @@ def changed(
     incoming: dict[str, object],
     record_columns: list[str],
 ) -> bool:
-    ignored = LOCAL_MEDIA_COLUMNS.get(key, set())
-    if key == "products":
-        # Importing images advances the local timestamp without changing catalog fields.
-        ignored = ignored | {"updated_at", "created_at"}
-    elif key == "quotes":
-        # Local edit counters and timestamps can differ even after accepting the same quote.
-        ignored = ignored | COMPARISON_EXCLUDED_COLUMNS
+    # Local timestamps, attachments and edit counters can change independently of shared data.
+    ignored = LOCAL_MEDIA_COLUMNS.get(key, set()) | COMPARISON_EXCLUDED_COLUMNS
     return local is None or any(
         local[column] != incoming.get(column)
         for column in record_columns
@@ -51,6 +48,16 @@ def revision_column(key: str) -> str:
     return "removed_at" if key in {"bom_removed_links", "bom_removed_sources"} else "updated_at"
 
 
+def newer_revision(incoming: object, current: object) -> bool:
+    left, right = str(incoming or ""), str(current or "")
+    try:
+        return datetime.fromisoformat(left) > datetime.fromisoformat(right)
+    except ValueError:
+        return left > right  # legacy timestamps may be year-only values
+    except TypeError:
+        return False  # mixing offset-aware and local times cannot establish an order
+
+
 def status(
     key: str,
     local: sqlite3.Row | None,
@@ -60,15 +67,46 @@ def status(
     if local is None:
         return "new"
     if not changed(key, local, incoming, record_columns):
+        # A restored relationship can have exactly the same usage as before.
+        # Keep the restoration clock so a delayed removal cannot delete it.
+        if key == "bom_links" and newer_revision(incoming["updated_at"], local["updated_at"]):
+            return "updated"
         return "unchanged"
     revision = revision_column(key)
-    if key == "quotes" or str(incoming.get(revision) or "") < str(local[revision] or ""):
+    # A drawing upload or a local owner change advances the row clock. No existing
+    # package can establish that a different price/status was actually edited later.
+    sensitive = {"products": ("price_cny", "active"), "customers": ("status",)}
+    if key == "quotes" or any(local[k] != incoming.get(k) for k in sensitive.get(key, ())):
+        return "conflict"
+    if not newer_revision(incoming.get(revision), local[revision]):
         return "conflict"
     return "updated"
 
 
 def changes_customer_identity(local: sqlite3.Row | None, incoming: dict[str, object]) -> bool:
     return local is not None and any(local[key] != incoming.get(key, local[key]) for key in ("name", "code"))
+
+
+def customer_name_key(value: object) -> str:
+    return " ".join(str(value or "").split()).casefold()
+
+
+def customer_collisions(connection: sqlite3.Connection, payload: dict) -> dict[str, str]:
+    """Map a disputed package name to its own local name, never to the homonym's ID."""
+    if not payload.get("customers"):
+        return {}
+    local = dict(connection.execute("SELECT sync_id, name FROM customers"))
+    by_name = {customer_name_key(name): identifier for identifier, name in local.items()}
+    blocked = {}
+    for customer in payload["customers"]:
+        if not customer.get("name") or not customer.get("sync_id"):
+            raise ValueError("数据包中的客户缺少名称或同步标识。")
+        key, identity = customer_name_key(customer["name"]), customer["sync_id"]
+        if key in by_name and by_name[key] != identity:
+            if identity not in local:
+                raise ValueError(f"包内客户「{customer['name']}」与本机同名客户标识不同，请先核对客户资料。")
+            blocked[key] = local[identity]
+    return blocked
 
 
 def unresolved_customers(
@@ -102,6 +140,25 @@ def check_archived_material_changes(connection, payload):
             raise ValueError(f"旧版数据包修改了已归档的 {source['model']} / {source['code']}，请使用含 BOM 的新版数据包。")
 
 
+def check_bom_identities(connection: sqlite3.Connection, payload: dict) -> None:
+    """Keep exact spellings in references and SQLite's NOCASE primary key in agreement."""
+    if "bom_parts" not in payload:
+        return
+    codes = {code.casefold(): code for code, in connection.execute("SELECT code FROM bom_parts")}
+    for section, fields in (("bom_parts", ("code", "plate")), ("bom_links", ("parent", "child")),
+                            ("bom_removed_links", ("parent", "child"))):
+        for row in payload.get(section, []):
+            for field in fields:
+                code = row.get(field)
+                if not code:
+                    continue
+                if not isinstance(code, str):
+                    raise ValueError("BOM 物料编码无效。")
+                other = codes.setdefault(code.casefold(), code)
+                if other != code:
+                    raise ValueError(f"BOM 物料编码 {other} 与 {code} 大小写不同，请统一编号后重新同步。")
+
+
 def package_digest(package_path: Path) -> str:
     digest = hashlib.sha256()
     with package_path.open("rb") as package:
@@ -119,6 +176,9 @@ def local_media_state(connection: sqlite3.Connection, manifest: dict[str, object
     if isinstance(version, int) and version >= 4 and "product_images" in destinations:
         state["image_slots"] = product_image_state(connection, manifest, destinations.pop("product_images"))
     state.update(archive_media_state(manifest, destinations))
+    if "drawings" in destinations:
+        previous = previous_drawing_paths(connection, manifest)
+        state["drawings"].update(media_digests(destinations["drawings"], previous))
     changes = manifest.get("date_changes")
     if isinstance(changes, dict):
         codes = {row["identity"] for row in changes["deletions"] if row["dataset"] == "products"}
@@ -131,8 +191,11 @@ def local_media_state(connection: sqlite3.Connection, manifest: dict[str, object
 
 def state_token(connection: sqlite3.Connection, package_path: Path, datasets: tuple[str, ...], *, material_sources: set[str],
                 deletions: dict[str, dict[str, str]], media_state: dict[str, dict[str, str | None]],
+                scope: DateScope | None = None,
                 development_file_dir: Path | None = None, development_rows: list[dict] | None = None) -> str:
     state: dict[str, object] = {"deletions": deletions, "media": media_state}
+    if scope is not None:
+        state["deletion_links"] = scope.links
     if "quotes" in datasets:
         # Quotes-only imports still depend on the local customer chosen in preview.
         state["quote_customers"] = [list(row) for row in connection.execute(
@@ -160,6 +223,10 @@ def state_token(connection: sqlite3.Connection, package_path: Path, datasets: tu
         rows = connection.execute(
             f"SELECT {', '.join(record_columns)} FROM {table} ORDER BY {identity}"
         ).fetchall()
+        if scope is not None and key == "products":
+            # Date packages never deactivate unlisted products. Media ownership
+            # is also checked against the full catalog under the write lock.
+            rows = [row for row in rows if row[identity] in scope.products]
         state[key] = [[row[column] for column in record_columns] for row in rows]
     payload = json.dumps(
         {"package": package_digest(package_path), "state": state},
@@ -232,6 +299,7 @@ def incoming_status(
     material_matches: MaterialIdentityMatches | None,
     bom_matches: dict[str, sqlite3.Row],
     deleted_at: str | None = None,
+    blocked_customers: dict[str, str] | None = None,
 ) -> tuple[str, sqlite3.Row | None, bool]:
     identity = DATASETS[key][1]
     local_row = local.get(str(incoming[identity]))
@@ -240,6 +308,8 @@ def incoming_status(
         # importing one must never silently reactivate a local disabled customer.
         incoming.setdefault("code", local_row["code"] if local_row is not None else "")
         incoming.setdefault("status", local_row["status"] if local_row is not None else "active")
+        if blocked_customers and customer_name_key(incoming["name"]) in blocked_customers:
+            return "conflict", local_row, False
     if key == "products":
         incoming.update(catalog_values(incoming, dict(local_row) if local_row else {}))
     if local_row is None and deleted_at:
@@ -256,6 +326,11 @@ def incoming_status(
     # The old business-key adoption applies only to unnumbered historical quotes.
     if key == "quotes" and local_row is not None:
         incoming["quote_no"] = local_row["quote_no"]
+        if blocked_customers and (target := blocked_customers.get(customer_name_key(incoming["customer_name"]))):
+            # Compare with the only allowed mapped name. Re-importing an already resolved
+            # quote is a no-op, but an existing link to the homonym must be reviewed.
+            effective = dict(incoming, customer_name=target)
+            return status(key, local_row, effective, record_columns), local_row, False
     if local_row is None and key == "quotes" and not incoming.get("quote_no"):
         match = quote_match_key(incoming)
         candidates = [row for row in local_rows if not row["quote_no"] and quote_match_key(dict(row)) == match]

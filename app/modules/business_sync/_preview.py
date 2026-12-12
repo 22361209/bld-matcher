@@ -17,10 +17,13 @@ from ._comparison import (
     MATERIAL_IDENTITY_CONFLICT,
     bom_origin_matches,
     check_archived_material_changes,
+    check_bom_identities,
     all_comparison_fields,
     package_digest,
     columns,
     comparison_fields,
+    customer_collisions,
+    customer_name_key,
     incoming_status,
     legacy_material_matches,
     local_media_state,
@@ -31,7 +34,7 @@ from ._comparison import (
     state_token,
     syncable_incoming_rows,
 )
-from ._date_changes import check_product_identities, local_deletions, preview_deletions
+from ._date_changes import check_product_identities, date_scope, local_deletions, preview_deletions
 from ._package_archive import Manifest, PackageReader, Payload
 from ._package_snapshot import prepared_package
 from ._product_drawings import drawing_import_problem
@@ -79,6 +82,8 @@ def _preview_package(
         # Keep comparison rows, customer choices and the token in one read snapshot.
         connection.execute("BEGIN")
         check_product_identities(connection, payload, date_changes)
+        check_bom_identities(connection, payload)
+        blocked_customers = customer_collisions(connection, payload)
         deletions = local_deletions(connection, payload) if date_changes else {}
         number_changes = plan_quote_numbers(
             connection, payload.get("quotes", []), cast(dict, manifest.get("quote_batch_peers", {})),
@@ -136,6 +141,7 @@ def _preview_package(
                     material_matches,
                     bom_matches,
                     deleted_at,
+                    blocked_customers,
                 )
                 counts[row_status] += 1
                 if key == "products" and row_status == "new":
@@ -162,17 +168,22 @@ def _preview_package(
                     elif row_status == "conflict" and not denied:
                         optional_names[str(incoming[identity])] = name
                 if row_status == "conflict":
+                    homonym = key == "customers" and customer_name_key(incoming["name"]) in blocked_customers
+                    comparison = incoming
+                    if key == "quotes" and (target := blocked_customers.get(customer_name_key(incoming["customer_name"]))):
+                        comparison = dict(incoming, customer_name=target)
                     protected = material_matches is not None and str(incoming[identity]) in material_matches.protected
                     restore = [{"label": "记录状态", "before": "已删除", "after": "恢复包内记录", "changed": True}]
                     conflicts.append(
                         {
                             **({"selectable": False, "reason": MATERIAL_IDENTITY_CONFLICT} if protected else {}),
                             **({"selectable": False, "reason": f"缺少权限（{denied}）。"} if denied else {}),
+                            **({"selectable": False, "reason": "本机同名客户标识不同，保留本机名称。"} if homonym else {}),
                             "key": str(incoming[identity]),
                             "label": preview_label(key, incoming),
-                            "fields": comparison_fields(key, local_row, incoming, record_columns) if local_row else restore,
+                            "fields": comparison_fields(key, local_row, comparison, record_columns) if local_row else restore,
                             "all_fields": (
-                                all_comparison_fields(key, local_row, incoming, record_columns) if local_row else restore
+                                all_comparison_fields(key, local_row, comparison, record_columns) if local_row else restore
                             ),
                             "local_updated_at": local_row[revision] if local_row else deleted_at or "",
                             "incoming_updated_at": incoming.get(revision, ""),
@@ -215,7 +226,9 @@ def _preview_package(
                 images_required = True
         drawing_problem = drawing_import_problem(connection, manifest, payload.get("products", []))
         media_state = local_media_state(connection, manifest, media_dirs)
+        scope = date_scope(connection, payload, date_changes)
         token = state_token(connection, package_path, tuple(payload), material_sources=material_sources, deletions=deletions,
+                            scope=scope,
                             media_state=media_state,
                             development_file_dir=development_file_dir, development_rows=payload.get("development", []))
         # A conflicting customer rename is optional. The matching quote can need a mapping
@@ -226,6 +239,10 @@ def _preview_package(
         )] if pending_names else []
         known = {name.upper() for name in local_names} - renamed_customers - conditional_customers
         known.update(added_customers)
+        disputed = {name: blocked_customers[customer_name_key(name)] for name in pending_names
+                    if customer_name_key(name) in blocked_customers}
+        known.difference_update(name.upper() for name in disputed)
+        conditional_customers.difference_update(name.upper() for name in disputed)
         missing_customers = sorted(name for name in pending_names if name and name.upper() not in known)
         mandatory_mappings = sorted(name for name in mandatory_names.intersection(missing_customers)
                                     if name.upper() not in conditional_customers)
@@ -237,7 +254,8 @@ def _preview_package(
                 if optional_names.get(conflict["key"]) in missing:
                     conflict.update(selectable=False, reason="无法新建或映射此报价的客户，保留当前端。")
             missing_customers = mandatory_mappings
-        removals = preview_deletions(connection, date_changes["deletions"], permitted_deletions) if date_changes else []
+        removals = (preview_deletions(connection, date_changes["deletions"], permitted_deletions, scope)
+                    if date_changes and scope else [])
     return {
         "required_actions": sorted(required_actions),
         "date_changes": date_changes,
@@ -246,6 +264,7 @@ def _preview_package(
         "summary": summary,
         "token": token,
         "required_customer_mappings": mandatory_mappings,
+        "disputed_customers": disputed,
         "conditional_customer_mappings": [name for name in missing_customers if name.upper() in conditional_customers],
         "unresolved_customers": missing_customers,
         "customer_options": customer_options,

@@ -70,9 +70,15 @@ class SQLiteInquiryRepository:
 
     def delete_alias(self, source_code: str, *, actor: str) -> None:
         key = normalize_code(source_code)
+        if not key:
+            return
+        # Persist removal even for a legacy-only mapping, without rewriting the source file.
+        timestamp = now_text()
         self.connection.execute(
-            "UPDATE aliases SET active = 0, updated_at = ? WHERE source_code = ?",
-            (now_text(), key),
+            """INSERT INTO aliases (source_code, bld_no, active, created_at, updated_at)
+               VALUES (?, '', 0, ?, ?)
+               ON CONFLICT(source_code) DO UPDATE SET active=0, updated_at=excluded.updated_at""",
+            (key, timestamp, timestamp),
         )
         self.audit("删除人工映射", "alias", key, "", actor=actor)
 

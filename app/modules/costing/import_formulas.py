@@ -81,16 +81,16 @@ def _mapped_total(item: dict) -> Decimal | None:
 
 
 def parse_cost_item(values: WorkbookValues, sheet: str, row: int, amount_column: str) -> dict:
-    def get(column: str) -> object:
-        return values.cell(sheet, f"{column}{row}")
-    raw_amount = get(amount_column)
+    def label(column: str) -> str:
+        return values.display_text(sheet, f"{column}{row}")
+    raw_amount = values.cell(sheet, f"{amount_column}{row}")
     cached_amount = values.cell(sheet, f"{amount_column}{row}", cached=True)
     item: dict[str, Any] = {field: None for field in _NUMERIC_FIELDS}
     item.update({
-        "category": text(get("D")), "name": text(get("E")),
-        "part_code": text(get("G" if sheet == "摆臂成本核算" else "F")),
-        "supplier": text(get("F")) if sheet == "摆臂成本核算" else "",
-        "remark": text(get("P")) if sheet == "摆臂成本核算" else "",
+        "category": label("D"), "name": label("E"),
+        "part_code": label("G" if sheet == "摆臂成本核算" else "F"),
+        "supplier": label("F") if sheet == "摆臂成本核算" else "",
+        "remark": label("P") if sheet == "摆臂成本核算" else "",
         "mode": "fixed", "review_note": "", "source_info": values.snapshot(sheet, row),
     })
     source = item["source_info"]

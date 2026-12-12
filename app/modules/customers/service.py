@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, nullcontext
 from typing import TYPE_CHECKING, Any, TypedDict
 
 from app.platform.audit_store import log_event
@@ -187,13 +187,14 @@ class CustomerService:
             "contracts": self.contract_reader.documents(customer.id, customer.name) if include_contracts else [],
         }
 
-    def create(self, name: object, *, actor: str) -> Customer:
+    def create(self, name: object, *, actor: str, transaction: object | None = None) -> Customer:
         text = clean_customer_name(name)
         if not text:
             raise CustomerValidationError("customer.name_required", "客户名称不能为空。")
         if len(text) > 200:
             raise CustomerValidationError("customer.name_too_long", "客户名称不能超过 200 个字符。")
-        with self.connection_factory() as connection:
+        context = self.connection_factory() if transaction is None else nullcontext(repository.join_transaction(transaction))
+        with context as connection:
             sync_id = customer_sync_id(text)
             available = repository.reserve_customer_identity(connection, sync_id)
             if repository.find_by_name(connection, text):
@@ -205,7 +206,8 @@ class CustomerService:
                 )
             customer = repository.insert_customer(connection, name=text, sync_id=sync_id)
             log_event(connection, "新增客户", "customer", customer.name, actor=actor)
-            connection.commit()
+            if transaction is None:
+                connection.commit()
             return customer
 
     def update_owner(

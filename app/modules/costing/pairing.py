@@ -53,7 +53,7 @@ def _mirror_item(item: dict, raw: Mapping, kind: str) -> dict:
             suggested = mirror_part_code(item.get(field) or "") or ""
             other[field] = text(raw.get("peer_" + field, suggested), "peer_" + field)
         if other.get("weight_source") and other["product_code"].casefold() != other["weight_source"]["product_code"].casefold():
-            other["weight_source"] = None
+            other.update(weight_source=None, weight=None)
     _link(item, other, kind)
     return other
 
@@ -129,14 +129,17 @@ def establish_pair(record: dict, peer: dict, rows: list[dict] | None, *, mirror:
             peer["items"].append(_mirror_item(item, raw, kind))
     # Rows with identical quantities and prices inherit the historical cost snapshot.
     new_rows = {item["id"]: item for item in peer["items"]}
+    missing_source = False
     for old, source in zip(original_peer["items"], record["items"], strict=True):
         corresponding = new_rows.get(source["peer_item_id"])
         if corresponding is not None:
+            if source.get("weight_source") and not corresponding.get("weight_source"):
+                missing_source = True
             old["id"] = corresponding["id"]
             if "product_code" in corresponding:
                 old["product_code"] = corresponding["product_code"]
     overrides = {}
-    if len(peer["items"]) != len(record["items"]):
+    if missing_source or len(peer["items"]) != len(record["items"]):
         overrides = {"approved_cost": None, "suggested_tax_price_override": None}
     peer.update(_costed_with_links(peer, peer["items"], original_peer, **overrides))
 

@@ -78,15 +78,16 @@ def search_products_v1():
 
 @product_v1_api.post("/api/v1/products/<int:product_id>/price")
 @api_scope_required("products:write")
-@idempotency_required
+@idempotency_required(atomic=True)
 @api_schema(ProductPriceUpdateRequest)
 @_product_api_errors
-def update_product_price_v1(product_id: int, *, payload: ProductPriceUpdateRequest):
+def update_product_price_v1(product_id: int, *, payload: ProductPriceUpdateRequest, transaction: object):
     product = get_product_service().update_price(
         product_id,
         price_cny=payload.price_cny,
         expected_updated_at=payload.expected_updated_at,
         actor=api_actor_name(),
+        transaction=transaction,
     )
     data = ProductPriceUpdateData(product=ProductResponse.model_validate(product.api_payload()))
     return success_response(data.model_dump(mode="json"))

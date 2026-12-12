@@ -376,6 +376,8 @@ if (typeof document !== "undefined" && document.body?.dataset.page === "customer
     if (afterWrite && state.row?.isConnected) refreshProductRow(state, payload.row_html);
     if (drawingState !== state) return;
     state.bldNo = payload.bld_no;
+    state.version = payload.version;
+    state.catalogRevision = payload.catalog_revision;
     state.versions = payload.versions || [];
     state.catalogHasDrawing = Boolean(payload.catalog_has_drawing);
     const index = state.versions.findIndex(version => afterWrite ? version.version_no === keepVersionNo : version.is_current);
@@ -480,13 +482,17 @@ if (typeof document !== "undefined" && document.body?.dataset.page === "customer
     const body = new FormData();
     body.append("version_no", String(version.version_no));
     body.append("file_id", String(version.file_id));
+    body.append("version", state.version);
     return changeDrawing(state, state.currentUrl, body, "正在切换版本…", number => `已切换为 V${number} 作为当前版本。`);
   });
 
   importButton?.addEventListener("click", () => {
     const state = drawingState;
     if (!state?.catalogHasDrawing) return;
-    return changeDrawing(state, state.importUrl, null, "正在引入产品目录图纸…",
+    const body = new FormData();
+    body.append("version", state.version);
+    body.append("catalog_revision", state.catalogRevision);
+    return changeDrawing(state, state.importUrl, body, "正在引入产品目录图纸…",
       number => `产品目录图纸已引入为 V${number}，并设为当前版本。`);
   });
 

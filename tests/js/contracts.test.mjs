@@ -53,7 +53,11 @@ function productForm(t, { sales = true } = {}) {
   const requests = [];
   const totals = [];
   const fields = {
-    "[data-purchase-oe]": { value: "" },
+    "[data-purchase-oe]": {
+      raw: "",
+      get value() { return this.raw; },
+      set value(value) { this.raw = value.replace(/[\r\n]/g, ""); }, // Single-line input.
+    },
     "[data-purchase-name]": { value: "" },
     "[data-purchase-models]": { value: "" },
   };
@@ -68,10 +72,10 @@ function productForm(t, { sales = true } = {}) {
   };
   t.mock.method(globalThis, "fetch", url => new Promise(resolve => {
     const model = new URL(url, "http://example.test").searchParams.get("bld");
-    requests.push(amount => resolve({
+    requests.push((amount, oe = "OE-" + model) => resolve({
       ok: true,
       json: async () => ({
-        found: true, bld_no: model, price_cny: amount, oe_no: "OE-" + model, product_name: model,
+        found: true, bld_no: model, price_cny: amount, oe_no: oe, product_name: model,
       }),
     }));
   }));
@@ -161,3 +165,21 @@ test("price typed during lookup, source quote rows and purchase prices stay unde
   await lookup;
   assert.equal(purchase.price.value, "");
 });
+
+for (const sales of [false, true]) {
+  test(`multiline catalog OE numbers stay separate on ${sales ? "sales" : "purchase"} model changes`, async t => {
+    const { change, requests, price, oe, enter } = productForm(t, { sales });
+    const left = change("K7432L");
+    requests[0](2, "ABC123\r\nDEF456");
+    await left;
+    assert.equal(oe.value, "ABC123 / DEF456");
+    const right = change("K7432R");
+    assert.equal(oe.value, "");
+    requests[1](32, "OTHER123");
+    await right;
+    assert.deepEqual([oe.value, price.value], ["OTHER123", sales ? "32" : ""]);
+    enter(oe, "CUSTOM-1");
+    await change("K7432L");
+    assert.equal(oe.value, "CUSTOM-1");
+  });
+}

@@ -27,7 +27,7 @@ def match_export_price(
 ) -> float | int | None:
     if price_mode not in {"tax", "net", "usd"} or not match:
         return None
-    if " / " in (match.bld_no or ""):
+    if match.candidate_rows:
         return None
 
     price = tax_price_override if tax_price_override is not None else match.row.get("price_cny")
@@ -35,7 +35,7 @@ def match_export_price(
 
 
 def match_export_status(match, price_mode: str) -> str:
-    if price_mode not in {"tax", "net", "usd"} or not match or " / " in (match.bld_no or ""):
+    if price_mode not in {"tax", "net", "usd"} or not match or match.candidate_rows:
         return ""
     return format_product_status(
         match.row.get("product_status"),

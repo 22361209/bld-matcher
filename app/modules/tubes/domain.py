@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
+
+from .weights import MANUAL_WEIGHT_CODES, calculate_single_weight
 
 
 TUBE_TYPES = ("普通管", "单法兰管", "双法兰管", "双喇叭管", "拉杆轴", "其他管件")
@@ -79,42 +82,52 @@ def classify_tube(*, name: object, form_type: object, spec_text: object) -> str:
 def borrowed_source(raw_code: object, note: object) -> str:
     raw = clean_text(raw_code)
     text = clean_text(note)
-    matched = re.search(r"借用\s*([A-Za-z]*\d+)", text)
-    if not matched:
+    if "借用" not in text:
         return ""
+    matched = re.search(r"借用\s*([A-Za-z0-9]+(?:[-._][A-Za-z0-9]+)*)(?=$|[\s,，。;；、（(\u4e00-\u9fff])", text)
+    if (not matched or text.count("借用") != 1
+            or re.match(r"[\s,，、;；]*(?:或|和)?\s*[A-Za-z-]*\d", text[matched.end():])):
+        raise ValueError("请核对借用说明，填写唯一完整的来源编号。")
     target = matched.group(1).upper()
-    if re.match(r"^[A-Z]+", target):
+    if not target.isdigit():
         return target
     prefix = re.match(r"^([A-Za-z]+)", raw)
     return f"{prefix.group(1).upper() if prefix else ''}{target}"
 
 
-def calculate_weight(
-    outer_diameter_mm: object,
-    inner_diameter_mm: object,
-    length_m: object,
-    tolerance_m: object,
-    consumption_m: object,
-    quantity: object,
-) -> float | None:
-    outer = number_or_none(outer_diameter_mm)
-    inner = number_or_none(inner_diameter_mm)
-    length = number_or_none(length_m)
-    tolerance = number_or_none(tolerance_m)
-    consumption = number_or_none(consumption_m)
-    count = number_or_none(quantity)
-    if (
-        outer is None
-        or inner is None
-        or length is None
-        or tolerance is None
-        or consumption is None
-        or count is None
-        or outer <= inner
-        or count <= 0
-    ):
-        return None
-    return ((outer * outer - inner * inner) / 4) * 0.02466 * (length + tolerance + consumption) * count
+def _millimetres(value: object) -> float | None:
+    metres = number_or_none(value)
+    return metres * 1000 if metres is not None else None
+
+
+def _workbook_weight(code, dimensions, count_cell, weight_cell, source):
+    """Return kg per tube and whether the value was derived instead of read directly."""
+    weight = number_or_none(weight_cell)
+    if weight is not None and (not math.isfinite(weight) or weight < 0):
+        raise ValueError("请核对 S 列重量。")
+    if source:
+        return weight, False
+    count = number_or_none(count_cell)
+    if count_cell not in (None, "") and (count is None or not count.is_integer() or count < 1):
+        raise ValueError("请核对 R 列数量。")
+    if code.upper() in MANUAL_WEIGHT_CODES:
+        if weight is None or (count is not None and count > 1):
+            raise ValueError("特殊管件请核对单根手工重量，不可套用通用计重公式。")
+        return weight, False
+    if weight is None:
+        if weight_cell not in (None, ""):
+            raise ValueError("请核对 S 列重量。")
+        return calculate_single_weight(dimensions), True
+    if count is None or count == 1:
+        return weight, False
+    # Some 2026 sheets save kg for the group. Never divide a manual weight by R on a guess.
+    single = calculate_single_weight(dimensions)
+    if single is not None:
+        if math.isclose(weight, single):
+            return weight, False
+        if math.isclose(weight, single * count):
+            return single, True
+    raise ValueError("S 列重量无法按 M 至 Q 列尺寸核对为单根或整组重量，请确认单根重量和 R 列数量。")
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,6 +148,28 @@ class TubeImportRow:
     source_sheet: str
     source_row: int
     weight_length_mm: float | None = None
+    weight_recomputed: bool = False
+
+    @property
+    def abbreviated_borrow(self) -> bool:
+        return bool(self.borrowed_from and re.search(r"借用\s*[0-9]+(?![A-Za-z0-9._-])", self.note))
+
+    def verified_weight(self, prior: float | None) -> float | None:
+        """A calculated fallback cannot turn an existing manual decision into a new one."""
+        label = f"{self.source_sheet} 第 {self.source_row} 行 {self.code}"
+        weight = self.weight_kg
+        if prior is not None:
+            if self.code.upper() in MANUAL_WEIGHT_CODES and (weight != prior or self.borrowed_from):
+                raise ValueError(f"{label} 请在管件编辑页核对特殊手工重量。")
+            if self.weight_recomputed:
+                if weight is None or not math.isclose(prior, weight):
+                    raise ValueError(f"{label} 无法核对原手工重量，请确认后填写 S 列单重。")
+                return prior
+            if self.borrowed_from and weight is None:
+                return prior
+        if not self.borrowed_from and weight is None:
+            raise ValueError(f"{label} 缺少重量，请补齐 S 列单重或 M 至 Q 列计重参数。")
+        return weight
 
 
 def row_from_2026(values: Sequence[Any], row_number: int) -> TubeImportRow | None:
@@ -146,29 +181,32 @@ def row_from_2026(values: Sequence[Any], row_number: int) -> TubeImportRow | Non
         return None
     spec_text = clean_text(values[4]) or clean_text(values[5])
     note = clean_text(values[11])
-    tolerance_m = number_or_none(values[15])
-    consumption_m = number_or_none(values[16])
-    length_m = number_or_none(values[14])
-    weight = number_or_none(values[18])
-    if weight is None:
-        weight = calculate_weight(values[12], values[13], values[14], tolerance_m, consumption_m, values[17])
+    dimensions = {
+        "outer_diameter_mm": number_or_none(values[12]),
+        "inner_diameter_mm": number_or_none(values[13]),
+        "weight_length_mm": _millimetres(values[14]),
+        "tolerance_mm": _millimetres(values[15]),
+        "consumption_mm": _millimetres(values[16]),
+    }
+    try:
+        source = borrowed_source(raw_code, note)
+        weight, derived = _workbook_weight(code, dimensions, values[17], values[18], source)
+    except ValueError as exc:
+        raise ValueError(f"2026 第 {row_number} 行 {code}：{exc}") from exc
     return TubeImportRow(
         code=code,
         tube_type=classify_tube(name=values[9], form_type=values[10], spec_text=spec_text),
         spec_text=spec_text,
         weight_kg=weight,
-        tolerance_mm=tolerance_m * 1000 if tolerance_m is not None else None,
-        consumption_mm=consumption_m * 1000 if consumption_m is not None else None,
-        outer_diameter_mm=number_or_none(values[12]),
-        inner_diameter_mm=number_or_none(values[13]),
+        weight_recomputed=derived,
+        **dimensions,
         blank_length_text=clean_text(values[8]),
         inner_diameter_tolerance=clean_text(values[6]),
         purchase_base=_purchase_base(note),
-        borrowed_from=borrowed_source(raw_code, note),
+        borrowed_from=source,
         note=note,
         source_sheet="2026",
         source_row=row_number,
-        weight_length_mm=length_m * 1000 if length_m is not None else None,
     )
 
 

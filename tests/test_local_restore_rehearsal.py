@@ -41,7 +41,7 @@ class LocalRestoreRehearsalTest(unittest.TestCase):
         trial = self.project / backup.DATABASE_PATHS[1]
         trial.parent.mkdir()
         with closing(sqlite3.connect(trial)) as db:
-            db.execute("CREATE TABLE sample(id INTEGER PRIMARY KEY)")
+            db.execute("CREATE TABLE costing_records(code TEXT PRIMARY KEY)")
             db.commit()
         with patch.object(backup, "ensure_service_stopped"), patch.dict(os.environ):
             for key in ("BLD_DATA_DIR", "BLD_UPLOAD_DIR", "BLD_OUTPUT_DIR"):
@@ -169,6 +169,35 @@ class LocalRestoreRehearsalTest(unittest.TestCase):
             self._replace_fixture(key, b"not a database" * 90)
             self._expect_failure()
             self._replace_fixture(key, original)
+
+    def test_database_identity_is_checked_before_migrations_even_with_valid_digest(self):
+        fixture = self.root / "blank.sqlite3"
+        with closing(sqlite3.connect(fixture)) as db:
+            db.execute("VACUUM")
+        for key in backup.DATABASE_PATHS:
+            original = (self.source / key).read_bytes()
+            self._replace_fixture(key, fixture.read_bytes())
+            with self.assertRaisesRegex(restore.RestoreError, "snapshot-schema"):
+                with restore.restored_copy():
+                    self.fail("A valid empty SQLite file must not pass as a business database")
+            self._replace_fixture(key, original)
+
+    def test_rehearsal_reports_dangling_bom_links_in_legacy_backup(self):
+        fixture = self.root / "broken.sqlite3"
+        key = backup.DATABASE_PATHS[0]
+        fixture.write_bytes((self.source / key).read_bytes())
+        with closing(sqlite3.connect(fixture)) as db:
+            db.execute("PRAGMA foreign_keys=OFF")
+            db.execute("INSERT INTO bom_parts(code,name,kind,updated_at) VALUES ('W','W','assembly','2026-12-13')")
+            db.execute("INSERT INTO bom_links VALUES ('bad','W','P',1,1,NULL,'2026-12-13')")
+            db.commit()
+        self._replace_fixture(key, fixture.read_bytes())
+        with redirect_stderr(io.StringIO()) as stderr:
+            self.assertEqual(restore.main([]), 1)
+        self.assertEqual(json.loads(stderr.getvalue()), {
+            "status": "failed", "error_code": "snapshot-references", "foreign_key_violations": 1,
+        })
+        self.assertEqual(list(self.work.iterdir()), [])
 
     def test_health_probe_does_not_bootstrap_an_admin_to_make_a_broken_copy_pass(self):
         fixture = self.root / "no-admin.sqlite3"

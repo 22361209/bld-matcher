@@ -67,6 +67,7 @@ class CatalogProductInfo:
     image_url: str = ""
     thumb_url: str = ""
     has_drawing: bool = False
+    drawing_revision: str = ""
 
     def payload(self) -> dict[str, object]:
         return {

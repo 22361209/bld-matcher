@@ -58,3 +58,4 @@ ADR 用于记录难以撤销或会影响多个领域的决定。新增框架、�
 - [ADR 0057 报价写入和客户归属的一致性](0057-quote-write-consistency.md)
 - [ADR 0058 预览确认与同步文件归属](0058-preview-files-and-sync.md)
 - [ADR 0059 旧开发单的本机负责人和合并确认](0059-development-owner-and-confirmation.md)
+- [ADR 0060 业务同步的身份、冲突和文件版本](0060-business-sync-identities-and-revisions.md)

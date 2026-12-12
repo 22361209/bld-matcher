@@ -103,7 +103,7 @@ class CostingService:
             result.update(peer_code=peer["code"], peer_version=peer["version"],
                           peer_has_manual_price=any(peer.get(key) not in (None, "") for key in
                                                     ("approved_cost", "suggested_tax_price_override")))
-            if any(row.get("pair_kind") == "shared" and row.get("mode") == "weight" and row.get("weight") is None
+            if any(row.get("pair_kind") in {"shared", "handed"} and row.get("mode") == "weight" and row.get("weight") is None
                    for row in peer["items"]):
                 result["peer_missing_weight"] = True
         return result

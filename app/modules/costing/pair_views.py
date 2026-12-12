@@ -30,6 +30,14 @@ def candidates():
     return render_template("costing_pairs.html", candidates=rows, query=query, status=status, can_manage=can_manage)
 
 
+def _mirror(catalog, selected):
+    count, missing = catalog.mirror_with_review(selected, actor=actor_name())
+    if missing:
+        codes = "、".join(missing[:3]) + ("等" if len(missing) > 3 else "")
+        flash(f"{codes} 共 {len(missing)} 张新建对侧成本单缺少重量，请重新取重或核对后手填。", "warning")
+    return count
+
+
 def mirror_selected():
     selected = []
     for value in request.form.getlist("candidate"):
@@ -37,7 +45,7 @@ def mirror_selected():
         selected.append({"id": record_id, "version": _version(version)})
     if not selected:
         raise CostingValidationError("请先选择要建立另一侧的型号。")
-    count = CostingPairCatalog(service()).mirror_selected(selected, actor=actor_name())
+    count = _mirror(CostingPairCatalog(service()), selected)
     flash(f"已建立 {count} 对左右件成本单。", "success")
     return redirect(url_for(costing_endpoint() + ".pairs", q=request.form.get("q", "")))
 
@@ -78,7 +86,7 @@ def apply_review(record_id: str):
                 row.update(peer_product_code=request.form.get(f"product-{row_id}", ""),
                            peer_part_code=request.form.get(f"part-{row_id}", ""))
             rows.append(row)
-        catalog.mirror_selected([{"id": record_id, "version": version, "rows": rows}], actor=actor_name())
+        _mirror(catalog, [{"id": record_id, "version": version, "rows": rows}])
     else:
         raise CostingValidationError("请重新预览要配对的型号。")
     flash("已保存明细配对关系。" if action == "revise" else "左右件已配对。", "success")

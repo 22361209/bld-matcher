@@ -48,7 +48,7 @@ class ScanningReferenceProductCatalog(ProductCatalog):
         rows: list[dict] = []
         fields: set[str] = set()
         for code_key, code_rows in self.by_oe.items():
-            if code_key.startswith(base_key):
+            if re.fullmatch(re.escape(base_key) + r"[A-Z]*", code_key):
                 rows.extend(code_rows)
                 fields.update(self.by_oe_fields.get(code_key, set()))
 

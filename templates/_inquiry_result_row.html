@@ -1,4 +1,4 @@
-{% set row_adjustment_allowed = row.adjustment_allowed if row.adjustment_allowed is defined else (row.bld_no and " / " not in row.bld_no) %}
+{% set row_adjustment_allowed = row.adjustment_allowed if row.adjustment_allowed is defined else (row.bld_no and not row.conflict_candidates) %}
 {% set row_conflict_options = row.conflict_candidates if row.conflict_candidates is defined else [] %}
 {% set row_variant_options = row.variant_options if row.variant_options is defined else [] %}
 {% set row_status = format_product_status(row.product_status, "zh") %}

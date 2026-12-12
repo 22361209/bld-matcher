@@ -327,6 +327,8 @@ class BusinessSyncDateChangesWebTest(WebAppTestBase):
             connection.execute("DELETE FROM products WHERE bld_no='REMOVE-ME'")
         with connect(self.web.DB_PATH) as connection:
             connection.execute("INSERT INTO products (bld_no, created_at, updated_at) VALUES ('REMOVE-ME', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)")
+            connection.execute("""INSERT INTO aliases(source_code,bld_no,active,created_at,updated_at)
+                                  VALUES ('REMOVE-A','REMOVE-ME',1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)""")
         today = date.today().isoformat()
         exported = BusinessSyncRepository(self.root / "other.sqlite3").export(
             output_path=self.root / "date.tar.gz", selected=("products",), actor="test",
@@ -345,6 +347,7 @@ class BusinessSyncDateChangesWebTest(WebAppTestBase):
         })
         html = response.get_data(as_text=True)
         self.assertIn("待确认删除（1）", html)
+        self.assertIn("将停用 1 条人工映射", html)
         self.assertIn('name="use_deletion" value="products:REMOVE-ME"', html)
         self.assertNotIn('name="deactivate_local_only"', html)
         fields = dict(re.findall(r'name="(package_path|preview_token)" value="([^"]+)"', html))

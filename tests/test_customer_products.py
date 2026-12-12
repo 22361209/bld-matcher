@@ -44,11 +44,14 @@ class FakeCatalog:
         infos: dict[str, CatalogProductInfo] | None = None,
         drawings: dict[str, CatalogDrawingSource] | None = None,
     ) -> None:
-        self.infos = infos or {}
+        self._infos = infos or {}
         self.drawings = drawings or {}
 
     def info(self, bld_no: str) -> CatalogProductInfo | None:
-        return self.infos.get(bld_no.upper())
+        return self._infos.get(bld_no.upper())
+
+    def infos(self, codes: list[str]) -> dict[str, CatalogProductInfo]:
+        return {code: info for code in codes if (info := self.info(code)) is not None}
 
     def drawing_source(self, bld_no: str) -> CatalogDrawingSource | None:
         return self.drawings.get(bld_no.upper())

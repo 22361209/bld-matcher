@@ -105,6 +105,7 @@ FIELD_LABELS = {
     "source_sheet": "来源工作表",
     "source_text": "来源内容",
     "source_type": "来源类型",
+    "status": "客户状态",
     "spec_text": "规格",
     "tax_price": "含税价",
     "net_price": "未税价",

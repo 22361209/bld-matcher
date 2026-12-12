@@ -45,13 +45,15 @@ class CustomerDrawingRefreshTest(WebAppTestBase):
         two = versions(second)
         for file_id in ("", one["versions"][1]["file_id"], two["versions"][0]["file_id"]):
             rejected = self.client.post(
-                drawings(second) + "/current", data={"version_no": "1", "file_id": file_id}, headers=headers,
+                drawings(second) + "/current",
+                data={"version_no": "1", "file_id": file_id, "version": two["version"]}, headers=headers,
             )
             self.assertEqual(rejected.status_code, 409)
             self.assertEqual(versions(second)["current_version"], 2)
         accepted = self.client.post(
             drawings(second) + "/current",
-            data={"version_no": "1", "file_id": two["versions"][1]["file_id"]}, headers=headers,
+            data={"version_no": "1", "file_id": two["versions"][1]["file_id"], "version": two["version"]},
+            headers=headers,
         )
         self.assertEqual(accepted.status_code, 200)
         latest = versions(second)

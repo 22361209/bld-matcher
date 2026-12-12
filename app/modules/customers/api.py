@@ -40,11 +40,11 @@ def list_customers_v1():
 
 @customer_v1_api.post("/api/v1/customers")
 @api_scope_required("quotes:write")
-@idempotency_required
+@idempotency_required(atomic=True)
 @api_schema(CustomerCreateRequest)
-def create_customer_v1(*, payload: CustomerCreateRequest):
+def create_customer_v1(*, payload: CustomerCreateRequest, transaction: object):
     try:
-        customer = get_customer_service().create(payload.name, actor=api_actor_name())
+        customer = get_customer_service().create(payload.name, actor=api_actor_name(), transaction=transaction)
     except CustomerValidationError as exc:
         status = 409 if exc.code == "customer.duplicate" else 422
         raise ApiError(exc.code, exc.message, status) from exc

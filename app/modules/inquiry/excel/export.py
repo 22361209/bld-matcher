@@ -101,7 +101,7 @@ def generate_xls_with_bld(
 
         for row_index in range(source_header + 1, source_sheet.nrows):
             output_row = row_index + row_offset
-            inquiry_name = _xls_cell_value(source_sheet, row_index, columns["name"]) if "name" in columns else ""
+            inquiry_name = _xls_cell_value(source_sheet, row_index, columns["name"], identifier=False) if "name" in columns else ""
             customer_product_code = (
                 _customer_code_text(_xls_cell_value(source_sheet, row_index, customer_code_column))
                 if customer_code_column is not None and customer_code_column < source_sheet.ncols
@@ -116,7 +116,7 @@ def generate_xls_with_bld(
                 continue
             inquiry_oe = _combined_match_text(match_values)
             inquiry_desc = (
-                _xls_cell_value(source_sheet, row_index, columns["description"]) if "description" in columns else ""
+                _xls_cell_value(source_sheet, row_index, columns["description"], identifier=False) if "description" in columns else ""
             )
             if not str(inquiry_name).strip() and not str(inquiry_oe).strip():
                 continue

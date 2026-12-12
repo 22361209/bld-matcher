@@ -92,7 +92,8 @@ class TubeWeightSyncTest(unittest.TestCase):
         local = TubeService(lambda: TubeUnitOfWork(self.target))
         self.seed(self.target, code="KEY", weight_mode="manual", weight_kg=.5)
         self.seed(self.target, borrowed_from="KEY")
-        self.seed(code="KEY", weight_mode="manual", weight_kg=.5, borrowed_from="ROOT")
+        self.seed(code="KEY", weight_mode="manual", weight_kg=.5, borrowed_from="ROOT",
+                  updated_at="2026-01-02 00:00:00")
         self.assertEqual(local.costing_candidates("KE-TEST")[0]["gross_weight"], "0.5")
         self.apply(self.export())
         self.assertEqual(local.costing_candidates("KE-TEST"), [])

@@ -143,7 +143,8 @@ class CustomerDocumentAccessTests(WebAppTestBase):
         group, = documents.list_for_customer(customer_id)
         record = f"{base}/{group.id}"
         file_url = f"{base}/files/{group.current_files[0].id}"
-        self.assertEqual(self.client.post(record + "/archive", headers=headers).status_code, 403)
+        archive_fields = {"version": group.edit_version}
+        self.assertEqual(self.client.post(record + "/archive", data=archive_fields, headers=headers).status_code, 403)
         grant("view_customers")
         html = self.client.get(page).get_data(as_text=True)
         self.assertIn("label.pdf", html)
@@ -154,7 +155,7 @@ class CustomerDocumentAccessTests(WebAppTestBase):
         self.assertEqual(documents.get(customer_id, group.id), group)
 
         grant("view_customers", "delete_customers")
-        self.assertEqual(self.client.post(record + "/archive").status_code, 302)
+        self.assertEqual(self.client.post(record + "/archive", data=archive_fields).status_code, 302)
         self.assertTrue(documents.get(customer_id, group.id).archived)
         grant("view_customers")
         for action in ("preview", "download"):

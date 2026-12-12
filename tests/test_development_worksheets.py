@@ -120,3 +120,28 @@ class DevelopmentWorksheetTest(unittest.TestCase):
             with self.subTest(left=left, right=right):
                 legacy = {**paired, "left_code": left, "right_code": right}
                 self.assertEqual(worksheet_for_display(legacy)["core_code"], expected)
+
+    def test_legacy_unique_parts_keep_their_side_when_only_notes_are_edited(self):
+        row = {**self.sheet["rows"][0], "material": ""}
+        old = {"left_code": "K8461LA", "right_code": "K8461RA", "started": False, "rows": [
+            {**row, "side": "right", "name": "加强板"},
+            {**row, "side": "left", "name": "支架", "code": "B1234"},
+            {**row, "side": "shared", "name": "球头"},
+            {**row, "side": "right", "name": "臂体", "code": "KA8461R"},
+            {**row, "side": "left", "name": "衬套"},
+            {**row, "side": "right", "name": "衬套"},
+            {**row, "side": "right", "name": "长" * 160},
+        ]}
+        fields = project_fields(old)
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE development_projects SET title=?,core_number=? WHERE id=?",
+                       (fields["title"], fields["core_number"], self.legacy_id))
+            db.execute("INSERT INTO development_worksheets(project_id,content) VALUES (?,?)",
+                       (self.legacy_id, json.dumps(old)))
+        shown = self.service.detail(self.legacy_id)["worksheet"]
+        self.assertEqual([r["name"] for r in shown["rows"]],
+                         ["加强板 (R)", "支架 (L)", "球头", "臂体", "衬套 (L)", "衬套 (R)", "长" * 160 + " (R)"])
+        self.service.update_worksheet(self.legacy_id, shown, notes="补充备注", expected_version=1, actor="owner")
+        with SQLiteDevelopmentUnitOfWork(self.path) as unit:
+            self.assertEqual(unit.repository.export_aggregate(self.legacy_id)["worksheet"], shown)
+        self.assertEqual(self.service.detail(self.legacy_id)["worksheet"], shown)

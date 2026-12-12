@@ -132,7 +132,7 @@ test("a late drawing response cannot change another product's preview, download 
   const changes = [];
   t.mock.method(globalThis, "fetch", async (url, init) => {
     if (init.method === "POST") {
-      changes.push([url, init.body.get("file_id"), init.body.get("version_no")]);
+      changes.push([url, init.body.get("file_id"), init.body.get("version_no"), init.body.get("version")]);
       return { ok: false, json: async () => ({ ok: false }) };
     }
     // Deliberately resolve the old response even if the transport has been aborted.
@@ -146,7 +146,7 @@ test("a late drawing response cannot change another product's preview, download 
   const close = () => doc.listeners.keydown({ key: "Escape" });
   const show = async id => {
     pending.get("versions/" + id)({ ok: true, json: async () => ({
-      ok: true, kind: "customer", product_id: id, bld_no: "K" + id,
+      ok: true, kind: "customer", product_id: id, bld_no: "K" + id, version: "revision-" + id,
       versions: [2, 1].map(n => ({
         version_no: n, file_id: id * 10 + n, is_current: n === 2, revision_label: "K" + id + "-" + n,
         content_type: "application/pdf", previewable: true, preview_url: id + "/preview/" + n,
@@ -165,7 +165,7 @@ test("a late drawing response cannot change another product's preview, download 
   assert.equal(download.href, "2/download/2");
   next.listeners.click();
   await setCurrent.listeners.click();
-  assert.deepEqual(changes, [["current/2", "21", "1"]]);
+  assert.deepEqual(changes, [["current/2", "21", "1", "revision-2"]]);
   close();
   assert.ok(download.hidden);
   assert.equal(download.href, undefined);

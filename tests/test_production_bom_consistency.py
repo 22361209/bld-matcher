@@ -1,6 +1,6 @@
 """Exercise the same assembly writes and workbook generation as the production page."""
 import unittest
-from contextlib import closing
+from contextlib import closing, nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -17,6 +17,7 @@ from app.modules.materials.infrastructure import MaterialFileAdapter
 from app.modules.materials.item_store import upsert_material_item
 from app.modules.materials.repository import SQLiteMaterialUnitOfWork
 from app.modules.materials.service import MaterialService
+from tests.test_costing_import import write_fixture
 
 
 class ProductionBOMConsistencyTest(unittest.TestCase):
@@ -50,6 +51,39 @@ class ProductionBOMConsistencyTest(unittest.TestCase):
                 upsert_material_item(conn, self.source | other)
             migrate_rows(conn)
             self.assertEqual(len(MaterialBOM(conn).legacy), 2)
+
+    def test_material_formula_or_incomplete_component_never_disappears_from_preview(self):
+        self.service.files.lock_factory = lambda *_: nullcontext()
+        path = self.root / "source.xlsx"
+        with closing(Workbook()) as book:
+            page = book.worksheets[0]
+            page.title = "材料数据"
+            page.append(["母件", "子件", "类别", "车型", "名称", "规格", "只数", "净重", "厚", "宽", "长"])
+            page.append(["W", "P", "", "", "主板", "", 1, None, 2, 100, 100])
+            page.append(["W", "S", "", "", "副板", "", 2, None, 2, 100, 100])
+            page.append([None] * 11)
+            for cell, value in (("A3", ""), ("B3", "=B2"), ("E3", ""), ("G3", "=1+1"),
+                                ("H3", "=1/0"), ("I3", None), ("J3", "#REF!"), ("K3", "无")):
+                before = page[cell].value
+                page[cell].value = value
+                book.save(path)
+                with self.subTest(cell=cell), self.assertRaisesRegex(ValueError, "材料数据!" + cell):
+                    self.service.preview_import(path)
+                page[cell].value = before
+            page["G3"] = "=1+1"
+            write_fixture(path, book, {"材料数据": {"G3": 2}})
+        preview = self.service.preview_import(path)
+        self.assertEqual([row["code"] for row in preview["new"]], ["P", "S"])
+        result = self.service.import_data(path, original_name=path.name, actor="test", digest=preview["digest"])
+        self.assertEqual(result.imported, 2)
+        source = self.service.source_path()
+        assert source is not None
+        for cached, expected in ((True, 2), (False, "=1+1")):
+            with closing(load_workbook(source, data_only=cached)) as stored:
+                self.assertEqual(stored["材料数据"]["G3"].value, expected)
+        _, summary = self.sheet(("W", 100))
+        self.assertAlmostEqual(summary["total_weight"], 23.55)
+        self.assertEqual((summary["detail_count"], summary["missing"]), (2, []))
 
     def test_empty_nested_assembly_blocks_only_its_own_plans(self):
         self.change(action="assembly_save", code="SUB", name="下级")

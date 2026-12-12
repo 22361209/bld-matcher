@@ -11,6 +11,7 @@ from openpyxl import load_workbook
 from openpyxl.cell.read_only import ReadOnlyCell
 
 from app.matcher import normalize_code, split_codes
+from app.platform.excel_cells import identifier_value, xls_input_problem, xls_number_format
 
 from ..domain import InquiryValidationError
 
@@ -168,11 +169,11 @@ def _manual_match_columns(match_column: object) -> list[int]:
 
 
 def _combined_match_text(match_values: list[tuple[str, object]]) -> str:
-    return "\n".join(str(value).strip() for _, value in match_values if str(value or "").strip())
+    return "\n".join(str(value).strip() for _, value in match_values if value is not None and str(value).strip())
 
 
 def _selected_match_row_is_header(match_values: list[tuple[str, object]]) -> bool:
-    values = [value for _, value in match_values if str(value or "").strip()]
+    values = [value for _, value in match_values if value is not None and str(value).strip()]
     if not values:
         return False
     return all(_is_manual_header_label(value) for value in values)
@@ -190,11 +191,24 @@ def _xls_match_values(
     return values
 
 
-def _xls_cell_value(sheet, row_index: int, col_index: int) -> object:
-    return sheet.cell_value(row_index, col_index) if col_index < sheet.row_len(row_index) else ""
+def _xls_cell_value(sheet, row_index: int, col_index: int, *, identifier: bool = True) -> object:
+    if col_index >= sheet.row_len(row_index):
+        return ""
+    cell = sheet.cell(row_index, col_index)
+    position = f"工作表「{sheet.name}」的 {_column_label(col_index)}{row_index + 1}"
+    if problem := xls_input_problem(cell):
+        raise InquiryValidationError("inquiry.formula_value_unavailable", f"{position} {problem}")
+    if not identifier:
+        return cell.value
+    try:
+        return identifier_value(cell.value, xls_number_format(sheet, cell))
+    except ValueError as exc:
+        raise InquiryValidationError("inquiry.identifier_format", f"{position} {exc}") from exc
 
 
-def cached_xlsx_rows(path: Path, sheet, first_row: int, inputs: set[int]) -> Generator[tuple, None, None]:
+def cached_xlsx_rows(
+    path: Path, sheet, first_row: int, inputs: set[int], *, identifiers: set[int] | None = None,
+) -> Generator[tuple, None, None]:
     """Use Excel's saved results. Only open the formula view for ambiguous cells."""
     with ExitStack() as stack:
         formula_rows = None
@@ -220,7 +234,20 @@ def cached_xlsx_rows(path: Path, sheet, first_row: int, inputs: set[int]) -> Gen
                             f"工作表「{sheet.title}」的 {cell.coordinate} 公式没有可用的计算结果。"
                             "请用 Excel 重新计算并保存文件后再上传。",
                         )
-            yield tuple(cell.value for cell in row)
+            values = [cell.value for cell in row]
+            for column in identifiers or ():
+                if column > len(row):
+                    continue
+                cell = row[column - 1]
+                if not isinstance(cell, ReadOnlyCell):
+                    continue
+                try:
+                    values[column - 1] = identifier_value(cell.value, cell.number_format)
+                except ValueError as exc:
+                    raise InquiryValidationError(
+                        "inquiry.identifier_format", f"工作表「{sheet.title}」的 {cell.coordinate} {exc}",
+                    ) from exc
+            yield tuple(values)
 
 
 def _cell_from_values(row: Sequence, column_index: int) -> object:

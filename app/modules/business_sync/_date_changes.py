@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Collection
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -133,8 +134,35 @@ def _in_range(value: object, lower: str, upper: str) -> bool:
         return False
 
 
+@dataclass(frozen=True)
+class DateScope:
+    products: set[str]
+    links: dict[str, dict[str, list[tuple]]]
+
+
+def date_scope(connection: sqlite3.Connection, payload: dict, changes: dict | None) -> DateScope | None:
+    if changes is None:
+        return None
+    # Bind the actual rows each repository would remove/deactivate, including
+    # changes that keep the same link count but point to a different drawing.
+    links: dict[str, dict[str, list[tuple]]] = {"products": {}, "quotes": {}}
+    for deletion in changes["deletions"]:
+        links[deletion["dataset"]][deletion["identity"]] = []
+    if links["products"]:
+        for row in connection.execute("SELECT * FROM aliases WHERE active=1 ORDER BY id"):
+            if row["bld_no"] in links["products"]:
+                links["products"][row["bld_no"]].append(tuple(row))
+    if links["quotes"]:
+        for row in connection.execute("""SELECT q.sync_id, d.* FROM quote_record_drawings d
+                                         JOIN quote_records q ON q.id=d.quote_record_id ORDER BY d.id"""):
+            if row["sync_id"] in links["quotes"]:
+                links["quotes"][row["sync_id"]].append(tuple(row))
+    products = set(links["products"]) | {r["bld_no"] for r in payload.get("products", [])}
+    return DateScope(products, links)
+
+
 def preview_deletions(
-    connection: sqlite3.Connection, rows: list[dict[str, str]], permitted: Collection[str],
+    connection: sqlite3.Connection, rows: list[dict[str, str]], permitted: Collection[str], scope: DateScope,
 ) -> list[dict[str, object]]:
     results = []
     for row in rows:
@@ -147,6 +175,7 @@ def preview_deletions(
         elif dataset not in permitted:
             reason = "当前账号无删除权限"
         results.append({**row, "label": label, "selectable": not reason, "reason": reason,
+                        "impact_count": len(scope.links[dataset][identity]),
                         "local_updated_at": local["updated_at"] if local else ""})
     return results
 
