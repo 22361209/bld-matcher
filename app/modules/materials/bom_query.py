@@ -4,7 +4,7 @@ from collections import Counter, defaultdict
 from math import ceil
 from .specification import _parse_material_spec_query
 
-from .bom_common import exact_spec
+from .bom_common import assembly_revision, exact_spec
 from .bom_store import ASSEMBLY, KINDS, PLATE, STAMP, pending_rows
 from .weights import costing_material
 
@@ -149,6 +149,9 @@ class MaterialBOM:
                     if node["hit"] and (status != "inactive" or node["nodes"]):
                         groups.append(node)
         detail = self.parts.get(selected)
+        structure_revision = ""
+        if detail and detail["kind"] == ASSEMBLY:
+            structure_revision = assembly_revision(detail, self.children.get(selected, ()))
         weights = None
         if detail and detail["kind"] == STAMP:
             weights = costing_material(self.stamp_row(detail))
@@ -157,7 +160,8 @@ class MaterialBOM:
         return dict(groups=groups[(page-1)*30:page*30], total=len(groups), pages=pages, page=page,
                     parts=self.parts, children=self.children, parents=self.parents,
                     used_by_plate=[p for p in self.parts.values() if detail and p["plate"] == detail["code"]],
-                    detail=detail, weights=weights, legacy=self.legacy, q=query, status=status, view=view,
+                    detail=detail, structure_revision=structure_revision, weights=weights, legacy=self.legacy,
+                    q=query, status=status, view=view,
                     column_filter_options=filter_options, column_filters=column_filters)
 
     def stamp_row(self, p, link=None):

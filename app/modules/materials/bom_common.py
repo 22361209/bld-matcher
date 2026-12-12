@@ -18,6 +18,13 @@ def revision_time():
     return datetime.now().isoformat(sep=" ", timespec="microseconds")
 
 
+def assembly_revision(assembly, links):
+    # The latest timestamp alone cannot detect removal of an older link.
+    master = [assembly[key] for key in ("code", "name", "model", "net_weight", "updated_at")]
+    children = sorted((r["child"], r["qty"], r["active"], r["updated_at"]) for r in links)
+    return sha256(json.dumps([master, children], ensure_ascii=False).encode()).hexdigest()
+
+
 def positive(value, label):
     try:
         number = float(value)

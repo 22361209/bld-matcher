@@ -4,7 +4,8 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 
 from .bom_common import (
-    ASSEMBLY, KINDS, PART_FIELDS, PLATE, STAMP, TUBE_KINDS, link_id, part, plate_code, positive, revision_time,
+    ASSEMBLY, KINDS, PART_FIELDS, PLATE, STAMP, TUBE_KINDS,
+    assembly_revision, link_id, part, plate_code, positive, revision_time,
 )
 from .bom_removal import delete_part, install_removals, remove_link, restore_link
 from .domain import material_grade_for_code
@@ -155,12 +156,17 @@ def save_assembly(conn, data, actor):
     current = part(conn, code)
     if current and current["kind"] != ASSEMBLY:
         raise ValueError("此编码不是母件，请返回核对物料档案。")
-    if current and data.get("structure_revision"):
-        links = conn.execute("SELECT updated_at FROM bom_links WHERE parent=?", (code,)).fetchall()
-        latest = max([current["updated_at"], *(row["updated_at"] for row in links)])
-        if data["structure_revision"] != latest:
+    editing = "revision" in data or "structure_revision" in data
+    if editing:
+        if not current:
+            raise ValueError("母件已删除，请返回生产 BOM 重新核对。")
+        links = conn.execute("SELECT * FROM bom_links WHERE parent=?", (current["code"],))
+        if (code != current["code"] or data.get("revision") != current["updated_at"]
+                or data.get("structure_revision") != assembly_revision(current, links)):
             raise ValueError("母件或子件清单已变更，请重新打开核对。")
-    values = dict(action="edit" if current else "create", code=code, name=data.get("name"),
+    elif current:
+        raise ValueError("母件编码已存在，请核对已有母件或更换编码。原母件及子件清单未修改。")
+    values = dict(action="edit" if editing else "create", code=code, name=data.get("name"),
                   model=str(data.get("model", "")).strip(), kind=ASSEMBLY,
                   net_weight=data.get("net_weight"), revision=data.get("revision", ""))
     update_bom(conn, values, actor)

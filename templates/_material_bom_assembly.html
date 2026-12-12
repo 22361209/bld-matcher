@@ -1,5 +1,4 @@
 {% set assembly_links = children[detail.code] if detail else [] %}
-{% set structure_revision = ([detail.updated_at] + assembly_links|map(attribute='updated_at')|list)|max if detail else '' %}
 {% macro assembly_child_row(link=none) %}
 {% set child = parts[link.child] if link else none %}
 <tr data-bom-child-row>
