@@ -918,6 +918,13 @@
       "rule": "/match"
     },
     {
+      "endpoint": "inquiry_catalog_price",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/match/catalog-price"
+    },
+    {
       "endpoint": "match_inquiry_with_column",
       "methods": [
         "POST"
@@ -951,6 +958,13 @@
         "POST"
       ],
       "rule": "/match/drawings/download"
+    },
+    {
+      "endpoint": "rematch_inquiry_row",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/match/row"
     },
     {
       "endpoint": "write_match_quotes",

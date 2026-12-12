@@ -142,18 +142,20 @@ class ProductWriteRepositoryMixin(ProductRepositoryContext):
         price_cny: float,
         expected_updated_at: str,
         actor: str,
+        inquiry_product: ProductRecord | None = None,
     ) -> ProductRecord | None:
-        product = self.get(product_id)
+        product = inquiry_product or self.get(product_id)
         if product is None:
             return None
-        timestamp = now_text()
+        from_inquiry = inquiry_product is not None
+        timestamp = datetime.now().isoformat(sep=" ", timespec="microseconds") if from_inquiry else now_text()
         cursor = self.connection.execute(
             """
             UPDATE products
                SET price_cny = ?, updated_at = ?
-             WHERE id = ? AND updated_at = ?
+             WHERE id = ? AND updated_at = ? AND (? = 0 OR (active = 1 AND bld_no = ? AND price_cny IS ?))
             """,
-            (price_cny, timestamp, product_id, expected_updated_at),
+            (price_cny, timestamp, product_id, expected_updated_at, from_inquiry, product.bld_no, product.price_cny),
         )
         if cursor.rowcount != 1:
             return None
@@ -162,7 +164,7 @@ class ProductWriteRepositoryMixin(ProductRepositoryContext):
             raise RuntimeError("Product price update could not be reloaded.")
         self._log_event(
             self.connection,
-            "API 更新产品单价",
+            "询价更新目录单价" if from_inquiry else "API 更新产品单价",
             "product",
             updated.bld_no,
             f"含税单价：{product.price_cny if product.price_cny is not None else '(空)'} -> {price_cny}",

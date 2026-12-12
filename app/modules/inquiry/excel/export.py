@@ -8,7 +8,7 @@ import xlrd
 from app.matcher import ProductCatalog
 from app.product_status import product_status_header_for_price_mode
 
-from ..adjustments import InquiryAdjustment, apply_adjustment, ensure_adjustments_consumed, workbook_row_adjustment_key
+from ..adjustments import InquiryAdjustment, match_inquiry_row, ensure_adjustments_consumed, workbook_row_adjustment_key
 from .analysis import analyze_xlsx_with_bld, annotate_row_summary_with_match_columns, summary_row
 from .cleanup import trim_unused_row_dimensions
 from .headerless_export import (
@@ -120,14 +120,13 @@ def generate_xls_with_bld(
             if not str(inquiry_name).strip() and not str(inquiry_oe).strip():
                 continue
 
-            match = catalog.match(inquiry_name, inquiry_oe, inquiry_desc)
             adjustment_key = workbook_row_adjustment_key(sheet_index + 1, row_index + 1)
             adjustment = (adjustments or {}).get(adjustment_key)
-            match, tax_price_override, adjustment_note = apply_adjustment(
-                catalog,
-                match,
-                adjustment,
+            inquiry_oe, match, tax_price_override, adjustment_note = match_inquiry_row(
+                catalog, inquiry_name, inquiry_oe, inquiry_desc, adjustment,
             )
+            if adjustment and adjustment.query:
+                match_values = []
             if adjustment is not None:
                 consumed_adjustment_keys.add(adjustment_key)
             summary["total"] += 1
@@ -169,7 +168,10 @@ def generate_xls_with_bld(
                     if status_header and status_col is not None:
                         target_sheet.write(output_row, status_col, "")
                 summary["unmatched"] += 1
-                row_summary = summary_row(row_index + 1, inquiry_oe, inquiry_name, None, customer_product_code)
+                row_summary = summary_row(
+                    row_index + 1, inquiry_oe, inquiry_name, None, customer_product_code,
+                    cleared=bool(adjustment and adjustment.clear_match),
+                )
             row_summary["adjustment_key"] = adjustment_key
             if target_sheet:
                 target_sheet.write(output_row, note_col, row_summary["match_note"])
@@ -263,14 +265,13 @@ def generate_xlsx_with_bld(
                 if not str(inquiry_name or "").strip() and not str(inquiry_oe or "").strip():
                     continue
 
-                match = catalog.match(inquiry_name, inquiry_oe, inquiry_desc)
                 adjustment_key = workbook_row_adjustment_key(sheet_number, row_index)
                 adjustment = (adjustments or {}).get(adjustment_key)
-                match, tax_price_override, adjustment_note = apply_adjustment(
-                    catalog,
-                    match,
-                    adjustment,
+                inquiry_oe, match, tax_price_override, adjustment_note = match_inquiry_row(
+                    catalog, inquiry_name, inquiry_oe, inquiry_desc, adjustment,
                 )
+                if adjustment and adjustment.query:
+                    match_values = []
                 if adjustment is not None:
                     consumed_adjustment_keys.add(adjustment_key)
                 summary["total"] += 1
@@ -291,7 +292,10 @@ def generate_xlsx_with_bld(
                         )
                 else:
                     summary["unmatched"] += 1
-                    row_summary = summary_row(row_index, inquiry_oe, inquiry_name, None, customer_product_code)
+                    row_summary = summary_row(
+                        row_index, inquiry_oe, inquiry_name, None, customer_product_code,
+                        cleared=bool(adjustment and adjustment.clear_match),
+                    )
                 row_summary["adjustment_key"] = adjustment_key
                 values = [row_summary["bld_no"]]
                 if price_header:

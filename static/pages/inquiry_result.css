@@ -330,3 +330,37 @@
     grid-template-columns: 1fr;
   }
 }
+
+.inquiry-edit-form {
+  display: grid;
+  gap: 14px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.inquiry-edit-form p {
+  margin: 0;
+  color: var(--linear-muted);
+}
+
+.inquiry-edit-form textarea {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  padding: 8px;
+  font: inherit;
+}
+
+.inquiry-edit-form :is(th, td) {
+  padding: 6px 3px;
+  text-align: left;
+  border-bottom: 1px solid var(--linear-line);
+}
+
+.inquiry-edit-form strong {
+  color: #a34716;
+}
+
+.inquiry-edit-form .form-actions {
+  flex-wrap: wrap;
+}

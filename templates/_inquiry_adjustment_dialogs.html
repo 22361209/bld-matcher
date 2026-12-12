@@ -1,0 +1,38 @@
+<dialog class="dialog-panel inquiry-source-dialog" data-query-dialog aria-labelledby="inquiry-query-title">
+  <form class="inquiry-edit-form" action="{{ url_for('rematch_inquiry_row') }}" method="post">
+    {{ csrf_field() }}
+    <h2 id="inquiry-query-title">编辑匹配号码</h2>
+    <p>仅重新匹配本行，重置本行的产品和报价。客户原始内容保持不变。</p>
+    <textarea name="query" aria-label="匹配号码" rows="4" maxlength="5000" required></textarea>
+    <div class="form-actions">
+      <button type="button" class="linear-button subtle" data-separator="，">空格换成逗号</button>
+      <button type="button" class="linear-button subtle" data-separator="/">空格换成斜杠</button>
+      <button type="button" class="inquiry-adjust-reset" data-original-query>恢复原号码</button>
+    </div>
+    <div role="alert" class="inquiry-price-error"></div>
+    <div class="form-actions">
+      <button type="button" class="linear-button subtle" data-dismiss>取消</button>
+      <button type="submit" class="linear-button primary">重新匹配本行</button>
+    </div>
+  </form>
+</dialog>
+{% if can("edit_products") %}
+<dialog class="dialog-panel inquiry-source-dialog" data-price-dialog aria-labelledby="inquiry-catalog-title">
+  <form class="inquiry-edit-form" action="{{ url_for('inquiry_catalog_price') }}" method="post">
+    {{ csrf_field() }}
+    <h2 id="inquiry-catalog-title">是否同步更新产品目录价格？</h2>
+    <p>本次报价已调整。更新目录将影响以后查询的含税单价。</p>
+    <table>
+      <thead><tr><th>BLD 型号</th><th>原含税单价</th><th>新含税单价</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <label hidden><input type="checkbox" name="paired"> 同时更新左右件目录价格</label>
+    <strong data-price-difference hidden>左右件原价不同，请核对后再同步。</strong>
+    <div role="alert" class="inquiry-price-error"></div>
+    <div class="form-actions">
+      <button type="button" class="linear-button subtle" data-dismiss autofocus>仅本次报价</button>
+      <button type="submit" class="linear-button primary" disabled>确认更新目录</button>
+    </div>
+  </form>
+</dialog>
+{% endif %}

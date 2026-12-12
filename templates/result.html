@@ -37,7 +37,7 @@
         <div class="data-section-header">
           <div>
             <h2>查询明细</h2>
-            <p>共 {{ summary.total }} 行，命中 {{ summary.matched }} 行，未找到 {{ summary.unmatched }} 行。</p>
+            <p data-inquiry-counts>共 {{ summary.total }} 行，命中 {{ summary.matched }} 行，未找到 {{ summary.unmatched }} 行。</p>
             <p>按源表行号显示匹配结果和说明。</p>
             {% if output_pending %}
               <p class="note">Excel 文件将在点击下载时生成：{{ output_path.name }}</p>
@@ -46,7 +46,7 @@
             {% endif %}
           </div>
           <div class="data-section-actions">
-            <span>{{ summary.rows|length }} 条</span>
+            <span data-inquiry-total>{{ summary.rows|length }} 条</span>
             <span class="data-grid-controls-visually-hidden" aria-live="polite" data-column-order-status></span>
             {% if source_sheets %}
               <button class="linear-button subtle" type="button" data-open-source-columns aria-haspopup="dialog" aria-controls="inquiry-source-columns">源文件列<span data-source-column-count></span></button>
@@ -67,7 +67,7 @@
             {% endif %}
             {% if output_pending %}
               <button class="linear-button primary" type="button" data-open-download-modal>下载 Excel</button>
-              <form action="{{ url_for('download_match_drawings') }}" method="post" class="inline-form" data-submit-wait data-submit-wait-text="正在打包图纸..." data-submit-wait-button-text="打包中..." data-submit-wait-reset="6000">
+              <form data-inquiry-drawings action="{{ url_for('download_match_drawings') }}" method="post" class="inline-form" data-submit-wait data-submit-wait-text="正在打包图纸..." data-submit-wait-button-text="打包中..." data-submit-wait-reset="6000">
                 {{ csrf_field() }}
                 <input type="hidden" name="upload_path" value="{{ upload_path }}">
                 <input type="hidden" name="original_filename" value="{{ original_filename }}">
@@ -95,7 +95,7 @@
                 <a class="linear-button primary" href="{{ url_for('download', name=download_name(output_path)) }}" download="{{ output_path.name }}">下载 Excel</a>
               {% endif %}
               {% if upload_path %}
-                <form action="{{ url_for('download_match_drawings') }}" method="post" class="inline-form" data-submit-wait data-submit-wait-text="正在打包图纸..." data-submit-wait-button-text="打包中..." data-submit-wait-reset="6000">
+                <form data-inquiry-drawings action="{{ url_for('download_match_drawings') }}" method="post" class="inline-form" data-submit-wait data-submit-wait-text="正在打包图纸..." data-submit-wait-button-text="打包中..." data-submit-wait-reset="6000">
                   {{ csrf_field() }}
                   <input type="hidden" name="upload_path" value="{{ upload_path }}">
                   <input type="hidden" name="original_filename" value="{{ original_filename }}">
@@ -142,97 +142,7 @@
           </thead>
           <tbody>
             {% for row in summary.rows %}
-              {% set row_adjustment_allowed = row.adjustment_allowed if row.adjustment_allowed is defined else (row.bld_no and " / " not in row.bld_no) %}
-              {% set row_conflict_options = row.conflict_candidates if row.conflict_candidates is defined else [] %}
-              {% set row_variant_options = row.variant_options if row.variant_options is defined else [] %}
-              {% set row_status = format_product_status(row.product_status, "zh") %}
-              {% set row_image_gallery = product_image_urls(row) %}
-              <tr data-inquiry-result-row{% if row_conflict_options or row_adjustment_allowed %} data-adjustment-key="{{ row.adjustment_key }}"{% endif %}{% if row_adjustment_allowed %} data-adjustment-allowed="1"{% endif %}{% if row_conflict_options %} data-conflict-candidates='{{ row_conflict_options|tojson }}'{% endif %}{% if row_variant_options %} data-variant-options='{{ row_variant_options|tojson }}'{% endif %} data-default-bld="{{ row.bld_no }}" data-default-price="{{ row.price_cny if can_view_product_price and row.price_cny is not none else '' }}" data-default-status="{{ row_status }}">
-                <td data-col="row">{{ row.row }}{% if source_sheets|length > 1 %}<small class="inquiry-row-sheet">{{ row.source_sheet }}</small>{% endif %}</td>
-                {% for column in source_columns %}<td data-col="{{ column.key }}" class="inquiry-source-cell">{{ row.source_values.get(column.key, "") }}</td>{% endfor %}
-                <td data-col="oe">
-                  {% if not row.bld_no and can("manage_aliases") %}
-                    {% if row.unmatched_oe_codes %}
-                      {% for code in row.unmatched_oe_codes %}
-                        <button type="button" class="map-oe-code" data-map-oe-code="{{ code }}">{{ code }}</button>
-                      {% endfor %}
-                    {% else %}
-                      <button type="button" class="map-oe-code" data-map-oe-code="{{ row.oe }}">{{ row.oe }}</button>
-                    {% endif %}
-                  {% else %}
-                    {{ row.oe }}
-                  {% endif %}
-                </td>
-                {% if show_customer_code %}<td data-col="customer-code">{{ row.customer_product_code }}</td>{% endif %}
-                <td data-col="bld">
-                  {% if row_conflict_options and can("edit_customer_prices") %}
-                    <div class="inquiry-bld-control">
-                      <select class="inquiry-bld-select" data-inquiry-conflict-select aria-label="第 {{ row.row }} 行本次报价实际 BLD NO.">
-                        <option value="" selected>请选择：{{ row.bld_no }}</option>
-                        {% for option in row_conflict_options %}
-                          <option value="{{ option.bld_no }}">{{ option.bld_no }}{% if option.product_status %}（{{ option.product_status }}）{% endif %}</option>
-                        {% endfor %}
-                      </select>
-                      <button type="button" class="inquiry-adjust-reset" data-reset-inquiry-product hidden>恢复待确认</button>
-                    </div>
-                  {% elif row_conflict_options %}
-                    <strong data-current-bld>{{ row.bld_no }}</strong>
-                  {% elif row_adjustment_allowed and can("edit_customer_prices") %}
-                    <div class="inquiry-bld-control">
-                      <input type="search" value="{{ row.bld_no }}" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-expanded="false" aria-controls="inquiry-bld-options" aria-invalid="false" aria-label="第 {{ row.row }} 行本次报价 BLD NO." aria-describedby="inquiry-bld-error-{{ loop.index }}" data-inquiry-bld-input>
-                      <span class="inquiry-bld-error" id="inquiry-bld-error-{{ loop.index }}" data-inquiry-bld-error aria-live="polite" hidden></span>
-                      <button type="button" class="inquiry-adjust-reset" data-reset-inquiry-product hidden>恢复原匹配</button>
-                    </div>
-                  {% else %}
-                    <strong data-current-bld>{{ row.bld_no }}</strong>
-                  {% endif %}
-                </td>
-                <td data-col="image" class="inquiry-image-cell" data-inquiry-image-cell data-default-image-gallery='{{ row_image_gallery|tojson }}'>
-                  {% if row_image_gallery %}
-                    <a class="inquiry-image-link" href="{{ row_image_gallery[0].url }}" target="_blank" rel="noopener" title="打开 {{ row.bld_no }} 产品图片" data-inquiry-product-image>
-                      <img class="inquiry-product-thumb" src="{{ row_image_gallery[0].thumb or row_image_gallery[0].url }}" alt="{{ row.bld_no }} 产品图片" loading="lazy" decoding="async">
-                    </a>
-                  {% else %}
-                    <span class="inquiry-image-empty" data-inquiry-image-empty>无图</span>
-                  {% endif %}
-                </td>
-                {% if show_price_column %}
-                <td data-col="price" class="money-cell inquiry-price-cell">
-                  {% if row_adjustment_allowed and can("edit_customer_prices") %}
-                    <div class="inquiry-price-control">
-                      <label class="inquiry-price-field">
-                        <input type="number" min="0" max="99999999.99" step="0.01" inputmode="decimal" value="{% if row.price_cny is not none %}{{ "%.2f"|format(row.price_cny) }}{% endif %}" data-inquiry-tax-price aria-label="第 {{ row.row }} 行本次报价含税单价" aria-describedby="inquiry-price-error-{{ loop.index }}">
-                      </label>
-                      <span class="inquiry-price-error" id="inquiry-price-error-{{ loop.index }}" data-inquiry-price-error aria-live="polite" hidden></span>
-                      <span class="inquiry-adjust-actions">
-                        <button type="button" class="inquiry-adjust-reset" data-reset-inquiry-price hidden>恢复当前产品目录价</button>
-                      </span>
-                    </div>
-                  {% elif row.price_cny is not none %}
-                    ¥{{ "%.2f"|format(row.price_cny) }}
-                  {% endif %}
-                </td>
-                {% endif %}
-                <td data-col="status" class="product-status-cell">
-                  {% if row_variant_options and can("edit_customer_prices") %}
-                    <select class="inquiry-status-select" data-inquiry-variant-select aria-label="第 {{ row.row }} 行选择产品状态">
-                      <option value="" hidden></option>
-                      {% for option in row_variant_options %}
-                        <option value="{{ option.bld_no }}"{% if option.bld_no == row.bld_no %} selected{% endif %}>{% if option.product_status %}{{ option.product_status }}（{{ option.bld_no }}）{% else %}{{ option.bld_no }}{% endif %}</option>
-                      {% endfor %}
-                    </select>
-                  {% else %}
-                    {{ row_status }}
-                  {% endif %}
-                </td>
-                <td data-col="score">{{ row.score }}</td>
-                <td data-col="reason">
-                  {{ row.reason }}
-                  {% if row.match_note %}
-                    <div class="match-note">{{ row.match_note }}</div>
-                  {% endif %}
-                </td>
-              </tr>
+              {% include "_inquiry_result_row.html" %}
             {% endfor %}
           </tbody>
         </table>
@@ -249,6 +159,9 @@
 {% endblock %}
 
 {% block page_modals %}
+    {% if can("edit_customer_prices") %}
+      {% include "_inquiry_adjustment_dialogs.html" %}
+    {% endif %}
     {% if source_sheets %}
       <dialog class="dialog-panel inquiry-source-dialog" id="inquiry-source-columns" aria-labelledby="inquiry-source-title" data-source-file="{{ upload_path.name }}">
         <div class="dialog-header"><h2 id="inquiry-source-title">显示源文件列</h2></div>

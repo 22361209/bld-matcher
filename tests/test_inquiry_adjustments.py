@@ -172,6 +172,49 @@ class WorkbookInquiryAdjustmentTest(unittest.TestCase):
         workbook.save(str(path))
         return path
 
+    def test_clear_and_rematch_preserve_original_cells_in_both_formats(self) -> None:
+        edits = parse_adjustments({
+            "sheet:1:row:2": {"expected_bld_no": "K8053LB", "clear_match": True},
+            "sheet:1:row:3": {"query": "OE-LA，OE-9999", "expected_bld_no": "K8053LA / K9999A",
+                              "target_bld_no": "K9999A", "tax_price": "42.35"},
+            "sheet:1:row:4": {"query": "OE-LA/OE-9999", "expected_bld_no": "K8053LA / K9999A"},
+        })
+        rows = ["OE号", "OE-LB", "OE-LA OE-9999", "OE-LA  OE-9999"]
+        workbook = Workbook()
+        legacy = xlwt.Workbook()
+        old_sheet = legacy.add_sheet("Sheet1")
+        for index, value in enumerate(rows):
+            workbook.active.append([value])
+            old_sheet.write(index, 0, value)
+        workbook.save(self.root / "source.xlsx")
+        workbook.close()
+        legacy.save(str(self.root / "source.xls"))
+        for fmt, generate in (("xls", generate_xls_with_bld), ("xlsx", generate_xlsx_with_bld)):
+            source = self.root / f"source.{fmt}"
+            output = self.root / f"result.{fmt}"
+            for write in (False, True):
+                summary = generate(source, output, self.catalog, write_output=write, adjustments=edits, price_mode="tax")
+                self.assertEqual(summary["unmatched"], 1)
+                self.assertEqual(summary["rows"][0]["bld_no"], "")
+                self.assertEqual(summary["rows"][1]["price_cny"], 42.35)
+                self.assertEqual(summary["rows"][2]["bld_no"], "K8053LA / K9999A")
+            if fmt == "xls":
+                sheet = xlrd.open_workbook(str(output)).sheet_by_index(0)
+                values = [sheet.row_values(i) for i in range(4)]
+            else:
+                book = load_workbook(output)
+                values = [list(row) for row in book.active.values]
+                book.close()
+            self.assertEqual([row[0] for row in values], rows)
+            self.assertTrue(all(value in ("", None) for value in values[1][1:4]))
+            self.assertEqual(values[2][1:3], ["K9999A", 42.35])
+            self.assertIn(values[3][2], ("", None))
+
+    def test_invalid_corrections_are_rejected(self) -> None:
+        for invalid in ({"clear_match": "false"}, {"clear_match": True, "tax_price": "0"}, {"query": "   "}):
+            with self.assertRaises(ValueError):
+                parse_adjustments({"sheet:1:row:2": {"expected_bld_no": "K8053LB", **invalid}})
+
     def test_xlsx_and_xls_keys_use_sheet_and_physical_source_row(self) -> None:
         xlsx_summary = generate_xlsx_with_bld(
             self._xlsx_with_physical_gaps(),

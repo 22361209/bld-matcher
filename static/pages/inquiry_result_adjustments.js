@@ -20,7 +20,8 @@ export const setupInquiryAdjustments = (root) => {
   const persist = (row, adjustment) => {
     const key = row.dataset.adjustmentKey;
     if (!key) return;
-    if (adjustment.target_bld_no || adjustment.tax_price !== undefined) {
+    if (row.dataset.corrected === "1") adjustment.query = row.dataset.query;
+    if (adjustment.query || adjustment.clear_match || adjustment.target_bld_no || adjustment.tax_price !== undefined) {
       adjustment.expected_bld_no = row.dataset.defaultBld || "";
       adjustments.set(key, adjustment);
     } else {
@@ -29,7 +30,7 @@ export const setupInquiryAdjustments = (root) => {
   };
 
   const remove = (row) => {
-    adjustments.delete(row.dataset.adjustmentKey);
+    persist(row, {});
   };
 
   const priceState = (row, input) => inquiryPriceAdjustment(
@@ -50,11 +51,13 @@ export const setupInquiryAdjustments = (root) => {
     }
   };
 
-  const bldState = (row, input) => inquiryBldSelectionState(
-    input.value,
-    row.dataset.currentBld,
-    { confirmed: row.dataset.bldConfirmed === "1" },
-  );
+  const bldState = (row, input) => row.dataset.cleared === "1" && !input.value.trim()
+    ? { valid: true, error: "" }
+    : inquiryBldSelectionState(
+      input.value,
+      row.dataset.currentBld,
+      { confirmed: row.dataset.bldConfirmed === "1" },
+    );
 
   const setBldError = (input, validation, { reveal = true } = {}) => {
     const row = input.closest("[data-inquiry-result-row]");
@@ -79,10 +82,26 @@ export const setupInquiryAdjustments = (root) => {
     if (priceReset instanceof HTMLButtonElement) {
       priceReset.hidden = adjustment.tax_price === undefined && !(currentPriceState && !currentPriceState.valid);
     }
-    if (productReset instanceof HTMLButtonElement) productReset.hidden = !adjustment.target_bld_no;
+    const cleared = Boolean(adjustment.clear_match);
+    const clearLabel = row.querySelector("[data-clear-label]");
+    if (clearLabel.hidden === cleared) {
+      row.dispatchEvent(new CustomEvent("inquiry-counts-changed", { bubbles: true }));
+    }
+    if (productReset) productReset.hidden = !(adjustment.target_bld_no || cleared);
+    const clearButton = row.querySelector("[data-clear-match]");
+    if (clearButton) clearButton.hidden = cleared;
+    row.querySelector("[data-match-reason]").hidden = cleared;
+    clearLabel.hidden = !cleared;
+    const score = row.querySelector('[data-col="score"]');
+    score.dataset.original ??= score.textContent;
+    score.textContent = cleared ? "" : score.dataset.original;
+    const updateButton = row.querySelector("[data-set-catalog-price]");
+    if (updateButton) updateButton.hidden = adjustment.tax_price === undefined || row.dataset.bldConfirmed !== "1";
+    const saved = row.querySelector("[data-price-saved]");
+    if (saved && saved.dataset.model !== row.dataset.currentBld) saved.textContent = "";
     row.classList.toggle(
       "inquiry-row-adjusted",
-      Boolean(adjustment.target_bld_no || adjustment.tax_price !== undefined),
+      adjustments.has(row.dataset.adjustmentKey),
     );
     row.classList.toggle(
       "inquiry-row-invalid",
@@ -93,7 +112,7 @@ export const setupInquiryAdjustments = (root) => {
 
   const updatePrice = (row, { revealError = true } = {}) => {
     const input = row.querySelector("[data-inquiry-tax-price]");
-    if (!(input instanceof HTMLInputElement)) return true;
+    if (!(input instanceof HTMLInputElement) || input.disabled) return true;
     const validation = priceState(row, input);
     const adjustment = current(row);
     if (validation.valid) {
@@ -108,12 +127,13 @@ export const setupInquiryAdjustments = (root) => {
     return validation.valid;
   };
 
-  const rows = root.querySelectorAll("[data-inquiry-result-row][data-adjustment-key]");
-  rows.forEach((row) => {
+  const rows = () => root.querySelectorAll("[data-inquiry-result-row][data-adjustment-key]");
+  const bind = (row) => {
     const priceInput = row.querySelector("[data-inquiry-tax-price]");
     const bldInput = row.querySelector("[data-inquiry-bld-input]");
+    if (row.dataset.corrected) persist(row, {});
     row.dataset.catalogPrice = row.dataset.defaultPrice || "";
-    row.dataset.currentBld = row.dataset.defaultBld || "";
+    row.dataset.currentBld = row.dataset.conflictCandidates ? "" : row.dataset.defaultBld || "";
     row.dataset.bldConfirmed = "1";
     row.dataset.priceTouched = "0";
     if (bldInput instanceof HTMLInputElement) {
@@ -121,6 +141,8 @@ export const setupInquiryAdjustments = (root) => {
     }
     if (priceInput instanceof HTMLInputElement) {
       priceInput.addEventListener("input", () => {
+        const saved = row.querySelector("[data-price-saved]");
+        if (saved) saved.textContent = "";
         row.dataset.priceTouched = "1";
         updatePrice(row);
       });
@@ -145,11 +167,12 @@ export const setupInquiryAdjustments = (root) => {
       priceInput.focus();
     });
     setRowState(row);
-  });
+  };
+  rows().forEach(bind);
 
   const validateAll = ({ beforeFocusInvalid } = {}) => {
     let firstInvalid = null;
-    rows.forEach((row) => {
+    rows().forEach((row) => {
       if (!(row instanceof HTMLTableRowElement)) return;
       const bldInput = row.querySelector("[data-inquiry-bld-input]");
       if (bldInput instanceof HTMLInputElement) {
@@ -170,7 +193,18 @@ export const setupInquiryAdjustments = (root) => {
     return false;
   };
 
+  root.querySelectorAll("[data-inquiry-drawings]").forEach((form) => {
+    form.addEventListener("submit", (event) => {
+      if (!validateAll()) event.preventDefault();
+    });
+    form.addEventListener("formdata", (event) => {
+      event.formData.set("inquiry_adjustments", JSON.stringify(Object.fromEntries(adjustments)));
+    });
+  });
+
   return {
+    bind,
+    updatePrice,
     bldState,
     current,
     persist,

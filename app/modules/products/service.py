@@ -34,6 +34,7 @@ from .domain import (
     ProductStats,
     build_product_filters,
 )
+from .inquiry_prices import preview_prices, save_prices
 from .option_values import normalized_option_values
 from .ports import CatalogBootstrapPort, LegacyAliasPort, ProductUnitOfWorkFactory
 
@@ -443,6 +444,18 @@ class ProductService:
             path.unlink(missing_ok=True)
             raise
         return exported
+
+    def preview_inquiry_prices(self, model: str, price: str) -> dict:
+        self.bootstrap_port()
+        with self.unit_of_work_factory() as unit:
+            return preview_prices(unit.repository, model, price)
+
+    def confirm_inquiry_prices(self, preview: dict, *, paired: bool, actor: str) -> list[str]:
+        with self.unit_of_work_factory() as unit:
+            models = save_prices(unit.repository, preview, paired, actor)
+            unit.commit()
+        self.invalidate_catalog()
+        return models
 
     def update_price(
         self,
