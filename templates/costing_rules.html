@@ -4,6 +4,7 @@
 {% block page_id %}costing.rules{% endblock %}
 {% block page_type %}list{% endblock %}
 {% block page_class %}shell wide app-surface costing-page{% endblock %}
+{% block page_head %}<link rel="stylesheet" href="{{ url_for('static', filename='pages/costing.css', v=static_version('pages/costing.css')) }}">{% endblock %}
 {% block navigation %}{% if costing_trial_mode %}{% include '_costing_nav.html' %}{% else %}{{ super() }}{% endif %}{% endblock %}
 {% block page_content %}
 {% if not can('view_cost_list_full') %}
@@ -30,6 +31,29 @@
     </tbody>
   </table></div>
 </section>
+{% if can('view_cost_details') %}
+<section class="data-section" aria-label="成本类别与组合报价">
+  <div class="workspace-command">
+    <strong>成本类别与组合报价</strong>
+    {% if not costing_trial_mode and can('manage_users') and can('manage_costs') %}
+    <div class="command-actions">
+      <a class="linear-button subtle" href="{{ url_for('costing.categories') }}">成本类别管理</a>
+      <a class="linear-button subtle" href="{{ url_for('costing_transfer.line_codes') }}#category-review">核对成本类别</a>
+    </div>
+    {% endif %}
+  </div>
+  <p class="costing-note">类别按报价时的费用归属填写，具体零件和工序写在项目名称里。在类别栏输入关键词，匹配唯一时按 Tab 或回车补全。单独核算衬套、球头时，制造明细默认归入对应组件。</p>
+  <div class="data-table-scroll"><table class="data-table">
+    <thead><tr><th scope="col">成本类别</th><th scope="col">可输入的关键词示例</th></tr></thead>
+    <tbody>{% for name, words in costing_categories.items() %}
+      <tr><th scope="row">{{ name }}</th><td>{{ words[:5]|join('、') or '—' }}</td></tr>
+    {% else %}
+      <tr><td colspan="2">暂无启用的成本类别</td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  <p class="costing-note">控制臂按不带球头或不带衬套试算时，扣除对应组件及其专用工费，保留成品总装。例如，随衬套交付的冲压支架、管件、焊接工费和电泳都归入衬套组件。取消本体表面处理时，仍计入衬套自身的电泳。内外包装任选一项就计入一次包装公共工费。旧单归类不清或多项费用无法拆分时，先核对明细。</p>
+</section>
+{% endif %}
 <section class="data-section" aria-label="明细计价方式">
   <div class="workspace-command"><strong>明细计价方式</strong></div>
   <div class="data-table-scroll"><table class="data-table">

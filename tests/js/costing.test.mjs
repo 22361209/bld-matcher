@@ -4,6 +4,7 @@ import {applyCostReference, blankCostItem, calculationIssues, costAmountLabel, c
 
 import {mirrorCostCode, mirrorPartCode, rowPairKind} from "../../static/pages/costing_pair_edit.js";
 import {costQuantityLabel, setCostInput} from "../../static/pages/costing_numbers.js";
+import {createLineCategories} from "../../static/pages/costing_line_category.js";
 
 test("finished model and component codes use separate handed suffix rules", () => {
   for (const [code, other] of [["K8299LA01-618", "K8299RA01-618"], ["K8057RB", "K8057LB"]]) {
@@ -179,7 +180,8 @@ test("financial and weight inputs show four places and retain the exact saved va
 
 test("choosing a carton keeps its number and specification in separate editable fields", () => {
   const item = {mode: "package", name: "", quantity: "12", strap_rate: "0.06"};
-  const reference = {code: "ZX-01", name: "42×31×15.5", material_attribute: "外购", unit_price: "0", length: "42", width: "31", height: "15.5"};
+  const reference = {code: "ZX-01", name: "42×31×15.5", category: "外包装", material_attribute: "外购", unit_price: "0",
+    length: "42", width: "31", height: "15.5"};
   const expectNoPrompt = () => assert.fail("blank or matching codes need no confirmation");
   assert.equal(applyCostReference(item, reference, expectNoPrompt), true);
   assert.equal(applyCostReference(item, reference, expectNoPrompt), true);
@@ -312,4 +314,205 @@ test("batch recalculation refreshes existing plate codes, retains the saved spec
   assert.equal(tube.weight, "1");
   assert.equal(other.weight, "4");
   assert.equal(lookup.unresolved(), undefined);
+});
+
+test("cost categories only complete a unique match and never inherit invalid input", () => {
+  const aliases = {
+    焊接组件: ["焊接工费"], 本体表面处理: ["本体电泳"], 衬套组件: ["衬", "大衬套", "胶套"], 球头组件: ["球销"],
+    成品总装: ["安装工费"], 内包装: ["内衬"], 外包装: ["纸箱"], 包装公共工费: [], 成品运费: [],
+  };
+  const original = {id: "legacy", category: "韩姐组件", quote_role: "weld"};
+  const blank = blankCostItem();
+  const categories = createLineCategories({category_aliases: aliases}, [original, blank]);
+  const keys = ["焊", "电 泳", "衬", "球销", "总装", "内包", "纸箱", "公共", "运"];
+  assert.deepEqual(keys.map(categories.match), Object.keys(aliases));
+  for (const term of ["包装", "工费", "组件", "韩姐组件", ""]) {
+    assert.equal(categories.resolve(blank, term), null);
+  }
+  assert.equal(categories.inherited(original), "");
+  assert.equal(categories.inherited(undefined), "");
+  const input = {dataset: {itemIndex: "0"}, value: original.category,
+    setAttribute(key, value) {this[key] = value;}, removeAttribute(key) {delete this[key];}};
+  assert.ok(categories.commit(input));
+  assert.equal(original.quote_role, "weld");
+  input.value = "球";
+  assert.ok(categories.commit(input));
+  assert.equal(input.value, "球头组件");
+  assert.equal(categories.inherited(original), "球头组件");
+  assert.equal(original.quote_role, undefined);
+  input.dataset.itemIndex = "1";
+  input.value = "包装";
+  assert.equal(categories.commit(input), false);
+  assert.equal(input.value, "包装");
+  assert.equal(input["aria-invalid"], "true");
+  input.value = "外包";
+  assert.ok(categories.commit(input));
+  assert.equal(input["aria-invalid"], undefined);
+  assert.equal(blank.category, "外包装");
+});
+
+const directory = {
+  category_groups: {焊件: "焊接组件", 底漆: "本体表面处理", 橡胶套: "衬套组件", 后胶套: "衬套组件",
+    悬挂球头: "球头组件", 内包装: "内包装", 外箱耗材: "外包装", 专用纸箱: "外包装", 物流: "成品运费"},
+  category_defaults: {焊接组件: "焊件", 本体表面处理: "底漆", 衬套组件: "橡胶套", 球头组件: "悬挂球头",
+    内包装: "内包装", 外包装: "外箱耗材", 成品运费: "物流"},
+  category_shortcuts: {焊: "焊接组件", 表面: "本体表面处理", 衬: "衬套组件", 球: "球头组件", 总装: "成品总装",
+    内包: "内包装", 外包: "外包装", 公共: "包装公共工费", 运: "成品运费"},
+  category_aliases: {焊件: ["焊接工费", "冲压件", "管件"], 底漆: ["电泳"], 橡胶套: ["大衬套"], 后胶套: ["后衬套", "ABC"],
+    悬挂球头: ["球座"], 内包装: ["内袋"], 外箱耗材: ["纸箱"], 专用纸箱: ["定制箱"], 物流: ["运费"]},
+  category_context_terms: ["焊接工费", "电泳", "球座", "冲压件", "管件"],
+};
+
+test("component context survives editing, but exact switches, packaging and transport always win", () => {
+  const previous = {category: "悬挂球头"};
+  const row = {category: "后胶套"};
+  const choices = createLineCategories(directory, [previous, row], () => "bushing");
+  for (const typed of ["d", "电", "电 泳"]) choices.input(row, typed);
+  for (const term of directory.category_context_terms) assert.equal(choices.resolve(row, term), "后胶套", term);
+  for (const [word, name] of Object.entries({焊: "焊件", 焊接组件: "焊件", 表面: "底漆", 球: "悬挂球头",
+    衬: "橡胶套", 内包: "内包装", 外包: "外箱耗材", 纸箱: "外箱耗材", 运费: "物流", 运: "物流", "Ａ ＢＣ": "后胶套"})) {
+    assert.equal(choices.resolve(row, word), name, word);
+  }
+  const field = {dataset: {itemIndex: "1"}, value: "电 泳", removeAttribute() {}};
+  assert.ok(choices.commit(field));
+  assert.equal(row.category, "后胶套");
+  choices.input(row, "球");
+  assert.ok(choices.commit({...field, value: "球"}));
+  choices.input(row, "焊接工费");
+  assert.equal(choices.resolve(row, "焊接工费"), "悬挂球头");
+  for (const term of ["韩姐组件", "公共", "成品总装", "胶套"]) assert.equal(choices.resolve(row, term), null);
+});
+
+test("new component rows respect the live product kind and ignore inactive categories", () => {
+  const old = {id: "imported", category: "停用胶套"};
+  const prior = {category: "后胶套"};
+  const row = blankCostItem();
+  let kind = "ball";
+  const choices = createLineCategories(directory, [old, prior, row], () => kind);
+  assert.equal(choices.resolve(old, old.category), old.category);
+  assert.equal(choices.next(old), "悬挂球头");
+  assert.equal(choices.next(), "悬挂球头");
+  assert.equal(choices.resolve(row, "焊接工费"), "后胶套");
+  assert.equal(choices.resolve(old, "焊接工费"), "悬挂球头");
+  kind = "bushing";
+  assert.equal(choices.next(prior), "后胶套");
+  assert.equal(choices.next({category: "物流"}), "橡胶套");
+  assert.equal(choices.next(), "橡胶套");
+  kind = "arm";
+  assert.equal(choices.next(old), "");
+  assert.equal(choices.next(prior), "后胶套");
+  assert.equal(choices.resolve(old, "焊接工费"), "焊件");
+  const disabled = createLineCategories({...directory, category_defaults: {}}, [old, row], () => "bushing");
+  assert.equal(disabled.next(), "");
+  assert.equal(disabled.resolve(row, "衬"), null);
+});
+
+test("reference fees respect component context and cartons respect renamed or disabled groups", () => {
+  const previous = {category: "后胶套"};
+  const row = blankCostItem();
+  const categories = createLineCategories(directory, [previous, row]);
+  const rate = {name: "电泳", category: "底漆", amount: "2"};
+  applyCostReference(row, rate, null, false, categories);
+  assert.equal(row.category, "后胶套");
+  row.category = "悬挂球头";
+  applyCostReference(row, rate, null, false, categories);
+  assert.equal(row.category, "悬挂球头");
+  for (const [current, assigned, expected] of [["", "外箱耗材", "外箱耗材"], ["专用纸箱", "外箱耗材", "专用纸箱"],
+    ["悬挂球头", "", ""]]) {
+    const carton = {mode: "package", category: current};
+    applyCostReference(carton, {name: "20×20×15", category: assigned}, null, false, categories);
+    assert.equal(carton.category, expected);
+  }
+});
+
+test("switching a saved sheet to bushing only converts the original manufacturing rows and is reversible", () => {
+  const pipe = {id: "p", category: "旧管件", name: "外管", mode: "fixed", amount: "0.1300", quote_role: "weld"};
+  const finish = {id: "f", category: "底漆", name: "电泳", mode: "unit", quantity: "2", unit_price: "0.03"};
+  const carton = {id: "c", category: "旧包材", name: "箱子", amount: "0.51"};
+  const record = {id: "old", code: "C801102", kind: "arm", items: [pipe, finish, carton]};
+  const choices = createLineCategories({...directory, bushing_convert_ids: ["p", "f"]}, record.items);
+  const appended = {name: "冲压件", category: "焊件", amount: "3"};
+  record.items.unshift(appended);
+  const before = structuredClone(record);
+  assert.equal(choices.changeKind(record, "ball").size, 0);
+  assert.deepEqual([...choices.changeKind(record, "bushing")], [pipe, finish]);
+  const payload = editableCostPayload(record, {kind: "bushing"});
+  assert.deepEqual(payload.items.map(row => row.category), ["焊件", "橡胶套", "橡胶套", "旧包材"]);
+  assert.equal("quote_role" in payload.items[1], false);
+  assert.deepEqual([payload.items[1].amount, payload.items[2].quantity, payload.items[2].unit_price], ["0.1300", "2", "0.03"]);
+  assert.equal(choices.changeKind(record, "bushing").size, 0);
+  finish.remark = "保留当前输入";
+  before.items[2].remark = finish.remark;
+  choices.changeKind(record, "arm");
+  assert.deepEqual(record, before);
+  choices.changeKind(record, "bushing");
+  choices.input(finish, "外包");
+  assert.ok(choices.commit({value: "外包", dataset: {itemIndex: "2"}, removeAttribute() {}}));
+  choices.changeKind(record, "ball");
+  assert.equal(finish.category, "外箱耗材");
+  assert.equal(pipe.quote_role, "weld");
+  choices.changeKind(record, "bushing");
+  assert.equal(finish.category, "外箱耗材");
+});
+
+test("bushing conversion protects current packaging, shipping, adjustments and uncommitted text", () => {
+  const protectedFields = [
+    {category: "专用纸箱"}, {category: "物流"}, {category: "内包装"}, {mode: "package"}, {mode: "freight"},
+    {mode: "adjustment"}, {quote_role: "packing_shared"}, {quote_role: "packing_mixed"}, {quote_role: "freight"},
+    {name: "外 箱分摊"}, {name: "成品配送费"}, {},
+  ];
+  const items = protectedFields.map((_, index) => ({id: String(index), name: "工费", category: "焊件"}));
+  const refs = {...directory, bushing_convert_ids: items.map(item => item.id), bushing_excluded_terms: ["外箱", "配送"]};
+  const choices = createLineCategories(refs, items);
+  items.forEach((item, index) => Object.assign(item, protectedFields[index]));
+  choices.input(items.at(-1), "包装");
+  const before = structuredClone(items);
+  assert.equal(choices.changeKind({id: "old", kind: "ball"}, "bushing").size, 0);
+  assert.deepEqual(items, before);
+});
+
+test("no automatic bushing rewrite on new or existing bushing sheets, or without the active default", () => {
+  const item = {id: "1", name: "电泳", category: "底漆", quote_role: "ecoat"};
+  const refs = {...directory, bushing_convert_ids: ["1"]};
+  for (const [record, defaults] of [[{kind: "arm"}, directory.category_defaults],
+    [{id: "old", kind: "bushing"}, directory.category_defaults], [{id: "old", kind: "arm"}, {}]]) {
+    const choices = createLineCategories({...refs, category_defaults: defaults}, [item]);
+    assert.equal(choices.changeKind(record, "bushing").size, 0);
+    assert.equal(item.category, "底漆");
+    assert.equal(item.quote_role, "ecoat");
+  }
+});
+
+test("a disabled exact match cannot silently bind to a similar component", () => {
+  const legacy = {id: "old", category: "圆芯"};
+  const fresh = {category: ""};
+  const choices = createLineCategories({
+    category_aliases: {圆芯装配: ["老芯加工"], 后座: ["支架"]},
+    category_disabled_terms: ["圆芯", "老芯", "支架板"],
+  }, [legacy, fresh]);
+  assert.equal(choices.resolve(legacy, "圆芯"), "圆芯");
+  assert.equal(choices.inherited(legacy), "");
+  assert.equal(choices.resolve(fresh, " 圆　芯 "), null);
+  assert.equal(choices.resolve(fresh, "老芯"), null);
+  assert.equal(choices.resolve(fresh, "圆芯装配"), "圆芯装配");
+});
+
+test("submit stable keys for explicit selections only, including a reused name", () => {
+  const old = {id: "old", category: "衬套支架工费", name: "支架"};
+  const fresh = {category: "焊接组件", name: "主板"};
+  const sheet = {items: [old, fresh]};
+  const choices = createLineCategories({
+    category_aliases: {支架工费: [], 衬套支架工费: [], 焊接组件: []},
+    category_keys: {支架工费: "new", 衬套支架工费: "original", 焊接组件: "焊接组件"},
+    category_versions: {new: 3, original: 4, 焊接组件: 1},
+  }, sheet.items);
+  const rows = () => editableCostPayload(sheet, {}, choices).items;
+  assert.equal("category" in rows()[0], false);
+  assert.equal(rows()[1].category_key, "焊接组件");
+  choices.input(old, "支架工费");
+  assert.ok(choices.commit({value: "支架工费", dataset: {itemIndex: 0}, removeAttribute() {}}));
+  assert.equal(rows()[0].category_key, "new");
+  assert.equal(rows()[0].category_version, 3);
+  choices.input(old, "衬套支架工费");
+  assert.equal(rows()[0].category_key, "original");
 });

@@ -166,9 +166,9 @@ class CostingPartsWebTest(WebAppTestBase):
         part = self.save(price=self.quote(), name="球座" + self.code)
         match, = self.lookup(part["name"])
         lines = [
-            {"mode": "unit", "name": match["name"], "product_code": match["code"], "quantity": "2",
+            {"mode": "unit", "category": "球头组件", "name": match["name"], "product_code": match["code"], "quantity": "2",
              "supplier": match["supplier"], "unit_price": match["unit_price"]},
-            {"mode": "unit", "name": "暂估防尘罩", "product_code": "", "quantity": "1", "unit_price": "1.2"},
+            {"mode": "unit", "category": "球头组件", "name": "暂估防尘罩", "product_code": "", "quantity": "1", "unit_price": "1.2"},
         ]
         response = self.client.post("/costs/new", json={"code": "K-" + self.code, "items": lines}, headers=JSON)
         self.assertEqual(response.status_code, 201, response.get_json())

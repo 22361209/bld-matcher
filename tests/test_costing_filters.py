@@ -31,7 +31,7 @@ class CostingFiltersTest(unittest.TestCase):
     @staticmethod
     def sheet(code, amount="80", **overrides):
         return {"code": code, "kind": "arm", "name": "摆臂", "models": "车型 A",
-                "items": [{"name": "已核定明细", "mode": "fixed", "amount": amount}], **overrides}
+                "items": [{"category": "焊接组件", "name": "已核定明细", "mode": "fixed", "amount": amount}], **overrides}
 
     def test_filters_scan_full_dataset_before_pagination_and_keep_code_order(self):
         self.service.import_records([

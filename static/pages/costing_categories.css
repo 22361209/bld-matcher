@@ -1,0 +1,57 @@
+.costing-categories { min-width: 0; overflow-wrap: anywhere; }
+.costing-categories .data-section { margin-bottom: 16px; }
+.costing-category-form, .costing-category-delete {
+  display: grid;
+  gap: 14px;
+  padding: 12px 16px;
+}
+.costing-category-fields, .costing-category-delete {
+  display: grid;
+  grid-template-columns: minmax(0, 320px) minmax(0, 700px);
+  gap: 16px;
+  align-items: end;
+}
+.costing-category-form p { margin: 0; font-size: 13px; }
+.costing-category-fields label, .costing-category-delete label { display: grid; gap: 4px; }
+.costing-category-fields textarea { min-width: 0; width: 100%; resize: vertical; }
+.costing-category-groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  font-size: 13px;
+}
+.costing-category-groups legend { margin-bottom: 6px; padding: 0; color: var(--linear-muted); }
+.costing-category-groups label { flex: none; gap: 4px; }
+.costing-category-delete { grid-template-columns: minmax(0, 320px) auto; justify-content: start; border-top: 1px solid var(--linear-line); }
+.costing-category-list th:nth-child(1) { width: 20%; }
+.costing-category-list th:nth-child(2) { width: 136px; }
+.costing-category-list th:nth-child(4) { width: 90px; }
+.costing-category-list th:last-child { width: 172px; }
+.costing-category-list td { white-space: normal; vertical-align: middle; }
+.costing-category-list small { display: block; margin-top: 4px; }
+.costing-category-label { display: none; }
+
+@media (max-width: 680px) {
+  .costing-category-fields, .costing-category-delete { grid-template-columns: minmax(0, 1fr); }
+  .costing-category-delete { justify-items: start; }
+  .costing-category-delete label { width: 100%; }
+  .costing-category-form, .costing-category-delete { padding-inline: 12px; }
+  .costing-category-list { min-width: 0; }
+  .costing-category-list thead { position: absolute; clip-path: inset(50%); width: 1px; overflow: hidden; }
+  .costing-category-list tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    padding: 6px;
+    border-bottom: 1px solid var(--linear-line);
+  }
+  .costing-category-list td { padding-block: 4px; border: 0; }
+  .costing-category-list td:nth-child(3) { grid-column: 1 / -1; }
+  .costing-category-list td:nth-child(4) { grid-area: 2 / 2; text-align: right; }
+  .costing-category-list td:nth-child(5) { grid-area: 1 / 2; }
+  .costing-category-label { display: inline; color: var(--linear-muted); }
+}

@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+{% set active_page = 'costs' %}
+{% block page_title %}成本类别管理 · 成本核算 · BLD{% endblock %}
+{% block page_id %}costing.categories{% endblock %}
+{% block page_type %}system-admin{% endblock %}
+{% block page_class %}shell wide app-surface costing-categories{% endblock %}
+{% block page_head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='pages/costing_categories.css', v=static_version('pages/costing_categories.css')) }}">
+{% endblock %}
+
+{% macro identity(row, version) %}
+  <input type="hidden" name="id" value="{{ row.id }}">
+  <input type="hidden" name="version" value="{{ version }}">
+{% endmacro %}
+
+{% block page_content %}
+<section class="data-section" aria-label="成本类别管理">
+  <div class="workspace-command">
+    <strong>{{ '编辑成本类别 · ' ~ selected.name if selected else '该类别已删除' if stale else '新增成本类别' }}</strong>
+    <div class="command-actions">
+      <a class="linear-button subtle" href="{{ url_for('costing.rules') }}">返回核算规则</a>
+      <a class="linear-button subtle" href="{{ url_for('costing.index') }}">返回成本列表</a>
+    </div>
+  </div>
+  <form class="costing-category-form" method="post" action="{{ url_for('costing.change_category') }}" data-submit-wait data-submit-wait-text="正在保存">
+    {{ csrf_field() }}
+    <input type="hidden" name="action" value="{{ 'update' if selected else 'create' }}">
+    {% if selected %}{{ identity(selected, submitted.get('version', selected.version)) }}{% endif %}
+    <div class="sheet-fields costing-category-fields">
+      <label>类别名称
+        <input type="text" name="name" value="{{ submitted.get('name', selected.name if selected else '') }}" required maxlength="40" {% if invalid_field == 'name' %}aria-invalid="true"{% endif %}>
+      </label>
+      <label>匹配关键词（用顿号、逗号或换行分隔）
+        <textarea name="keywords" rows="2" maxlength="2000" {% if invalid_field == 'keywords' %}aria-invalid="true"{% endif %}>{{ submitted.get('keywords', selected.keywords|join('、') if selected else '') }}</textarea>
+      </label>
+    </div>
+    {% if selected %}
+    <p>报价归属为<strong>{{ selected.group_key }}</strong>。改名或调整关键词不会改变报价归属。</p>
+    {% elif not stale %}
+    <fieldset class="costing-category-groups" {% if invalid_field == 'group_key' %}aria-invalid="true"{% endif %}>
+      <legend>报价归属（新增后固定）</legend>
+      {% for group in groups %}
+      <label class="check"><input type="radio" name="group_key" value="{{ group }}" required {% if submitted.get('group_key') == group %}checked{% endif %}>{{ group }}</label>
+      {% endfor %}
+    </fieldset>
+    {% endif %}
+    <div class="form-actions">
+      {% if stale %}
+      <a class="linear-button subtle" href="{{ url_for('costing.categories', edit=selected.id if selected else none) }}">重新读取</a>
+      {% else %}
+      <button class="linear-button {{ 'subtle' if selected else 'primary' }}" type="submit">{{ '保存修改' if selected else '新增类别' }}</button>
+      {% endif %}
+      {% if selected %}<a class="linear-button subtle" href="{{ url_for('costing.categories') }}">取消</a>{% endif %}
+    </div>
+  </form>
+  {% if selected and not stale and not selected.builtin and not selected.used %}
+  <form class="costing-category-delete sheet-fields" method="post" action="{{ url_for('costing.change_category') }}">
+    {{ csrf_field() }}{{ identity(selected, submitted.get('version', selected.version)) }}
+    <input type="hidden" name="action" value="delete">
+    <label>删除时请输入「{{ selected.name }}」确认
+      <input name="confirm_name" type="text" value="{{ submitted.get('confirm_name', '') }}" required maxlength="40" autocomplete="off" {% if invalid_field == 'confirm_name' %}aria-invalid="true"{% endif %}>
+    </label>
+    <button class="linear-button danger" type="submit" data-confirm="永久删除「{{ selected.name }}」及其匹配关键词？此类别尚未使用，删除后无法恢复。">删除类别</button>
+  </form>
+  {% endif %}
+</section>
+<section class="data-section" aria-label="成本类别列表">
+  <div class="workspace-command">
+    <strong>成本类别（{{ categories|length }}）</strong>
+    <span class="muted-text">停用后仍保留历史记录。仅未使用的自定义类别可在编辑时删除。</span>
+  </div>
+  <div class="data-table-scroll">
+    <table class="data-table costing-category-list">
+      <thead><tr><th scope="col">类别名称</th><th scope="col">报价归属</th><th scope="col">匹配关键词</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>
+      <tbody>
+        {% for row in categories %}
+        <tr>
+          <td><a href="{{ url_for('costing.categories', edit=row.id) }}">{{ row.name }}</a>
+            <small class="muted-text">{{ '内置' if row.builtin else '自定义' }} · {{ '已使用' if row.used else '未使用' }}</small>
+          </td>
+          <td><span class="costing-category-label" aria-hidden="true">归属 </span>{{ row.group_key }}</td>
+          <td><span class="costing-category-label" aria-hidden="true">关键词 </span>{{ row.keywords|join('、') or '—' }}</td>
+          <td>{{ '已启用' if row.active else '已停用' }}</td>
+          <td>
+            <form class="form-actions" method="post" action="{{ url_for('costing.change_category') }}">
+              {{ csrf_field() }}{{ identity(row, row.version) }}
+              <input type="hidden" name="action" value="{{ 'disable' if row.active else 'enable' }}">
+              <a class="linear-button subtle" href="{{ url_for('costing.categories', edit=row.id) }}" aria-label="编辑 {{ row.name }}">编辑</a>
+              {% if row.active %}
+              <button type="submit" class="linear-button danger" aria-label="停用 {{ row.name }}" data-confirm="停用「{{ row.name }}」后，新增明细无法再使用此类别。已有明细保留，可随时重新启用。">停用</button>
+              {% else %}
+              <button type="submit" class="linear-button subtle" aria-label="启用 {{ row.name }}">启用</button>
+              {% endif %}
+            </form>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="5">暂无成本类别</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

@@ -111,8 +111,9 @@ lsof -nP -iTCP:5055 -sTCP:LISTEN
 - 2026-10-02 经用户确认，Mac mini 已完成一致性备份、迁移 `043_product_development_register` 和受管 5055 重启；健康及业务探针通过，31 张既有表迁移前后摘要一致。备份位于 `data/local-backups/development-043-20261002T173618Z/`。公司 NAS 未更新，未执行跨机同步。
 - 2026-10-03 八列树形录入已更新到 Mac mini 正式 5055；更新前完整备份位于 `data/local-backups/development-tree-20261002T183853Z/`（目录使用 UTC 时间）。本次未新增迁移，重启前后 42 张表摘要和 schema 一致，运行版本仍为 043；公司 NAS 未更新。
 
-## 成本核算（2026-11-05）
+## 成本核算（2026-12-13）
 
+- 成本核算支持控制臂、悬挂球头和衬套。管理员在「核算规则 → 成本类别管理」维护名称和关键词，类别按九种固定归属参与报价。明细按内容匹配，焊接、电泳等跟随所属组件。控制臂可试算不带球头或不带衬套的整件。旧单手动改为衬套后，已识别的制造行归入衬套组件，保留手选类别、包装和运费。升级需迁移 063，含新类型或自定义类别的成本快照使用 v5、完整业务包使用 v21。详见[成本核算手册](docs/operations/costing.md)、[类别验收清单](docs/operations/costing-category-acceptance.md)和 [ADR 0062](docs/adr/0062-costing-line-categories-and-bushing.md)。
 - 「成本核算 → 零件资料」按编码维护类别、单重（克）、首选供应商和历史单价，可按元/kg 排序。类别和供应商分别查重登记，可改名或删除未使用的记录。改名保留历史报价抬头。报价按单位抬头或联系人选已登记单位，联系方式仅限成本维护人员。成本明细支持选件和手填暂估，明确换用共用件会联动对侧零件与价格，调价不回写旧单。迁移 059–062 仅在正式主库运行，零件、类别、供应商及报价历史暂不随业务包传递，见 [ADR 0061](docs/adr/0061-costing-parts.md)。
 - 生产、材料与成本 Excel 的编码列保留全零格式的前导零。生产计划仅允许一组表头。成本导入读取实际单元格范围，镜像侧排除明细或失去计重来源时重算废料抵减。
 - 材料明细以零件编码自动分牌号：含 `440` 为 SAPH440，其余为 SPHC；迁移 049 一次归类全部启用与停用记录。在「成本核算 → 冲压材料调价」按牌号预览和确认单价。成本列表可按回车查询，切换供货阶段或费用勾选项会更新当前页组合含税价。详见 [成本运维手册](docs/operations/costing.md)。
@@ -356,7 +357,7 @@ python tools/migrate_product_images.py --apply
 - `PROJECT_CONSTITUTION.md`：长期架构、安全、页面、API 和变更治理硬规则
 - `scripts/init_database.py`：容器启动 Gunicorn 前执行迁移和首启管理员初始化
 - `scripts/runtime_probe.py`、`scripts/cleanup_runtime.py`：部署业务探针和默认 dry-run 的保留期执行器
-- `scripts/verify.py`：本机、AI 和 CI 共用的统一验收入口，包含项目合同、锁文件、Ruff、应用及运维代码全范围 Pyright、语法、路由与 OpenAPI 快照和回归测试。完整验收包含客户资料、客户商品及开发模块的 pytest 用例，安装 Node.js 时同时运行浏览器组件测试
+- `scripts/verify.py`：本机、AI 和 CI 共用的统一验收入口，包含项目合同、锁文件、Ruff、应用及运维代码全范围 Pyright、语法、路由与 OpenAPI 快照和回归测试。完整验收包含客户资料、客户商品及开发模块的 pytest 用例，完整与快速检查均运行成本报价门禁，验收环境需要 Node.js。单独复测用 `uv run python scripts/verify.py --costing`。
 - `contracts/openapi-v1.json`：API v1 提交快照，由 `scripts/openapi_snapshot.py --check` 精确比较
 - `policy/legacy_allowlist.json`：现有架构债务棘轮白名单，部分债务精确到出现次数，只能缩小
 

@@ -1310,9 +1310,9 @@ def _add_product_development_register(conn: sqlite3.Connection) -> None:
 
 
 def _add_costing(conn: sqlite3.Connection) -> None:
-    from .modules.costing.schema import install_schema
+    from .modules.costing.schema import install_legacy_schema
 
-    install_schema(conn)
+    install_legacy_schema(conn)
 
 
 def _add_material_net_weight(conn: sqlite3.Connection) -> None:
@@ -1472,6 +1472,12 @@ def _enable_costing_directory_maintenance(conn: sqlite3.Connection) -> None:
     enable_directory_maintenance(conn)
 
 
+def _add_costing_line_categories_and_bushing(conn: sqlite3.Connection) -> None:
+    from .modules.costing.schema import install_schema
+
+    install_schema(conn)
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     ("001_audit_log_actor", _add_audit_actor),
     ("002_product_price_and_image", _add_product_price_and_image),
@@ -1535,6 +1541,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     ("060_costing_part_categories", _add_costing_part_categories),
     ("061_costing_part_suppliers", _add_costing_part_suppliers),
     ("062_costing_part_directory_maintenance", _enable_costing_directory_maintenance),
+    ("063_costing_line_categories_and_bushing", _add_costing_line_categories_and_bushing),
 )
 
 

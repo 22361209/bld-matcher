@@ -49,6 +49,7 @@
 [data-costing-current-page][aria-busy="true"] .costing-quote-cell > * { visibility: hidden; }
 
 @media (min-width: 1200px) {
+  .costing-list-command .costing-quote-controls { flex-shrink: 0; }
   .costing-page .costing-list-command,
   .costing-list-command .costing-list-search,
   .costing-list-command .command-actions,

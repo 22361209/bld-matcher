@@ -9,11 +9,13 @@ from flask import flash, jsonify, redirect, render_template, request, url_for
 
 from app.security import actor_name as actor, can, wants_json_response
 
-from .domain import CostingConflict, CostingValidationError
+from .domain import COST_KIND_LABELS, CostingConflict, CostingValidationError
 from .editor_choices import editor_choices
+from .historical_categories import BUSHING_EXCLUDED_TERMS, bushing_convert_ids, suggested_line_category
 from .grid import (
     COLUMN_FILTER_FIELDS, FULL_LIST_RECORD_FIELDS, PRICE_LIST_COLUMNS, PRICE_LIST_RECORD_FIELDS, normalize_column_filters,
 )
+from .line_categories import can_edit_quote_role
 from .pair_codes import mirror_code
 from .quote_scenarios import OPTIONS, Scope
 from .scrap_detail import scrap_detail
@@ -23,7 +25,8 @@ from .web_support import costing_endpoint, import_owner, imports, service, weigh
 EDIT_FIELDS = {"code", "kind", "name", "brand", "models", "remark", "approved_cost", "scrap_credit", "theoretical_scrap",
                "items", "suggested_tax_price_override", "create_pair", "peer_version",
                "scrap_mode", "scrap_unit_price", "scrap_credit_override"}
-ITEM_FIELDS = {"quote_role", "id", "category", "name", "product_code", "material_attribute", "part_code", "supplier", "remark", "mode", "amount", "unit_price",
+ITEM_FIELDS = {"quote_role", "id", "category", "category_key", "category_version", "name",
+               "product_code", "material_attribute", "part_code", "supplier", "remark", "mode", "amount", "unit_price",
                "quantity", "weight", "processing_fee", "length", "width", "height", "strap_rate", "review_note", "pair_kind",
                "peer_product_code", "peer_part_code", "weight_choice", "scrap_expected", "selected_part_code"}
 
@@ -42,6 +45,13 @@ def _body() -> tuple[dict, dict]:
             isinstance(item, dict) and "selected_part_code" in item for item in data["items"]
         ):
             raise CostingValidationError("只有正式成本单已配对的明细才能联动选件。")
+        # Only existing rows support partial edits from an older editor.
+        updating = request.endpoint in ("costing.update", "costing_trial.update") or (
+            request.endpoint in ("costing.preview", "costing_trial.preview") and raw.get("id")
+        )
+        for item in data["items"]:
+            if isinstance(item, dict) and not (updating and item.get("id")):
+                item.setdefault("category", "")
         weights().apply(data["items"])
     return raw, data
 
@@ -59,7 +69,7 @@ def _canonical_list_url(full_list):
     visible_columns = COLUMN_FILTER_FIELDS if full_list else PRICE_LIST_COLUMNS
     allowed = {"q", "sort", "page", "kind", "status", "stage", *OPTIONS, *(f"cf_{key}" for key in visible_columns)}
     args = {key: request.args.getlist(key) for key in allowed if key in request.args}
-    for key, valid, visible in (("kind", ("arm", "ball"), True), ("status", ("draft", "ready"), full_list)):
+    for key, valid, visible in (("kind", COST_KIND_LABELS, True), ("status", ("draft", "ready"), full_list)):
         legacy = args.pop(key, [""])[0]
         if visible and legacy:
             if legacy not in valid:
@@ -109,6 +119,7 @@ def index():
 
 
 def new():
+    catalog = service().category_catalog()
     copy_id = request.args.get("copy", "")
     if copy_id:
         original = service().get(copy_id)
@@ -118,7 +129,8 @@ def new():
             record.pop(key, None)
         record["code"] = ""
         for item in record["items"]:
-            for key in ("id", "source_info", "pair_kind", "peer_item_id"):
+            item["category"] = suggested_line_category(item, catalog=catalog, kind=record["kind"])
+            for key in ("id", "source_info", "pair_kind", "peer_item_id", "quote_role", "category_id", "category_group"):
                 item.pop(key, None)
             item.setdefault("material_attribute", "")
             if item.get("weight_source"):
@@ -131,16 +143,24 @@ def new():
         copy_from = ""
     return render_template("costing_edit.html", record=record, is_new=True, can_edit=True,
                            copy_from=copy_from, revisions=[], scrap=scrap_detail(record.get("source_info")),
-                           references=editor_choices(imports().references()))
+                           references=editor_choices(imports().references(), catalog))
 
 
 def edit(record_id: str):
     record = service().get(record_id)
     if wants_json_response():
         return jsonify(ok=True, record=record)
+    catalog = service().category_catalog()
+    references = editor_choices(imports().references(), catalog)
+    references["bushing_convert_ids"] = bushing_convert_ids(record)
+    references["bushing_excluded_terms"] = BUSHING_EXCLUDED_TERMS
+    references["editable_role_ids"] = [item["id"] for item in record["items"] if can_edit_quote_role(item)]
+    references["category_context_by_id"] = {item["id"]: catalog.context_name(item) for item in record["items"]}
+    for item in record["items"]:
+        item["category"] = catalog.display_name(item)
     return render_template("costing_edit.html", record=record, is_new=False, can_edit=can("manage_costs"),
                            revisions=service().revisions(record_id), candidate_code=mirror_code(record["code"]), copy_from="",
-                           scrap=scrap_detail(record.get("source_info")), references=editor_choices(imports().references()))
+                           scrap=scrap_detail(record.get("source_info")), references=references)
 
 
 def preview():
@@ -153,8 +173,7 @@ def preview():
         before = service().get(str(raw["id"]))
         if raw.get("version") != before["version"]:
             raise CostingConflict("成本单已被其他操作修改，请保留输入并重新打开核对。")
-        data = {**before, **data}
-    result = service().calculate(data, previous=before)
+    result = service().preview(data, previous=before)
     if not raw.get("code"):
         result["code"] = ""
         result["status"] = "draft"

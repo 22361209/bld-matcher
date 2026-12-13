@@ -624,6 +624,7 @@ class TestWebMaterialsAndOperations(WebAppTestBase):
                 "060_costing_part_categories",
                 "061_costing_part_suppliers",
                 "062_costing_part_directory_maintenance",
+                "063_costing_line_categories_and_bushing",
             ],
         )
 

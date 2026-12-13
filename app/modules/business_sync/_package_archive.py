@@ -39,7 +39,7 @@ from ._quote_customers import quote_customer_ids, validate_quote_customer_ids
 from ._quote_numbers import quote_batch_peers, validate_quote_batch_peers
 from ._schema import (
     DATASETS, DATE_DATASETS, DATE_PACKAGE_VERSION,
-    COSTING_PACKAGE_VERSION,
+    COSTING_PACKAGE_VERSION, COSTING_CATEGORY_PACKAGE_VERSION,
     BOM_PACKAGE_VERSION, BOM_REMOVAL_PACKAGE_VERSION, BOM_PARENT_PACKAGE_VERSION, BOM_PLATE_CODE_PACKAGE_VERSION, BOM_DATASETS,
     COMPLETED_WORKSHEET_VERSION,
     CUSTOM_WORKSHEET_MATERIAL_VERSION,
@@ -112,11 +112,12 @@ def _manifest_datasets(manifest: object) -> tuple[str, ...]:
     elif "date_changes" in manifest:
         raise ValueError("日期业务包需使用新版格式。")
     core_bom = ("bom_parts", "bom_links", "bom_source_aliases")
-    has_bom = bool(set(core_bom).intersection(selected))
+    has_bom = bool(set(BOM_DATASETS).intersection(selected))
     bom_versions = (BOM_PACKAGE_VERSION, BOM_REMOVAL_PACKAGE_VERSION, BOM_PARENT_PACKAGE_VERSION, BOM_PLATE_CODE_PACKAGE_VERSION)
     required_bom = core_bom if version == BOM_PACKAGE_VERSION else BOM_DATASETS
-    if (has_bom != (version in bom_versions)
-            or (has_bom and not {"materials", *required_bom}.issubset(selected))):
+    # v16–19 always carry a BOM. v21 may include it alongside a v5 cost snapshot.
+    if ((has_bom or version in bom_versions) and (version not in (*bom_versions, COSTING_CATEGORY_PACKAGE_VERSION)
+            or not {"materials", *required_bom}.issubset(selected))):
         raise ValueError("BOM 物料及装配关系必须使用完整的新版数据包。")
     if "development" in selected and version < 5:
         raise ValueError("旧版业务数据包不支持开发资料。")
@@ -124,6 +125,8 @@ def _manifest_datasets(manifest: object) -> tuple[str, ...]:
         raise ValueError("旧版业务数据包不支持成本核算。")
     if version == PAIRED_COSTING_PACKAGE_VERSION and "costing" not in selected:
         raise ValueError("左右件业务包缺少成本核算数据集。")
+    if version == COSTING_CATEGORY_PACKAGE_VERSION and "costing" not in selected:
+        raise ValueError("成本类别业务包缺少成本核算数据集。")
     if version == WEIGHT_PACKAGE_VERSION and "costing" not in selected and "materials" not in selected:
         raise ValueError("重量资料业务包缺少材料或成本数据集。")
     if version == PRICE_CONDITIONS_VERSION and not {"materials", "costing"}.intersection(selected):
@@ -228,7 +231,8 @@ def read_package(package_path: Path) -> tuple[Manifest, Payload]:
                                    CUSTOM_WORKSHEET_MATERIAL_VERSION: (1, 2, 3, 4), COMPLETED_WORKSHEET_VERSION: (1, 2, 3, 4),
                                    TUBE_WEIGHT_PACKAGE_VERSION: (1, 2, 3, 4), WORKSHEET_ROW_NOTE_PACKAGE_VERSION: (1, 2, 3, 4),
                                    BOM_PACKAGE_VERSION: (1, 2, 3, 4), BOM_REMOVAL_PACKAGE_VERSION: (1, 2, 3, 4),
-                                   BOM_PARENT_PACKAGE_VERSION: (1, 2, 3, 4), BOM_PLATE_CODE_PACKAGE_VERSION: (1, 2, 3, 4)}
+                                   BOM_PARENT_PACKAGE_VERSION: (1, 2, 3, 4), BOM_PLATE_CODE_PACKAGE_VERSION: (1, 2, 3, 4),
+                                   COSTING_CATEGORY_PACKAGE_VERSION: (5,)}
                 if not isinstance(snapshot, dict) or snapshot.get("format_version") not in supported_costs[version]:
                     raise ValueError("成本快照版本与业务包版本不一致，请重新导出。")
                 payload["costing"] = [validate_costing(snapshot)]
@@ -361,8 +365,10 @@ def read_package(package_path: Path) -> tuple[Manifest, Payload]:
             expected_version = BOM_PLATE_CODE_PACKAGE_VERSION if version >= BOM_PLATE_CODE_PACKAGE_VERSION else BOM_PARENT_PACKAGE_VERSION
         else:
             expected_version = BOM_REMOVAL_PACKAGE_VERSION if set(BOM_DATASETS).issubset(selected) else BOM_PACKAGE_VERSION
-    if version in (BOM_PARENT_PACKAGE_VERSION, BOM_PLATE_CODE_PACKAGE_VERSION) and any("model" not in row for row in bom_parts):
+    if version >= BOM_PARENT_PACKAGE_VERSION and any("model" not in row for row in bom_parts):
         raise ValueError("BOM 母件型号与业务包版本不一致，请重新导出。")
+    if typed_payload.get("costing") and typed_payload["costing"][0]["format_version"] == 5:
+        expected_version = COSTING_CATEGORY_PACKAGE_VERSION
     if (version != DATE_PACKAGE_VERSION and (expected_version or version >= HANDED_WORKSHEET_PACKAGE_VERSION)
             and version != expected_version):
         if {BOM_PARENT_PACKAGE_VERSION, BOM_PLATE_CODE_PACKAGE_VERSION}.intersection((expected_version, version)):
@@ -464,17 +470,17 @@ def export_package(
     }
     version = 5
     if costing is not None:
-        version = {1: COSTING_PACKAGE_VERSION, 2: PAIRED_COSTING_PACKAGE_VERSION,
-                   3: WEIGHT_PACKAGE_VERSION, 4: PRICE_CONDITIONS_VERSION}[costing["format_version"]]
+        version = {1: COSTING_PACKAGE_VERSION, 2: PAIRED_COSTING_PACKAGE_VERSION, 3: WEIGHT_PACKAGE_VERSION,
+                   4: PRICE_CONDITIONS_VERSION, 5: COSTING_CATEGORY_PACKAGE_VERSION}[costing["format_version"]]
     if any("net_weight" in row for row in payload.get("materials", [])):
         version = max(version, WEIGHT_PACKAGE_VERSION)
     if any("material_grade" in row for row in payload.get("materials", [])):
-        version = PRICE_CONDITIONS_VERSION
+        version = max(version, PRICE_CONDITIONS_VERSION)
     version = max(version, _worksheet_package_version(payload.get("development", [])))
     if has_tube_weights:
         version = max(version, TUBE_WEIGHT_PACKAGE_VERSION)
     if set(BOM_DATASETS).intersection(selected):
-        version = BOM_PLATE_CODE_PACKAGE_VERSION
+        version = max(version, BOM_PLATE_CODE_PACKAGE_VERSION)
     manifest: Manifest = {
         "package_type": PACKAGE_TYPE,
         "version": version,

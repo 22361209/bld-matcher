@@ -57,7 +57,8 @@ export function beginPartSearch(item, key, weights) {
   };
 }
 
-export function applyCostPart(item, part, {previousCode, keepAttribute, confirmReplace, warn, savedMode = item.mode}) {
+export function applyCostPart(item, part, options) {
+  const {previousCode, keepAttribute, confirmReplace, warn, savedMode = item.mode, matchCategory, categoryGroup} = options;
   const linked = item.peer_item_id && item.pair_kind !== "local";
   if (linked && item.pair_kind === "handed" && savedMode !== "unit") {
     warn("左右对应件的编码各自维护。请先核对两侧按件用量并保存计价方式，或改为本侧独有后再选件。");
@@ -69,15 +70,18 @@ export function applyCostPart(item, part, {previousCode, keepAttribute, confirmR
   const hasCost = trimmed(item.amount) || trimmed(item.unit_price);
   const hasWeight = item.mode === "weight" || item.weight_source || trimmed(item.weight);
   const changeMode = !["fixed", "unit"].includes(item.mode);
+  // An explicitly unresolved group must not be inferred from a reused display name.
+  const group = "categoryGroup" in options ? categoryGroup : item.category;
+  const component = ["焊接组件", "衬套组件", "球头组件", "成品总装"].includes(group);
   const expense = ["package", "freight"].includes(item.mode) ||
     ["ecoat", "inner", "outer", "packing_shared", "packing_mixed", "freight"].includes(item.quote_role) ||
-    /电泳|表面处理|表明处理|包装|纸箱|外箱|运费|运输费/.test(item.category);
+    (categoryGroup ? !component : /电泳|表面处理|表明处理|包装|纸箱|外箱|运费|运输费/.test(item.category));
   const differentSupplier = trimmed(item.supplier) && trimmed(item.supplier) !== part.supplier;
   if (differentCode || obsoleteCode || hasCost || hasWeight || changeMode || differentSupplier || expense || linked) {
     const prior = original ? `「${original}」` : "当前明细";
     const price = trimmed(part.unit_price) ? priceLabel(part) : "未报价，单价将留空";
     const warning = (hasWeight ? "原重量及取重来源将清除。" : "") +
-      (expense ? "原费用归类将改为配件。" : "") +
+      (expense ? "原费用归类将清除。" : "") +
       (obsoleteCode ? `原零件编码「${item.part_code}」将清除。` : "");
     const peer = !linked ? "" : item.pair_kind === "handed" ? "保存后对侧联动单价，保留对侧零件。"
       : "保存时对侧共用行也会改用此零件及单价。原装箱数或空用量按 1 件处理。";
@@ -91,8 +95,10 @@ export function applyCostPart(item, part, {previousCode, keepAttribute, confirmR
     name: part.name, product_code: part.code, supplier: part.supplier || "", mode: "unit",
     unit_price: part.unit_price ?? "", quantity: usage || "1",
   });
-  if (expense) item.quote_role = "";
-  if (expense || !trimmed(item.category)) item.category = "配件";
+  // A replacement needs a current cost category even if the old label was nonempty.
+  const rematch = !component && (Boolean(matchCategory) || expense || !trimmed(item.category));
+  if (expense || (rematch && item.quote_role)) item.quote_role = "";
+  if (rematch) item.category = matchCategory?.(part.name) || "";
   if (obsoleteCode) item.part_code = "";
   if (!keepAttribute) item.material_attribute = "外购";
   for (const key of ["weight", "amount", "processing_fee", "strap_rate", "length", "width", "height"]) delete item[key];

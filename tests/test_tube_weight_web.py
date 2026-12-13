@@ -371,7 +371,7 @@ class TubeWeightWebTest(WebAppTestBase):
         self.assertEqual((candidate["source_id"], candidate["product_code"]), (self.code, alias))
         self.assertEqual(Decimal(candidate["gross_weight"]), Decimal("0.1353899503125"))
         draft = {"code": self.code + "-COST", "kind": "arm", "name": "管件成本快照",
-                 "items": [{"name": "焊接管", "product_code": alias, "mode": "weight", "unit_price": "6",
+                 "items": [{"category": "焊接组件", "name": "焊接管", "product_code": alias, "mode": "weight", "unit_price": "6",
                             "weight_choice": candidate["token"]}]}
         headers = {"Accept": "application/json", "X-CSRF-Token": self.csrf()}
         created = self.client.post("/costs/new", json=draft, headers=headers)

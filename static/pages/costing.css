@@ -85,7 +85,11 @@
 }
 .data-grid .costing-edit-table { width: 100%; min-width: 940px; }
 .costing-edit-table col[data-col="row"] { width: 56px; }
-.costing-edit-table col[data-col="category"] { width: 7%; }
+.costing-edit-table col[data-col="category"] { width: 108px; }
+.costing-edit-table input[data-item-field="category"][aria-invalid="true"] {
+  border-color: var(--precision-danger);
+  box-shadow: inset 0 0 0 1px var(--precision-danger);
+}
 .costing-edit-table col[data-col="name"] { width: 11%; }
 .costing-edit-table col[data-col="product_code"] { width: 10%; }
 .costing-edit-table col[data-col="supplier"], .costing-edit-table col[data-col="material_attribute"] { width: 9%; }

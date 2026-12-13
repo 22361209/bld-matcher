@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% set active_page = 'costs' %}
-{% block page_title %}历史成本明细编码和物料属性核对 · 成本核算{% endblock %}
+{% block page_title %}历史成本类别、编码和物料属性核对 · 成本核算{% endblock %}
 {% block page_id %}costing.line_codes{% endblock %}
 {% block page_type %}import-preview{% endblock %}
 {% block page_class %}shell wide app-surface costing-page{% endblock %}
@@ -20,6 +20,19 @@
   </form>
   {% endif %}
 </section>
+{% if preview.categories %}
+<section class="data-section" id="category-review">
+  <div class="workspace-command"><strong>成本类别核对（{{ preview.categories|sum(attribute='count') }} 行）</strong></div>
+  <p class="costing-note">按原类别和建议类别统计。建议仅供核对，上方的整理操作不会批量套用这些建议。</p>
+  <div class="data-table-scroll"><table class="data-table">
+    <thead><tr><th scope="col">原类别</th><th scope="col">建议类别</th><th scope="col">明细行数</th><th scope="col">示例</th></tr></thead>
+    <tbody>{% for group in preview.categories %}<tr>
+      <td>{{ group.category or '未填写' }}</td><td>{{ group.suggested or '需人工核对' }}</td><td>{{ group.count }}</td>
+      <td><a href="{{ url_for('costing.edit', record_id=group.record_id) }}">{{ group.code }} · 第 {{ group.index }} 项</a></td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+</section>
+{% endif %}
 {% if preview.samples %}
 <section class="data-section">
   <div class="workspace-command"><strong>变更示例（{{ preview.samples|length }} 行）</strong></div>

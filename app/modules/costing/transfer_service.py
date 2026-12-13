@@ -6,6 +6,7 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation, localcontext
 import hashlib
 import hmac
+from itertools import chain
 import json
 from pathlib import Path
 import re
@@ -14,6 +15,7 @@ from .domain import (
     MAX_VALUE, SCRAP_PRECISION, CostingConflict, CostingValidationError, calculate_cost,
     decimal_text, old_pending_scrap, reference_snapshot, text, with_pricing,
 )
+from .line_categories import CATEGORY_ROLES
 from .transfer_pairs import format_version_for, validate_pair_histories
 from .transfer_repository import CostingTransferRepository
 from .weight_cost import SCRAP_HEADER_FIELDS, SCRAP_ROW_FIELDS
@@ -115,6 +117,24 @@ def _stored_amount(value: object) -> None:
         raise CostingValidationError("成本快照金额超出范围。")
 
 
+def check_category_groups(*snapshots: dict, local_groups: dict[str, str] | None = None) -> None:
+    """A category can be renamed or retired, but its pricing group is permanent."""
+    groups = dict(local_groups or {})
+    for snapshot in snapshots:
+        if snapshot["format_version"] < 5:
+            continue
+        # Every before image equals the preceding after image in a validated history.
+        history = (revision["after"] for revision in snapshot["revisions"])
+        for record in chain(snapshot["records"], history):
+            for item in record["items"]:
+                if "category_id" not in item:
+                    continue
+                key, group = item["category_id"], item.get("category_group")
+                if groups.setdefault(key, group) != group:
+                    raise CostingValidationError(f"型号 {record['code']} 的自定义类别「{item['category']}」"
+                                                 "与同一编号的报价归属不一致，请核对后再导入。")
+
+
 def _matches_previous_carton_sum(record: dict, calculated: dict) -> bool:
     """Replay the old automatic ledger from validated inputs, without an epsilon."""
     if (calculated.get("scrap_mode") != "auto" or calculated["approved_cost"] is not None
@@ -180,6 +200,11 @@ def _validate_record(record: object) -> dict:
         raise CostingValidationError("同一成本单的明细编号重复。")
     for item, checked in zip(items, calculated["items"], strict=True):
         _stored_amount(item.get("line_total"))
+        if "category_id" in item or "category_group" in item:
+            group = item.get("category_group")
+            if (not isinstance(group, str) or group not in CATEGORY_ROLES or not checked["category"]
+                    or not isinstance(item.get("category_id"), str) or not re.fullmatch(r"[0-9a-f]{32}", item["category_id"])):
+                raise CostingValidationError("成本快照的自定义类别缺少有效编号、名称或所属标准组。")
         if "quote_role" in item and ("quote_role" not in checked or item["quote_role"] != checked["quote_role"]):
             raise CostingValidationError("成本快照报价归类无效。")
         if "weight_choice" in item:
@@ -200,7 +225,7 @@ def _validated_snapshot(snapshot: object, *, allow_empty: bool = False, detach: 
     if not isinstance(snapshot, dict) or set(snapshot) != SNAPSHOT_FIELDS:
         raise CostingValidationError("成本迁移包字段不完整或含有未知字段。")
     version = snapshot["format_version"]
-    if type(version) is not int or version not in (1, 2, 3, 4):
+    if type(version) is not int or version not in (1, 2, 3, 4, 5):
         raise CostingValidationError("成本迁移包版本不受支持。")
     limit_mib = MAX_TRANSFER_MIB if version >= 2 else LEGACY_TRANSFER_MIB
     # The standalone transfer owns a detached input; business sync already owns
@@ -248,7 +273,7 @@ def _validated_snapshot(snapshot: object, *, allow_empty: bool = False, detach: 
             raise CostingValidationError("成本修订与其记录快照不一致。")
         histories[record_id].append(revision)
     if format_version_for(records, revisions) != version:
-        raise CostingValidationError("成本迁移包版本与报价归类、左右件或重量来源资料不一致。")
+        raise CostingValidationError("成本迁移包版本与产品类型、类别、报价归类、左右件或重量来源资料不一致。")
     for record_id, record in record_map.items():
         history = sorted(histories[record_id], key=lambda row: row["version"])
         if len(history) != record["version"]:
@@ -270,6 +295,7 @@ def _validated_snapshot(snapshot: object, *, allow_empty: bool = False, detach: 
         if _encoded(previous) != _encoded(record):
             raise CostingValidationError("成本单与最后一版修订不一致。")
     validate_pair_histories(histories, content["format_version"])
+    check_category_groups(content)
     digest = content["digest"]
     if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest) or not hmac.compare_digest(digest, snapshot_digest(content)):
         raise CostingValidationError("成本迁移包校验失败，资料可能已被修改。")
@@ -287,7 +313,10 @@ class CostingTransferService:
         return _validated_snapshot({**content, "digest": snapshot_digest(content)}, detach=False)
 
     @staticmethod
-    def _status(snapshot: dict, target: dict) -> dict:
+    def _status(snapshot: dict, repository: CostingTransferRepository) -> dict:
+        target = repository.read_content()
+        if snapshot["format_version"] == 5:
+            check_category_groups(target, snapshot, local_groups=repository.category_groups())
         already = snapshot["digest"] == snapshot_digest(target)
         empty = not target["records"] and not target["revisions"] and target["references"] is None
         if not empty and not already:
@@ -299,7 +328,7 @@ class CostingTransferService:
     def preview(self, snapshot: object) -> dict:
         prepared = _validated_snapshot(snapshot)
         with CostingTransferRepository(self.db_path) as repository:
-            return self._status(prepared, repository.read_content())
+            return self._status(prepared, repository)
 
     def apply(self, snapshot: object, *, actor: str, expected_digest: str) -> dict:
         actor = text(actor, "actor")
@@ -310,7 +339,7 @@ class CostingTransferService:
                 or not hmac.compare_digest(prepared["digest"], expected_digest)):
             raise CostingConflict("成本迁移包已变更，请重新预览核对。")
         with CostingTransferRepository(self.db_path, write=True) as repository:
-            result = self._status(prepared, repository.read_content())
+            result = self._status(prepared, repository)
             if result["already_imported"]:
                 return result
             repository.restore(prepared)

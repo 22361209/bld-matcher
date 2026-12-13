@@ -1,6 +1,6 @@
 <td data-col="quote" class="costing-quote-cell costing-number">
   {% if quote.problem %}
-    {% if selection.stage == 'weld' and cost.kind != 'arm' %}<span>不适用</span>{% elif details %}<details><summary>待核对</summary><small>{{ quote.problem }}</small></details>{% else %}<span>待核对</span>{% endif %}
+    {% if selection.stage != 'finished' and cost.kind != 'arm' %}<span>不适用</span>{% elif details %}<details><summary>待核对</summary><small>{{ quote.problem }}</small></details>{% else %}<span>待核对</span>{% endif %}
   {% else %}
     {% if details %}<details><summary aria-label="{{ cost.code }} 组合含税价 {{ quote.minimum_tax_price|cost_money }}，查看核算依据">{{ quote.minimum_tax_price|cost_money }}</summary>
       <small>{{ quote.label }}</small>

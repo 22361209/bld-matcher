@@ -28,13 +28,13 @@ class CostPairWebTest(WebAppTestBase):
 
     def create(self, **options):
         return self.post_json("/costs/new", {"code": self.code, "kind": "arm", "items": [
-            {"name": "胶套", "product_code": "C8022", "part_code": "BUSH", "amount": "9"},
-            {"name": "左支架", "product_code": "F1144LB", "amount": "2"},
+            {"category": "衬套组件", "name": "胶套", "product_code": "C8022", "part_code": "BUSH", "amount": "9"},
+            {"category": "焊接组件", "name": "左支架", "product_code": "F1144LB", "amount": "2"},
         ], **options}).get_json()["record"]
 
     def test_manual_mode_changes_do_not_turn_the_other_sides_carton_count_into_usage(self):
         left = self.create(create_pair=True, items=[
-            {"name": "纸箱", "mode": "package", "quantity": "24", "unit_price": "2.5", "strap_rate": "0"},
+            {"category": "外包装", "name": "纸箱", "mode": "package", "quantity": "24", "unit_price": "2.5", "strap_rate": "0"},
         ])
         for mode, quantity, expected in (("unit", "3", "1"), ("package", "12", None)):
             row = {**left["items"][0], "mode": mode, "quantity": quantity, "unit_price": "2.5"}
@@ -79,9 +79,9 @@ class CostPairWebTest(WebAppTestBase):
             {"name": "纸箱", "mode": "package", "quantity": "24", "unit_price": "8",
              "category": "外包装", "supplier": "包装厂", "part_code": "BOX", "quote_role": "outer"},
             {"name": "电泳费", "amount": "3", "quote_role": "ecoat", "category": "表面处理"},
-            {"name": "衬套", "mode": "unit", "unit_price": "2", "quantity": "3", "supplier": "原厂"},
-            {"name": "主板", "mode": "weight", "quantity": "2", "unit_price": "5", "weight": "0.8"},
-            {"name": "左支架", "product_code": "B6123L", "mode": "unit", "unit_price": "1",
+            {"category": "衬套组件", "name": "衬套", "mode": "unit", "unit_price": "2", "quantity": "3", "supplier": "原厂"},
+            {"category": "焊接组件", "name": "主板", "mode": "weight", "quantity": "2", "unit_price": "5", "weight": "0.8"},
+            {"category": "焊接组件", "name": "左支架", "product_code": "B6123L", "mode": "unit", "unit_price": "1",
              "quantity": "1", "supplier": "支架厂"},
         ])
         edit = "/costs/" + left["id"]
@@ -117,7 +117,7 @@ class CostPairWebTest(WebAppTestBase):
         left = self.create(create_pair=True)
         peer = self.service.get(left["pair"]["peer_id"])
         edit = "/costs/" + left["id"]
-        row = {"id": left["items"][0]["id"], "name": "球座", "product_code": code, "selected_part_code": code,
+        row = {"id": left["items"][0]["id"], "category": "球头组件", "name": "球座", "product_code": code, "selected_part_code": code,
                "supplier": "", "mode": "unit", "quantity": "1", "unit_price": "1.2"}
         data = {"version": left["version"], "peer_version": left["peer_version"]}
         for change, status in (({"selected_part_code": True}, 422), ({"selected_part_code": "OLD"}, 422),

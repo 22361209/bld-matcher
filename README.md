@@ -147,7 +147,7 @@ OpenClaw 内部 API 的询价导出固定写入 `outputs/openclaw/`，文件名�
 uv run python scripts/verify.py
 ```
 
-本机和 GitHub CI 共用统一验收入口。检查包括项目合同、依赖锁、Ruff、Python 编译、路由与 OpenAPI 快照。Pyright 覆盖 `app/`、`scripts/`、`tools/`、`app.py` 和 `wsgi.py`。完整验证运行 unittest 及客户资料、客户商品和产品开发模块的 pytest 用例。使用支持 `node --test` 的 Node.js 运行浏览器逻辑测试，未安装 Node.js 时相关用例会标为跳过。
+本机和 GitHub CI 共用统一验收入口。检查包括项目合同、依赖锁、Ruff、Python 编译、路由与 OpenAPI 快照。Pyright 覆盖 `app/`、`scripts/`、`tools/`、`app.py` 和 `wsgi.py`。完整验证运行 unittest 及客户资料、客户商品和产品开发模块的 pytest 用例。完整检查与 `--quick` 都要求通过[成本报价门禁](docs/operations/costing-category-acceptance.md)。验收环境需安装支持 `node --test` 和 TAP 报告的 Node.js，CI 使用 Node.js 22。单独复测使用 `uv run python scripts/verify.py --costing`。
 
 统一验收会给每个子进程指定独立的临时数据、上传和输出目录，应用配置在隔离模式下跳过项目 `.env`。单独回归请在项目根目录用 `uv run python -m unittest tests.test_web_app_isolation` 这类包名，批量发现用 `uv run python -m unittest discover -s tests -t . -v`，以便在导入应用前启用测试保护。
 

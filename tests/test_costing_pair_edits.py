@@ -130,6 +130,24 @@ class CostPairEditsTest(unittest.TestCase):
         self.assertEqual([row[k] for k in ("length", "width", "height", "quantity", "line_total")],
                          ["35", "21", "12", "2", "3.66"])
 
+    def test_explicit_shared_picker_replaces_fee_categories_but_preserves_independent_part_classification(self):
+        left = self.service.create({"code": "K8889LA", "create_pair": True, "items": [
+            {"name": "纸箱", "category": "外包装", "quote_role": "outer", "amount": "3"},
+            {"name": "公共工费", "category": "包装公共工费", "amount": "1"},
+            {"name": "旧零件", "category": "焊接组件", "amount": "4"},
+        ]}, actor="甲")
+        part = {"name": "六角螺栓", "supplier": "甲厂", "code": "BOLT1"}
+        items = [{**row, "name": part["name"], "supplier": part["supplier"], "product_code": part["code"],
+                  "selected_part_code": part["code"], "category": "成品总装", "quote_role": "",
+                  "mode": "unit", "amount": None, "quantity": "2", "unit_price": "1"} for row in left["items"]]
+        with patch.object(repository.SQLiteCostingRepository, "selected_part", return_value=part):
+            with self.assertRaises(CostingValidationError):
+                self.save(left, items=[{**items[0], "category": "韩姐组件"}, *items[1:]])
+            self.save(left, items=items)
+        peer = self.service.get(left["pair"]["peer_id"])
+        self.assertEqual([row["category"] for row in peer["items"]], ["成品总装", "成品总装", "焊接组件"])
+        self.assertTrue(all(not row.get("quote_role") for row in peer["items"]))
+
     def test_conflict_duplicate_unsupported_and_revision_failure_roll_back(self):
         a, b = self.a, self.b
         for version in (True, None, 999):
@@ -194,7 +212,7 @@ class CostPairEditsTest(unittest.TestCase):
         peer = self.service.get(paired["pair"]["peer_id"])
         self.assertEqual(peer["items"][0]["line_total"], "7")
         self.assertEqual((peer["items"][0]["product_code"], peer["items"][0]["name"]), ("K1024RC", "右支架"))
-        paired["items"][0]["category"] = "装配"
+        paired["items"][0]["category"] = "成品总装"
         self.save(paired, items=paired["items"])
         peer = self.service.get(peer["id"])
         self.assertEqual((peer["net_cost"], peer["items"][0]["line_total"]), ("7", "7"))

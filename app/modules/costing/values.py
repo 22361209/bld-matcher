@@ -15,6 +15,13 @@ FIELD_LABELS = {
 }
 
 
+class CostingConflict(RuntimeError):
+    def __init__(self, message: str = "成本单已被修改或型号已存在，请刷新后重试。") -> None:
+        super().__init__(message)
+        self.message = message
+        self.code = "costing.conflict"
+
+
 class CostingValidationError(ValueError):
     def __init__(self, message: str, field: str = "") -> None:
         super().__init__(message)

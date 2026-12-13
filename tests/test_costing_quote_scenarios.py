@@ -67,6 +67,73 @@ class CostingQuoteScenariosTest(TestCase):
         self.assertEqual(sheet, before)
         self.assertEqual(sheet["suggested_tax_price"], "180")
 
+    def test_component_quotes_include_general_assembly_and_follow_each_optional_charge(self):
+        sheet = model(items=[
+            {"category": "焊接组件", "name": "球头支架", "amount": "10"},
+            {"category": "本体表面处理", "name": "喷塑", "amount": "2"},
+            {"category": "衬套组件", "name": "橡胶件", "amount": "3"},
+            {"category": "衬套组件", "name": "压装工费", "amount": "0.5"},
+            {"category": "球头组件", "name": "球座", "amount": "4"},
+            {"category": "球头组件", "name": "电泳", "amount": "1"},
+            {"category": "成品总装", "name": "总装人工", "amount": "6"},
+            {"category": "内包装", "name": "内盒", "amount": "0.2"},
+            {"category": "外包装", "name": "打包带", "amount": "0.3"},
+            {"category": "包装公共工费", "name": "包装工费", "amount": "0.4"},
+            {"category": "成品运费", "name": "送货", "amount": "0.5"},
+        ])
+        before = deepcopy(sheet)
+        expected = {
+            "without_ball": ("整件（不带球头）", "19.5", {1, 3, 4, 7}),
+            "without_bushing": ("整件（不带衬套）", "21", {1, 5, 6, 7}),
+        }
+        for stage, bits in product(expected, product((False, True), repeat=4)):
+            label, base, lines = expected[stage]
+            scope = Scope.from_query({"stage": [stage], **{k: ["1"] for k, flag in zip(OPTIONS, bits) if flag}})
+            with self.subTest(stage=stage, bits=bits):
+                result = scope_quote(sheet, scope, details=True)
+                self.assertEqual(result["problem"], "")
+                self.assertTrue(result["label"].startswith(label))
+                self.assertIn("本体表面处理（电泳等）", result["label"])
+                chosen = {i for i, flag in zip((2, 8, 9, 11), bits) if flag}
+                if scope.inner or scope.outer:
+                    chosen.add(10)
+                gross = Decimal(base) + sum(Decimal(sheet["items"][i - 1]["amount"]) for i in chosen)
+                self.assertEqual(Decimal(result["net_cost"]), gross)
+                self.assertEqual(Decimal(result["minimum_tax_price"]),
+                                 (gross * Decimal("1.375")).quantize(Decimal(".01"), rounding=ROUND_CEILING))
+                self.assertEqual({row["index"] for row in result["included_lines"]}, lines | chosen)
+                self.assertEqual({row["role_label"] for row in result["included_lines"] if row["index"] in lines - {1}},
+                                 {"成品总装", "衬套组件" if stage == "without_ball" else "球头组件"})
+        self.assertEqual(quote(sheet)["net_cost"], "100")
+        self.assertEqual(quote(sheet, stage="weld", **dict.fromkeys(OPTIONS, False))["net_cost"], "10")
+        self.assertEqual(sheet, before)
+
+    def test_component_quotes_require_explicit_categories_and_respect_existing_roles(self):
+        for stage, category in (("without_ball", "球头组件"), ("without_bushing", "衬套组件")):
+            with self.subTest(stage=stage):
+                scope = Scope(stage, False, False, False, False)
+                self.assertIn("不适用", scope_quote(model(kind="ball"), scope, details=False)["problem"])
+                # The historical 衬套 heading is explicit. 球头1 still needs review.
+                self.assertIn("第4行", scope_quote(model(), scope, details=True)["problem"])
+                lines = [{"name": "主板", "category": "焊接组件", "amount": "10"}]
+                self.assertIn(category, scope_quote(model(items=lines), scope, details=True)["problem"])
+                lines.append({"name": "组件", "category": category, "amount": "3", "quote_role": "weld"})
+                self.assertIn(category, scope_quote(model(items=lines), scope, details=True)["problem"])
+                lines.append({"name": "总成", "category": category, "amount": "4"})
+                self.assertEqual(scope_quote(model(items=lines), scope, details=True)["net_cost"], "13")
+                for name, section in [("球头及衬套", category), ("球头含内盒", category),
+                                      ("主板含喷塑", "本体表面处理"), ("供应商运费", "包装公共工费"),
+                                      ("装配工费", "安装"), ("临时未归类", "韩姐组件")]:
+                    sheet = model(items=[*lines, {"name": name, "category": section, "amount": "1"}])
+                    problem = scope_quote(sheet, scope, details=True)["problem"]
+                    self.assertIn("第4行", problem)
+                    self.assertNotIn("手工指定报价归类", problem)
+                    public = scope_quote(sheet, scope, details=False)
+                    self.assertIsNone(public["minimum_tax_price"])
+                    self.assertNotIn(name, public["problem"])
+                combined = model(items=[*lines, {"name": "外箱含运费", "category": "外包装", "amount": "7"}])
+                self.assertIn("第4行", quote(combined, stage=stage, ecoat=False, inner=False, freight=False)["problem"])
+
     def test_independent_packaging_explicit_zero_and_missing_evidence(self):
         sheet = model()
         sheet["items"][4].update(name="内外箱", category="外箱")
@@ -204,7 +271,7 @@ class CostingQuoteScenariosTest(TestCase):
             path = Path(directory) / "test.sqlite"
             initialize_costing_database(path)
             service = CostingService(path)
-            records = [service.create(model(code=code, kind=kind), actor="tester") for code, kind in (
+            records = [service.create(model(code=code, kind=kind), actor="tester", source="excel") for code, kind in (
                 ("A1", "arm"), ("A2", "arm"), ("A3", "ball"))]
             expected_versions = [(len(service.revisions(r["id"])), service.get(r["id"])) for r in records]
             with patch.object(SQLiteCostingRepository, "get_many", autospec=True, side_effect=SQLiteCostingRepository.get_many) as many:

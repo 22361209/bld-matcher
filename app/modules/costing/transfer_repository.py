@@ -19,6 +19,11 @@ def _json(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
 
 
+def read_category_groups(connection: sqlite3.Connection) -> dict[str, str]:
+    """Include disabled entries, which may still own historical lines."""
+    return dict(connection.execute("SELECT id, group_key FROM costing_line_categories"))
+
+
 def read_content(connection: sqlite3.Connection) -> dict:
     records = []
     rows = connection.execute(
@@ -63,6 +68,10 @@ class CostingTransferRepository:
     def read_content(self) -> dict:
         assert self.connection is not None
         return read_content(self.connection)
+
+    def category_groups(self) -> dict[str, str]:
+        assert self.connection is not None
+        return read_category_groups(self.connection)
 
     def restore(self, content: dict) -> None:
         assert self.connection is not None

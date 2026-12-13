@@ -7,11 +7,13 @@ from pathlib import Path
 from uuid import uuid4
 
 from .domain import (
-    DEFAULT_MATERIAL_ATTRIBUTE, CostingConflict, CostingNotFound, CostingValidationError,
+    COST_KIND_LABELS, DEFAULT_MATERIAL_ATTRIBUTE, CostingConflict, CostingNotFound, CostingValidationError,
     calculate_cost, displayed_cost, reference_snapshot, text,
 )
 from .grid import COLUMN_FILTER_FIELDS, column_filter_options, matches_columns, normalize_column_filters
+from .historical_categories import convert_to_bushing
 from .import_references import reference_digest
+from .line_categories import CategoryCatalog, apply_categories
 from .line_code_maintenance import plan_line_codes
 from .pair_codes import mirror_code
 from .pairing import establish_pair, mirror_item_name, update_peer_rows
@@ -24,13 +26,38 @@ def _timestamp() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="microseconds")
 
 
+def _calculate_edit(before: dict, data: Mapping[str, object], catalog: CategoryCatalog, *, preview: bool) -> dict:
+    merged = {**before, **data, "source_info": before["source_info"]}
+    record = calculate_cost(merged, previous=before)
+    raw_items = data.get("items")
+    if isinstance(raw_items, list):
+        apply_categories(record["items"], raw_items, before, catalog=catalog, kind=record["kind"], preview=preview)
+    else:
+        raw_items = None
+    convert_to_bushing(before, record, catalog, raw_items=raw_items)
+    return record
+
+
 class CostingService:
     def __init__(self, db_path: Path, *, unit_of_work_factory: CostingUnitOfWorkFactory | None = None) -> None:
         self.db_path = Path(db_path)
         self._uow = unit_of_work_factory or (lambda write: SQLiteCostingUnitOfWork(self.db_path, write=write))
 
+    def category_catalog(self) -> CategoryCatalog:
+        with self._uow(False) as uow:
+            return uow.repository.category_catalog()
+
     def calculate(self, data: Mapping[str, object], *, previous: dict | None = None) -> dict:
-        return calculate_cost(data, previous=previous)
+        if previous is None:
+            return calculate_cost(data)
+        return _calculate_edit(previous, data, self.category_catalog(), preview=True)
+
+    def preview(self, data: Mapping[str, object], *, previous: dict | None = None) -> dict:
+        record = self.calculate(data, previous=previous)
+        raw_items = data.get("items")
+        if previous is None and isinstance(raw_items, list):
+            apply_categories(record["items"], raw_items, catalog=self.category_catalog(), kind=record["kind"], preview=True)
+        return record
 
     def list(self, q: str = "", kind: str = "", status: str = "", page: int = 1,
              page_size: int = 50, sort: str = "code", column_filters: Mapping[str, object] | None = None,
@@ -46,6 +73,7 @@ class CostingService:
         except (ValueError, TypeError) as exc:
             raise CostingValidationError("分页参数无效。", "page") from exc
         with self._uow(False) as uow:
+            catalog = uow.repository.category_catalog() if quote_scope and not summary_only else None
             matching = None
             summaries = []
             if selected or summary_only or facet_fields is not None:
@@ -70,12 +98,13 @@ class CostingService:
             result["column_filter_options"] = column_filter_options(summaries, selected, facet_fields)
         if quote_scope is not None:
             group = (displayed_cost(sheet) for sheet in full_records) if summary_only else records
-            result["quotes"] = {sheet["code"]: scope_quote(sheet, quote_scope, details=not summary_only) for sheet in group}
+            result["quotes"] = {sheet["code"]: scope_quote(sheet, quote_scope, details=not summary_only, catalog=catalog)
+                                for sheet in group}
         return result
 
     @staticmethod
     def _list_query(q: str, kind: str, status: str) -> str:
-        if kind not in {"", "arm", "ball"} or status not in {"", "ready", "draft"}:
+        if kind not in {"", *COST_KIND_LABELS} or status not in {"", "ready", "draft"}:
             raise CostingValidationError("筛选条件无效。")
         return text(q, "q")
 
@@ -126,8 +155,13 @@ class CostingService:
         return actor
 
     @staticmethod
-    def _new_record(data: Mapping[str, object], actor: str, source: str) -> dict:
+    def _new_record(data: Mapping[str, object], actor: str, source: str, catalog: CategoryCatalog | None = None) -> dict:
         record = calculate_cost(data)
+        if source == "manual":
+            raw_items = data.get("items", [])
+            assert isinstance(raw_items, list)  # Validated by calculate_cost.
+            assert catalog is not None
+            apply_categories(record["items"], raw_items, catalog=catalog, kind=record["kind"])
         now = _timestamp()
         record.update(id=uuid4().hex, version=1, created_at=now, updated_at=now,
                       created_by=actor, updated_by=actor, source=source)
@@ -141,12 +175,13 @@ class CostingService:
         actor = self._actor(actor)
         if source not in {"manual", "excel", "api", "copy"}:
             raise CostingValidationError("成本来源无效。", "source")
-        record = self._new_record(data, actor, source)
         create_pair = data.get("create_pair", False)
         if not isinstance(create_pair, bool):
             raise CostingValidationError("同时新建左右件的选项无效。")
         peer = None
         with self._uow(True) as uow:
+            catalog = uow.repository.category_catalog() if source == "manual" else None
+            record = self._new_record(data, actor, source, catalog)
             if create_pair:
                 peer = self._mirror_header(record, actor, record["updated_at"])
                 raw_items = data.get("items", [])
@@ -174,15 +209,15 @@ class CostingService:
         record = {**deepcopy(before), "version": before["version"] + 1, "updated_by": actor, "updated_at": now}
         peer = self._mirror_header(before, actor, now)
         establish_pair(record, peer, rows, mirror=True)
+        repo.category_catalog().validate_peer(peer)
         repo.insert(peer)
         repo.add_revision(None, peer, actor=actor, action="create")
         self._save_edit(repo, before, record, actor)
         return self._display(record, peer)
 
     @staticmethod
-    def _edited(before: dict, data: Mapping[str, object], actor: str, now: str) -> dict:
-        merged = {**before, **data, "source_info": before["source_info"]}
-        record = calculate_cost(merged, previous=before)
+    def _edited(before: dict, data: Mapping[str, object], actor: str, now: str, catalog: CategoryCatalog) -> dict:
+        record = _calculate_edit(before, data, catalog, preview=False)
         prior_items = {item["id"]: item for item in before["items"]}
         used_ids: set[str] = set()
         for item in record["items"]:
@@ -250,7 +285,8 @@ class CostingService:
             if peer and (type(data.get("peer_version")) is not int or data["peer_version"] != peer["version"]):
                 raise CostingConflict("另一侧成本单已变化或缺少版本。请保留当前输入并重新打开核对。")
             now = _timestamp()
-            record = self._edited(before, data, actor, now)
+            catalog = repo.category_catalog()
+            record = self._edited(before, data, actor, now, catalog)
             raw_items = data.get("items", before["items"])
             assert isinstance(raw_items, list)  # Validated by _edited.
             selected = self._selected_parts(repo, before, record, raw_items)
@@ -259,6 +295,7 @@ class CostingService:
                     raise CostingValidationError("已配对的型号与产品类型不能单侧修改。")
                 record["pair"] = before["pair"]
                 peer_after = update_peer_rows(before, record, peer, raw_items, selected)
+                catalog.validate_peer(peer_after, peer)
                 peer_after.update(version=peer["version"] + 1, updated_at=now, updated_by=actor)
                 self._save_edit(repo, peer, peer_after, actor)
                 peer = peer_after

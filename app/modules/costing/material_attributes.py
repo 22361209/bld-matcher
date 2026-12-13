@@ -42,8 +42,8 @@ def suggested_material_attribute(item: Mapping[str, object]) -> str:
     def label(key: str) -> str:
         return "".join(normalize("NFKC", str(item.get(key) or "")).split())
 
-    category, name = label("category"), label("name")
-    if name in _OUTSOURCED_FEES or category in {"表面处理", "表明处理"} or _FINISH_WORK.search(name):
+    category, name = label("category_group") or label("category"), label("name")
+    if name in _OUTSOURCED_FEES or category in {"表面处理", "表明处理", "本体表面处理"} or _FINISH_WORK.search(name):
         return "委外加工"
     if _OPERATION.search(name) or category == "安装工费":
         return "自制"

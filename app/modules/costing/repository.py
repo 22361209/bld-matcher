@@ -5,7 +5,9 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
+from .category_repository import CategoryRepository
 from .domain import CostingConflict
+from .line_categories import CategoryCatalog
 from .schema import COSTING_TABLES, install_schema
 
 
@@ -16,25 +18,39 @@ SUMMARY_FIELDS = ("calculated_cost", "approved_cost", "scrap_credit", "net_cost"
                   "scrap_mode", "scrap_complete", "scrap_credit_override", "theoretical_scrap")
 
 
+def _trial_tables(connection: sqlite3.Connection) -> dict[str, str]:
+    tables = {name: ddl for name, ddl in connection.execute("SELECT name, sql FROM sqlite_master WHERE type='table'")
+              if not name.startswith("sqlite_")}
+    if tables.keys() - {"costing_schema", *COSTING_TABLES}:
+        raise ValueError("成本试用数据库必须独立，不能使用其他业务数据库。")
+    if tables and "costing_schema" not in tables:
+        raise ValueError("成本数据库缺少版本标记，请检查初始化状态。")
+    if "costing_schema" in tables:
+        versions = connection.execute("SELECT version FROM costing_schema").fetchall()
+        if versions != [(SCHEMA_VERSION,)]:
+            raise ValueError("成本数据库版本不受支持。")
+    return tables
+
+
+def require_trial_schema(path: Path) -> None:
+    """The serving process may verify, but must never initialize or migrate, a trial ledger."""
+    try:
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as connection:
+            tables = _trial_tables(connection)
+            if not set(COSTING_TABLES).issubset(tables) or "'bushing'" not in tables["costing_records"]:
+                raise ValueError("成本试用库需要升级，请先对该目录运行 init 或通过 start 启动。")
+    except sqlite3.Error as exc:
+        raise ValueError("无法核对成本试用数据库，请检查文件和访问权限。") from exc
+
+
 def initialize_costing_database(path: Path) -> None:
     """Explicitly initialize an isolated trial store; never migrate an unrelated database."""
     path = Path(path).resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(path)) as connection, connection:
+        connection.execute("PRAGMA foreign_keys=ON")
         connection.execute("BEGIN IMMEDIATE")
-        names = {
-            row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
-            if not row[0].startswith("sqlite_")
-        }
-        allowed = {"costing_schema", *COSTING_TABLES}
-        if names - allowed:
-            raise ValueError("成本试用数据库必须独立，不能使用其他业务数据库。")
-        if names and "costing_schema" not in names:
-            raise ValueError("成本数据库缺少版本标记，请检查初始化状态。")
-        if "costing_schema" in names:
-            versions = connection.execute("SELECT version FROM costing_schema").fetchall()
-            if versions != [(SCHEMA_VERSION,)]:
-                raise ValueError("成本数据库版本不受支持。")
+        names = _trial_tables(connection)
         connection.execute("CREATE TABLE IF NOT EXISTS costing_schema (version INTEGER PRIMARY KEY CHECK(version = 1))")
         install_schema(connection)
         if not names:
@@ -64,6 +80,9 @@ def _filters(q: str, kind: str, status: str) -> tuple[str, list[str]]:
 class SQLiteCostingRepository:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self.connection = connection
+
+    def category_catalog(self) -> CategoryCatalog:
+        return CategoryRepository(self.connection).catalog()
 
     def get(self, record_id: str) -> dict | None:
         row = self.connection.execute("SELECT payload_json FROM costing_records WHERE id=?", (record_id,)).fetchone()
@@ -112,7 +131,7 @@ class SQLiteCostingRepository:
 
     def weight_price_lines(self) -> list[dict]:
         """Project candidate rows without loading the workbook evidence or revision history."""
-        keys = ("id", "name", "category", "product_code", "part_code", "supplier", "unit_price",
+        keys = ("id", "name", "category", "category_group", "quote_role", "product_code", "part_code", "supplier", "unit_price",
                 "weight_source.kind", "weight_source.source_id", "weight_source.product_code", "pair_kind", "peer_item_id")
         paths = ", ".join(f"'$.{key}'" for key in keys)
         rows = self.connection.execute(f"""

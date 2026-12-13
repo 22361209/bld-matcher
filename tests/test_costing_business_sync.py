@@ -118,6 +118,40 @@ class CostingBusinessSyncTest(unittest.TestCase):
         self.assertEqual(self.apply(self.export(self.source))["conflict"], 1)
         self.assertEqual(CostingService(self.target).get(record["id"])["code"], "A")
 
+    def test_v5_compares_category_history_even_when_both_current_sheets_removed_the_lines(self):
+        for path, code, group in ((self.target, "LOCAL", "球头组件"), (self.source, "REMOTE", "衬套组件")):
+            service = CostingService(path)
+            item = {"name": "焊接工费", "amount": "8", "category": "支架组", "category_id": "d" * 32,
+                    "category_group": group}
+            record = service.create({"code": code, "items": [item]}, source="excel", actor="fixture")
+            service.update(record["id"], {"items": []}, expected_version=1, actor="fixture")
+        self.create(self.source, "OTHER")
+        self.references(self.source, {"rates": [{"name": "安装工费"}]})
+        local = self.export(self.target)
+        snapshot = self.export(self.source)
+        for operation in (self.preview, self.apply):
+            with self.assertRaisesRegex(CostingValidationError, "报价归属"):
+                operation(snapshot)
+        self.assertEqual(self.export(self.target), local)
+
+    def test_v5_rechecks_local_dictionary_on_apply_and_allows_renamed_matching_groups(self):
+        item = {"name": "支架", "amount": "8", "category": "支架组", "category_id": "f" * 32,
+                "category_group": "衬套组件"}
+        CostingService(self.source).create({"code": "REMOTE", "items": [item]}, source="excel", actor="fixture")
+        snapshot = self.export(self.source)
+        self.assertEqual(self.preview(snapshot)["counts"]["new"], 1)
+        with closing(sqlite3.connect(self.target)) as db, db:
+            db.execute("INSERT INTO costing_line_categories VALUES (?, '另一名称', '焊接组件', '[]', 1, 1)",
+                       (item["category_id"],))
+        for operation in (self.apply, self.preview):
+            with self.assertRaisesRegex(CostingValidationError, "报价归属"):
+                operation(snapshot)
+        self.assertEqual(self.export(self.target)["records"], [])
+        with closing(sqlite3.connect(self.target)) as db, db:
+            db.execute("UPDATE costing_line_categories SET group_key='衬套组件'")
+        self.assertEqual(self.apply(snapshot)["new"], 1)
+        self.assertEqual(self.export(self.target), snapshot)
+
     def test_tampering_and_partial_writes_use_caller_rollback(self):
         self.create(self.source, "ROLLBACK")
         snapshot = self.export(self.source)

@@ -86,7 +86,7 @@ class CostingMetadataEditsTest(unittest.TestCase):
         self.assertEqual(self.service.get(copied["id"])["items"][0]["supplier"], "外协厂")
 
         del first["supplier"]
-        first["category"] = "机加工"
+        first["category"] = "焊接组件"
         kept = self.service.update(record_id, changes, expected_version=2, actor="编辑员")
         self.assertEqual(kept["items"][0]["supplier"], "外协厂")
         first["supplier"] = ""

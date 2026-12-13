@@ -5,7 +5,9 @@ from collections.abc import Iterable, Mapping
 from decimal import Decimal, InvalidOperation, ROUND_CEILING, localcontext
 from fractions import Fraction
 
+from .line_categories import CATEGORY_ROLES
 from .quote_roles import QUOTE_ROLES
+from .values import CostingConflict as CostingConflict
 from .values import FIELD_LABELS, MAX_VALUE, CostingValidationError, decimal_text, number, text
 from .weight_cost import SCRAP_HEADER_FIELDS, SCRAP_ROW_FIELDS, prepare_scrap
 
@@ -19,20 +21,13 @@ MODE_INPUTS = {
     "package": ("unit_price", "quantity", "strap_rate", "length", "width", "height"),
 }
 MODES = frozenset(MODE_INPUTS)
-COST_KIND_LABELS = {"arm": "控制臂", "ball": "悬挂球头"}
+COST_KIND_LABELS = {"arm": "控制臂", "ball": "悬挂球头", "bushing": "衬套"}
 DEFAULT_MATERIAL_ATTRIBUTE = "自制"
 MATERIAL_ATTRIBUTES = (DEFAULT_MATERIAL_ATTRIBUTE, "外购", "委外加工")
 NUMERIC_FIELDS = (
     "amount", "unit_price", "quantity", "weight", "processing_fee",
     "length", "width", "height", "strap_rate",
 )
-
-
-class CostingConflict(RuntimeError):
-    def __init__(self, message: str = "成本单已被修改或型号已存在，请刷新后重试。") -> None:
-        super().__init__(message)
-        self.message = message
-        self.code = "costing.conflict"
 
 
 class CostingNotFound(LookupError):
@@ -201,6 +196,14 @@ def _item_inputs(raw: object, index: int, previous_items: dict) -> tuple[dict, d
         field: text(raw.get(field), f"items.{index}.{field}", 2000 if field in {"remark", "review_note"} else 240)
         for field in ("id", "category", "name", "part_code", "supplier", "remark", "review_note")
     }
+    # Internal recalculations and validated sync snapshots carry both fields.
+    # HTTP selections are validated separately. Only the service can assign a pricing group.
+    if "category_id" in raw or "category_group" in raw:
+        identity = text(raw.get("category_id"), "category_id")
+        group = text(raw.get("category_group"), "category_group")
+        if len(identity) != 32 or not all(c in "0123456789abcdef" for c in identity) or group not in CATEGORY_ROLES:
+            raise CostingValidationError("成本明细的类别或报价归属无效。", f"items.{index}.category")
+        row.update(category_id=identity, category_group=group)
     if "product_code" in raw:
         row["product_code"] = text(raw["product_code"], f"items.{index}.product_code")
     if "material_attribute" in raw:
@@ -273,6 +276,9 @@ def _metadata_update(before: dict, header: dict, summary: dict, row_inputs: list
                 or ("product_code" in row and row["product_code"] != text(prior.get("product_code"), "product_code"))):
             return None
         item = {**prior, **row, "source_info": prior.get("source_info", {})}
+        if "category_id" not in row:
+            item.pop("category_id", None)
+            item.pop("category_group", None)
         if "quote_role" not in row:
             item.pop("quote_role", None)
         for field in ("mode", "product_code"):

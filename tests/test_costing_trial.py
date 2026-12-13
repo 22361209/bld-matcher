@@ -20,7 +20,7 @@ PASSWORD = "costing-test-password-123"
 
 
 def payload(code="KTESTLA"):
-    return {"code": code, "kind": "arm", "items": [{"name": "衬套", "mode": "unit", "unit_price": "0.25",
+    return {"code": code, "kind": "arm", "items": [{"category": "衬套组件", "name": "衬套", "mode": "unit", "unit_price": "0.25",
                                                    "quantity": "3"}]}
 
 

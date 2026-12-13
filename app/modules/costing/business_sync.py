@@ -8,8 +8,8 @@ import sqlite3
 from .domain import CostingValidationError
 from .repository import SQLiteCostingRepository
 from .transfer_pairs import group_conflicts
-from .transfer_repository import read_content
-from .transfer_service import _encoded, _validated_snapshot, snapshot_digest
+from .transfer_repository import read_category_groups, read_content
+from .transfer_service import _encoded, _validated_snapshot, check_category_groups, snapshot_digest
 
 
 class _ValidatedSnapshot(dict):
@@ -34,6 +34,7 @@ def costing_state(connection: sqlite3.Connection) -> str:
     state = hashlib.sha256()
     for query in ("SELECT * FROM costing_records ORDER BY id",
                   "SELECT * FROM costing_revisions ORDER BY id",
+                  "SELECT id, group_key FROM costing_line_categories ORDER BY id",
                   "SELECT * FROM costing_reference_data ORDER BY name"):
         state.update(query.encode("ascii"))
         for row in connection.execute(query):
@@ -84,6 +85,8 @@ def _plan(connection: sqlite3.Connection, snapshot: dict):
     elif snapshot.get("digest") != snapshot.verified_digest or snapshot_digest(snapshot) != snapshot.verified_digest:
         raise CostingValidationError("已核对的成本数据包发生变化，请重新上传。")
     target = read_content(connection)
+    if snapshot["format_version"] == 5:
+        check_category_groups(target, snapshot, local_groups=read_category_groups(connection))
     local_records = {row["id"]: row for row in target["records"]}
     codes = {row["code"].casefold(): row for row in local_records.values()}
     owners = {item["id"]: revision["record_id"] for revision in target["revisions"] for item in revision["after"]["items"]}

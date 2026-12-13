@@ -6,6 +6,7 @@ from copy import deepcopy
 from uuid import uuid4
 
 from .domain import MODE_INPUTS, CostingConflict, CostingValidationError, calculate_cost, number, text
+from .line_categories import CATEGORY_ROLES, group_of
 from .pair_codes import mirror_code, mirror_part_code
 from .quote_roles import line_quote_role
 
@@ -182,14 +183,20 @@ def _apply_linked_edits(item: dict, prior: dict, target: dict, kind: str) -> Non
 
 def _replace_shared_part(item: dict, target: dict) -> None:
     """Preserve the peer's own assembly usage, never its previous carton count."""
+    if group_of(item) not in CATEGORY_ROLES:
+        raise CostingValidationError("请填写共用零件的成本类别。", "category")
     mode = text(target.get("mode", "fixed"), "mode")
     usage = target.get("quantity") if mode in ("unit", "weight") else None
     expense = line_quote_role(target) not in ("assembly", "weld", "unknown")
-    if (mode in ("package", "freight") or expense
-            or target.get("category") in ("电泳", "表面处理", "表明处理", "内包装", "外包装", "包装", "运费")):
-        target.update(category="配件", quote_role="")
-    elif not target.get("category"):
-        target["category"] = "配件"
+    # Keep independent component assignments. Unmapped legacy labels and expense
+    # lines instead take the verified category of the newly selected shared part.
+    if mode in ("package", "freight") or expense or CATEGORY_ROLES.get(group_of(target)) not in ("weld", "assembly"):
+        target.update(category=item["category"], quote_role="")
+        for key in ("category_id", "category_group"):
+            if key in item:
+                target[key] = item[key]
+            else:
+                target.pop(key, None)
     target.update(mode="unit", quantity="1" if usage in (None, "") else usage,
                   name=item["name"], supplier=item["supplier"], unit_price=item["unit_price"],
                   product_code=item["product_code"], part_code=item["part_code"],

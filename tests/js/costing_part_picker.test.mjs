@@ -33,11 +33,40 @@ test("selecting a part copies only the cost snapshot, converting to per-unit pri
   assert.ok(applyCostPart(item, part, {previousCode: "", confirmReplace: noPrompt}));
   const [saved] = editableCostPayload({items: [item]}).items;
   assert.deepEqual(saved, {
-    name: part.name, product_code: part.code, category: "配件", material_attribute: "外购",
+    name: part.name, product_code: part.code, category: "", material_attribute: "外购",
     supplier: "甲", unit_price: "0.2500", mode: "unit", quantity: "1", review_note: "",
   });
   assert.equal(item.amount, undefined);
   assert.equal(item.weight, undefined);
+});
+
+test("an empty or expense line uses the selected name, never the purchase category", () => {
+  const bush = {...part, name: "大衬套", category: "橡胶件"};
+  const matchCategory = name => name === "大衬套" ? "衬套组件" : "";
+  for (const category of ["", "包装公共工费", "本体表面处理", "成品运费"]) {
+    const item = {...blankCostItem(), category};
+    assert.ok(applyCostPart(item, bush, {matchCategory, confirmReplace: () => true}));
+    assert.equal(item.category, "衬套组件");
+    assert.ok(!item.quote_role);
+  }
+  const unassigned = blankCostItem();
+  assert.ok(applyCostPart(unassigned, {...part, category: "紧固件"}, {matchCategory, confirmReplace: noPrompt}));
+  assert.equal(unassigned.category, "");
+  for (const category of ["焊接组件", "衬套组件", "球头组件", "成品总装"]) {
+    const assigned = {...blankCostItem(), category};
+    assert.ok(applyCostPart(assigned, part, {matchCategory, confirmReplace: noPrompt}));
+    assert.equal(assigned.category, category);
+  }
+});
+
+test("a renamed cost category is evaluated by its group, not by words in its display name", () => {
+  const matchCategory = () => "悬挂球头";
+  const bushing = {...blankCostItem(), category: "单独包装衬套"};
+  assert.ok(applyCostPart(bushing, part, {categoryGroup: "衬套组件", matchCategory, confirmReplace: noPrompt}));
+  assert.equal(bushing.category, "单独包装衬套");
+  const carton = {...blankCostItem(), category: "箱材"};
+  assert.ok(applyCostPart(carton, part, {categoryGroup: "外包装", matchCategory, confirmReplace: () => true}));
+  assert.equal(carton.category, "悬挂球头");
 });
 
 test("an unknown supplier or missing quote does not silently keep the previous price", () => {
@@ -235,7 +264,7 @@ test("a replacement cannot be omitted from a quote as an old coating or transpor
     const item = {...blankCostItem(), ...attrs};
     assert.equal(applyCostPart(item, part, {confirmReplace: () => true}), true);
     assert.equal(item.quote_role, "");
-    assert.equal(item.category, "配件");
+    assert.equal(item.category, "");
   }
 });
 
@@ -243,7 +272,7 @@ test("converting a carton does not keep box counts or optional packaging classif
   const item = {mode: "package", category: "外包装", quote_role: "outer", quantity: "24", length: "42", strap_rate: "0.06"};
   assert.ok(applyCostPart(item, part, {confirmReplace: () => true}));
   assert.equal(item.quantity, "1");
-  assert.equal(item.category, "配件");
+  assert.equal(item.category, "");
   assert.equal(item.quote_role, "");
   assert.equal(item.length, undefined);
   assert.equal(item.strap_rate, undefined);

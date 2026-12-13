@@ -23,7 +23,7 @@ _STANDARD_NUMBER = re.compile(r"(?:GB[T]?|ISO|DIN|ASTM|SAE|JIS|M)-?[0-9]", re.IG
 
 
 def inspect_line_identity(item: Mapping[str, object]) -> tuple[dict[str, str], str]:
-    category = str(item.get("category") or "").strip()
+    category = str(item.get("category_group") or item.get("category") or "").strip()
     name = str(item.get("name") or "").strip()
     prior = str(item.get("product_code") or "").strip()
     size = _CARTON_SIZE.fullmatch(name)
@@ -38,7 +38,9 @@ def inspect_line_identity(item: Mapping[str, object]) -> tuple[dict[str, str], s
     if carton_context:
         if size is None and name not in {"", "外箱", "纸箱", "外包装"}:
             return {}, "外箱项目名称含其他信息，请核对纸箱规格"
-        fields = {"category": "外包装", "name": "纸箱"}
+        fields = {"name": "纸箱"}
+        if not item.get("category_id"):
+            fields["category"] = "外包装"
         if size:
             if prior and prior != size["size"]:
                 return {}, "纸箱规格与已有产品编码不同"

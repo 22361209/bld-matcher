@@ -11,6 +11,7 @@ from app.security import wants_json_response
 
 from .domain import COST_KIND_LABELS, MATERIAL_ATTRIBUTES, CostingConflict, CostingNotFound, CostingValidationError
 from .grid import PRICE_LIST_COLUMNS, vehicle_parts
+from .quote_scenarios import OPTIONS, STAGES
 from .service import CostingService
 from .transfer_service import MAX_TRANSFER_MIB
 from .weight_lookup import CostWeightLookup
@@ -36,7 +37,10 @@ def costing_endpoint() -> str:
 
 
 def template_context() -> dict:
+    rules = request.endpoint in {"costing.rules", "costing_trial.rules"}
     return {"costing_endpoint": costing_endpoint(), "costing_material_attributes": MATERIAL_ATTRIBUTES,
+            "costing_quote_stages": STAGES, "costing_quote_options": OPTIONS,
+            "costing_categories": service().category_catalog().aliases if rules else {},
             "costing_price_list_columns": PRICE_LIST_COLUMNS, "costing_kind_labels": COST_KIND_LABELS, "costing_vehicle_parts": vehicle_parts,
             "costing_trial_mode": bool(current_app.config.get("COSTING_TRIAL_MODE"))}
 

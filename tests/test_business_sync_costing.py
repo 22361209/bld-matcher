@@ -205,6 +205,36 @@ class CostingPackageTest(unittest.TestCase):
             image = connection.execute("SELECT image_path FROM products WHERE bld_no='QA-PART'").fetchone()[0]
         self.assertTrue((self.target_images / Path(image).name).is_file())
 
+    def test_v21_costs_roundtrip_bushing_and_custom_categories_with_and_without_bom(self):
+        from app.modules.costing.category_service import CategoryService
+        from app.modules.materials.bom_store import update_bom
+
+        bushing = self.costs.create({"kind": "bushing", "code": "QA-B", "items": [
+            {"name": "内套", "category": "衬套组件", "amount": "3"},
+        ]}, actor="qa")
+        self.export("costing")
+        manifest, payload = self.source_sync.read(self.package)
+        self.assertEqual((manifest["version"], payload["costing"][0]["format_version"]), (21, 5))
+        self.assertEqual(self.apply(self.target_sync.preview(self.package)["token"])["costing"]["new"], 2)
+        self.assertEqual(CostingService(self.target).get(bushing["id"]), bushing)
+
+        category = CategoryService(self.source).change(
+            "create", {"name": "硫化车间", "keywords": "车间一", "group_key": "衬套组件"}, actor="qa")
+        custom = self.costs.create({"code": "QA-C", "items": [
+            {"name": "工费", "category": category["name"], "amount": "8"},
+        ]}, actor="qa")
+        with connect(self.source) as connection:
+            update_bom(connection, dict(action="create", code="W", name="母件", model="M1", kind="焊接件", qty=1))
+        self.export("costing", "materials")
+        preview = self.target_sync.preview(self.package)
+        self.assertEqual(preview["manifest"]["version"], 21)
+        self.assertEqual(self.apply(preview["token"])["costing"]["new"], 1)
+        self.assertEqual(CostingService(self.target).get(custom["id"]), custom)
+        self.assertEqual(custom["items"][0]["category_id"], category["id"])
+        with connect(self.target) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM costing_line_categories").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT model FROM bom_parts WHERE code='W'").fetchone()[0], "M1")
+
     def test_writes_share_transaction_and_media_rollback(self):
         self.export("costing", "products", include_images=True)
         preview = self.target_sync.preview(self.package)
@@ -250,7 +280,7 @@ class CostingPackageTest(unittest.TestCase):
         self.export("products", "costing")
         with tarfile.open(self.package) as archive:
             files = {name: json.load(archive.extractfile(name)) for name in archive.getnames()}
-        for mode in ("missing", "unexpected", "bad-version", "altered", "inline"):
+        for mode in ("missing", "unexpected", "bad-version", "wrong-v21", "understated", "altered", "inline"):
             with self.subTest(mode=mode):
                 members = {**files, "manifest.json": dict(files["manifest.json"]), "data.json": dict(files["data.json"])}
                 if mode == "missing":
@@ -259,6 +289,10 @@ class CostingPackageTest(unittest.TestCase):
                     members["manifest.json"]["datasets"] = ["products"]
                 elif mode == "bad-version":
                     members["manifest.json"]["version"] = 5
+                elif mode == "wrong-v21":
+                    members["manifest.json"]["version"] = 21
+                elif mode == "understated":
+                    members["costing.json"] = {**members["costing.json"], "format_version": 5}
                 elif mode == "inline":
                     members["data.json"]["costing"] = [members.pop("costing.json")]
                 else:

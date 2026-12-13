@@ -2,6 +2,7 @@ import {createWeightLookup, weightLookupControls, weightSourceDetails, showWeigh
 import {applyCostPart, attachPartPicker, beginPartSearch, changeCostMode, partSelectionProblem, selectedPartCode} from "./costing_part_picker.js";
 import {rowActionButton as rowButton} from "../components/row_action_button.js";
 import {createScrapSummary} from "./costing_scrap.js";
+import {createLineCategories} from "./costing_line_category.js";
 import {costAmountLabel, setCostInput} from "./costing_numbers.js";
 export {costAmountLabel} from "./costing_numbers.js";
 import {mirrorCostCode, mirrorPartCode, pairKindExplanation, pairKindOptions, rowPairKind} from "./costing_pair_edit.js";
@@ -21,10 +22,13 @@ export const isCostCalculationField = (key) => key === "product_code" || key ===
 
 export const blankCostItem = () => ({name: "", category: "", material_attribute: "自制", mode: "fixed", amount: "", quantity: "1", processing_fee: "0", review_note: ""});
 
-export const applyCostReference = (item, reference, confirmReplace, keepMaterialAttribute = false) => {
+export const applyCostReference = (item, reference, confirmReplace, keepMaterialAttribute = false, categories) => {
   if (item.mode === "fixed") {
     item.amount = reference.amount;
     if (!item.name) item.name = reference.name;
+    if (!item.category && item.name === reference.name) {
+      item.category = categories?.match(reference.name, item) || reference.category || "";
+    }
     if (!keepMaterialAttribute && item.name === reference.name && reference.material_attribute) {
       item.material_attribute = reference.material_attribute;
     }
@@ -38,7 +42,11 @@ export const applyCostReference = (item, reference, confirmReplace, keepMaterial
     return false;
   }
   item.name = "纸箱";
-  item.category = "外包装";
+  if (categories?.itemGroup(item) !== "外包装") {
+    item.category = reference.category || "";
+    categories?.replace(item);
+  }
+  delete item.quote_role;
   if (!keepMaterialAttribute && reference.material_attribute) item.material_attribute = reference.material_attribute;
   if (spec) item.product_code = spec;
   const partCode = text(reference.code).trim();
@@ -49,7 +57,7 @@ export const applyCostReference = (item, reference, confirmReplace, keepMaterial
 
 export const createCostTemplate = (rows) => rows.map((row) => ({...blankCostItem(), ...row}));
 
-export const editableCostPayload = (record, values = {}) => {
+export const editableCostPayload = (record, values = {}, categories) => {
   const payload = {};
   COST_FIELDS.forEach((key) => { payload[key] = key in values ? values[key] : record[key] ?? ""; });
   if (payload.scrap_mode === "auto") {
@@ -70,6 +78,7 @@ export const editableCostPayload = (record, values = {}) => {
       .filter((key) => key in item && (paired || !PAIR_ITEM_FIELDS.has(key)) &&
         (!NUMERIC_FIELDS.has(key) || MODE_NUMBERS[item.mode]?.includes(key)))
       .map((key) => [key, item[key]]));
+    categories?.writeSelection(item, row);
     const selected = record.pair && selectedPartCode(item);
     if (selected) row.selected_part_code = selected;
     return row;
@@ -146,6 +155,7 @@ export const initializeCostEditor = (form) => {
   let references = {};
   try { references = JSON.parse(form.dataset.references || "{}"); } catch (_error) { references = {}; }
   record.items = Array.isArray(record.items) ? record.items : [];
+  const categories = createLineCategories(references, record.items, () => form.elements.namedItem("kind").value);
   // Older transfers may store the mode with surrounding spaces.
   for (const item of record.items) item.mode = text(item.mode ?? "fixed").trim();
   const savedOrSelectedAttributes = new WeakSet(record.items.filter((item) => "material_attribute" in item));
@@ -186,7 +196,7 @@ export const initializeCostEditor = (form) => {
     const input = form.elements.namedItem(key);
     return [key, input?.dataset.exactDecimal ?? input?.value ?? record[key] ?? ""];
   }));
-  const payload = () => editableCostPayload(record, {...values(), create_pair: Boolean(createPair?.checked)});
+  const payload = () => editableCostPayload(record, {...values(), create_pair: Boolean(createPair?.checked)}, categories);
   const snapshot = () => JSON.stringify(payload(), (key, value) => key !== "weight_choice" && (value == null || value === "") ? undefined : value);
   const initialSnapshot = editable ? snapshot() : "";
   const hasUnsavedChanges = () => dirty && (snapshot() !== initialSnapshot ||
@@ -406,6 +416,12 @@ export const initializeCostEditor = (form) => {
     input.dataset.itemField = key; input.dataset.itemIndex = index; setCostInput(input, item[key]);
     input.setAttribute("aria-label", `第 ${index + 1} 项 ${label}`);
     input.disabled = !editable;
+    if (key === "category") {
+      input.autocomplete = "off";
+      input.autocapitalize = "off";
+      input.setAttribute("autocorrect", "off");
+      input.spellcheck = false;
+    }
     if (partPanel && (key === "name" || key === "product_code")) {
       input.setAttribute("role", "combobox");
       input.setAttribute("aria-autocomplete", "list");
@@ -493,6 +509,18 @@ export const initializeCostEditor = (form) => {
     showWeightOrigin(row, item);
     return row;
   };
+  const updateQuoteRole = (details, item, index) => {
+    const note = details?.querySelector("[data-line-issues]");
+    if (!note) return;
+    details.querySelector('[data-item-field="quote_role"]')?.closest("label").remove();
+    if (categories.canEditRole(item)) {
+      const roleLabel = element("label", "", "报价归类");
+      roleLabel.append(selectField(item, index, "quote_role", "报价归类", [
+        ["", "按项目和类别识别"], ...Object.entries(references.quote_roles || {}),
+      ]));
+      note.after(roleLabel);
+    }
+  };
   const renderDetails = (item, index, issueMessage) => {
     const row = element("tr", "costing-detail-row");
     row.id = `costing-row-details-${index}`;
@@ -502,11 +530,8 @@ export const initializeCostEditor = (form) => {
     const note = element("p", "costing-review-note", issueMessage);
     note.dataset.lineIssues = "";
     note.hidden = !issueMessage;
-    const roleLabel = element("label", "", "报价归类");
-    roleLabel.append(selectField(item, index, "quote_role", "报价归类", [
-      ["", "按项目和类别识别"], ...Object.entries(references.quote_roles || {}),
-    ]));
-    details.append(note, roleLabel);
+    details.append(note);
+    updateQuoteRole(details, item, index);
     if (pairActive()) {
       const kind = rowPairKind(item);
       const wrapper = element("label", "", "左右件明细关系");
@@ -568,19 +593,23 @@ export const initializeCostEditor = (form) => {
     const index = Number(input.dataset.itemIndex);
     const item = record.items[index];
     if (saving || !item) return;
+    const categoryGroup = categories.itemGroup(item);
     const accepted = applyCostPart(item, part, {
+      categoryGroup, matchCategory: name => categories.match(name, item),
       previousCode: original?.code, keepAttribute: savedOrSelectedAttributes.has(item), savedMode: savedModes.get(item),
       confirmReplace: (message) => window.confirm(message), warn: (message) => window.alert(message),
     });
-    if (accepted) weights.clearMode(item);
-    else if (original) original.restore();
+    if (accepted) {
+      if (!categoryGroup || !["焊接组件", "衬套组件", "球头组件", "成品总装"].includes(categoryGroup)) categories.replace(item);
+      weights.clearMode(item);
+    } else if (original) original.restore();
     else return;
     const row = input.closest("[data-costing-row]");
     if (row.nextElementSibling?.classList.contains("costing-detail-row")) row.nextElementSibling.remove();
     const replacement = renderRow(item, index);
     row.replaceWith(replacement);
     scheduleCalculation();
-    const key = accepted ? (item.unit_price === "" ? "unit_price" : "quantity") : input.dataset.itemField;
+    const key = !accepted ? input.dataset.itemField : !item.category ? "category" : item.unit_price === "" ? "unit_price" : "quantity";
     const target = replacement.querySelector(`[data-item-field="${key}"]`);
     if (key === "unit_price") target.placeholder = "未报价";
     target.focus();
@@ -611,7 +640,8 @@ export const initializeCostEditor = (form) => {
   const refreshRows = (focusIndex) => {
     renderItems();
     scheduleCalculation();
-    const focusTarget = tbody.querySelector(`[data-costing-row="${focusIndex}"] [data-item-field="name"]`)
+    const key = record.items[focusIndex]?.category ? "name" : "category";
+    const focusTarget = tbody.querySelector(`[data-costing-row="${focusIndex}"] [data-item-field="${key}"]`)
       || tbody.querySelector("[data-costing-insert]");
     focusTarget?.focus();
   };
@@ -622,6 +652,7 @@ export const initializeCostEditor = (form) => {
     const item = record.items[index];
     const previous = item[key];
     if (key === "mode") changeCostMode(item, target.value);
+    else if (key === "category") categories.input(item, target.value);
     else item[key] = target.value;
     if (key === "product_code" && item.mode === "weight") weights.changed(item);
     if (key === "weight" && item.mode === "weight") weights.manual(item);
@@ -651,6 +682,7 @@ export const initializeCostEditor = (form) => {
       newDetails.querySelector('[data-item-field="pair_kind"]').focus();
     }
     if (key === "material_attribute") savedOrSelectedAttributes.add(record.items[index]);
+    if (key === "category") target.removeAttribute("aria-invalid");
     if (key === "name") updateRemoveLabel(target.closest("[data-costing-row]"), index, target.value);
     if (key === "mode") {
       const row = target.closest("[data-costing-row]");
@@ -672,6 +704,17 @@ export const initializeCostEditor = (form) => {
     }
   };
   const updateHeader = (key) => {
+    if (key === "kind") {
+      const changed = categories.changeKind(record, form.elements.namedItem("kind").value);
+      if (changed.size) tbody.querySelectorAll('[data-item-field="category"]').forEach(input => {
+        const index = Number(input.dataset.itemIndex);
+        const item = record.items[index];
+        if (!changed.has(item)) return;
+        input.value = item.category ?? "";
+        input.removeAttribute("aria-invalid");
+        updateQuoteRole(input.closest("tr").nextElementSibling, item, index);
+      });
+    }
     if (isCostCalculationField(key)) scheduleCalculation();
     else {
       markEdited();
@@ -696,8 +739,17 @@ export const initializeCostEditor = (form) => {
   form.addEventListener("focusout", ({target}) => {
     if (target.dataset.exactDecimal != null && target.validity.valid) setCostInput(target, target.dataset.exactDecimal);
   });
+  const commitCategory = input => {
+    if (!categories.commit(input)) return false;
+    const item = record.items[input.dataset.itemIndex];
+    if (!categories.canEditRole(item)) {
+      input.closest("tr").nextElementSibling?.querySelector('[data-item-field="quote_role"]')?.closest("label").remove();
+    }
+    return true;
+  };
   tbody.addEventListener("focusout", (event) => {
     const target = event.target;
+    if (editable && !saving && target.dataset.itemField === "category") commitCategory(target);
     if (editable && target.dataset.itemField === "product_code") {
       const item = record.items[Number(target.dataset.itemIndex)];
       if (item) weights.resolve(item);
@@ -710,6 +762,7 @@ export const initializeCostEditor = (form) => {
     const row = control.closest("tr");
     if (!control.matches("input[data-item-field], select[data-item-field]") || !row?.hasAttribute("data-costing-row")) return;
     event.preventDefault();
+    if (control.dataset.itemField === "category" && !commitCategory(control)) return;
     if (control.dataset.itemField === "product_code") weights.resolve(record.items[Number(control.dataset.itemIndex)]);
     const column = control.closest("td").dataset.col;
     const sibling = event.shiftKey ? "previousElementSibling" : "nextElementSibling";
@@ -739,7 +792,7 @@ export const initializeCostEditor = (form) => {
       if (!chosen) return;
       event.target.value = "";
       const before = {...item};
-      if (!applyCostReference(item, chosen, (message) => window.confirm(message), savedOrSelectedAttributes.has(item))) return;
+      if (!applyCostReference(item, chosen, (message) => window.confirm(message), savedOrSelectedAttributes.has(item), categories)) return;
       const row = tbody.querySelector(`[data-costing-row="${index}"]`);
       updateRemoveLabel(row, index, item.name);
       if (pairActive() && (before.pair_kind || rowPairKind(before)) !== rowPairKind(item)) {
@@ -752,6 +805,10 @@ export const initializeCostEditor = (form) => {
         section.querySelectorAll("input[data-item-field], select[data-item-field]").forEach((input) => {
           setCostInput(input, item[input.dataset.itemField]);
         });
+      }
+      if (before.category !== item.category || before.quote_role !== item.quote_role) {
+        commitCategory(row.querySelector('[data-item-field="category"]'));
+        if (row.nextElementSibling?.classList.contains("costing-detail-row")) updateQuoteRole(row.nextElementSibling, item, index);
       }
       if (Object.keys(item).some((key) => isCostCalculationField(key) && text(before[key]) !== text(item[key]))) {
         scheduleCalculation();
@@ -768,7 +825,8 @@ export const initializeCostEditor = (form) => {
     if (!button) return;
     if (button.hasAttribute("data-costing-insert")) {
       const index = Number(button.dataset.costingInsert) + 1;
-      record.items.splice(index, 0, blankCostItem());
+      const category = categories.next(record.items[index - 1]);
+      record.items.splice(index, 0, {...blankCostItem(), category});
       if (deleted && index < deleted.index) deleted.index += 1;
       refreshRows(index);
     } else if (button.hasAttribute("data-costing-template")) {
@@ -801,6 +859,13 @@ export const initializeCostEditor = (form) => {
     if (!editable || saving) return;
     const destination = event.submitter?.hasAttribute("data-costing-leave-save") ? leaveTo : null;
     if (closePartPicker) closePartPicker();
+    for (const input of tbody.querySelectorAll('[data-item-field="category"]')) {
+      if (!commitCategory(input)) {
+        input.focus();
+        input.select();
+        return;
+      }
+    }
     saving = true; gate.invalidate(); clearTimeout(timer); showError("");
     status.textContent = "正在保存…";
     const controls = [...form.querySelectorAll("input, select, textarea, button")].filter((control) => !control.disabled);

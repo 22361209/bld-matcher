@@ -5,7 +5,13 @@ from collections import Counter, defaultdict
 import re
 import unicodedata
 
+from .line_categories import CATEGORY_ROLES, group_of
 from .pair_codes import mirror_part_code
+from .quote_roles import FREIGHT_WORDS, LEGACY_BUSHINGS, line_quote_role
+
+
+_LEGACY_NON_STAMPING = {"管件", "焊接管", "表面处理", "表明处理", "包装", "外箱", "纸箱", "运费", "运输", "运输费"}
+_CHARGE_WORDS = (*FREIGHT_WORDS, "电泳", "电镀", "工费", "废料", "纸箱", "包装")
 
 
 def _key(value):
@@ -24,13 +30,19 @@ def _model_keys(code):
 
 
 def _is_other_charge(row):
-    category, name = _label(row["category"]), _label(row["name"])
-    if category in {"管件", "焊接管", "表面处理", "表明处理", "包装", "外包装", "内包装", "运费", "运输",
-                    "衬套", "胶套", "大衬套", "小衬套"}:
+    category, name = _label(group_of(row)), _label(row["name"])
+    if category in _LEGACY_NON_STAMPING or CATEGORY_ROLES.get(category) not in (None, "weld", "assembly"):
         return True
-    return name.endswith(("管", "管件", "衬套", "胶套", "球头总成")) or any(
-        word in name for word in ("电泳", "电镀", "运费", "运输", "工费", "加工费", "废料", "纸箱", "包装")
-    )
+    # Older sheets include bags, cartons and transport in component sections.
+    # Respect manual fee assignments as well as identifiable combined charges.
+    if line_quote_role(row) not in ("weld", "assembly", "unknown"):
+        return True
+    # A confirmed stamped part can belong to a bushing. A broad historical
+    # section or the name of a complete assembly alone is insufficient evidence.
+    if not row["weight_source.kind"] and (category in LEGACY_BUSHINGS or name.endswith(("衬套", "胶套", "球头总成"))):
+        return True
+    return (name in {"喷塑", "喷砂", "镀锌", "表面处理"} or name.endswith(("管", "管件"))
+            or any(word in name for word in _CHARGE_WORDS))
 
 
 class MaterialMatches:
@@ -49,6 +61,9 @@ class MaterialMatches:
 
     def lookup(self, row):
         """Return (material, evidence/review reason); no reason denotes a non-stamping charge."""
+        # Even a verified weight only identifies a source, not which rate to update.
+        if _is_other_charge(row):
+            return None, ""
         source = row["weight_source.kind"]
         if source:
             if source != "stamping":
@@ -59,8 +74,6 @@ class MaterialMatches:
             if _key(material["code"]) != _key(row["weight_source.product_code"]):
                 return None, "原取重来源的材料编码已变化"
             return material, "已确认取重来源"
-        if _is_other_charge(row):
-            return None, ""
         codes = {_key(row[key]) for key in ("product_code", "part_code") if _key(row[key])}
         if len(codes) > 1:
             return None, "行内产品编码与零件编码不同，请确认取重来源"

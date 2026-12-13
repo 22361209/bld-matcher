@@ -16,7 +16,7 @@ from app.security import can, can_any, csrf_field, csrf_token, validate_csrf_tok
 from .domain import CostingConflict, CostingNotFound, CostingValidationError
 from .formatters import cost_time
 from .grid import format_cost_money as cost_money
-from .repository import initialize_costing_database
+from .repository import initialize_costing_database, require_trial_schema
 from .service import CostingService
 from .trial_import_service import TrialImportService
 from .trial_import_web import costing_import
@@ -69,6 +69,7 @@ def create_trial_app(data_dir: Path, read_only: bool = False) -> Flask:
     settings = load_settings(directory)
     if not (directory / DATABASE_NAME).is_file():
         raise ValueError("成本试用数据库不存在，请检查初始化状态。")
+    require_trial_schema(directory / DATABASE_NAME)
     app = Flask(__name__, template_folder=str(ROOT / "templates"), static_folder=str(ROOT / "static"))
     app.config.update(
         SECRET_KEY=settings["secret_key"], SESSION_COOKIE_NAME="bld_costing_trial", COSTING_TRIAL_MODE=True,

@@ -34,7 +34,7 @@ class CostingFormalWebTest(WebAppTestBase):
 
     def payload(self, **extra):
         return {"code": self.code, "kind": "arm", "name": "合成成本",
-                "items": [{"name": "材料", "amount": "100"}], **extra}
+                "items": [{"name": "材料", "category": "焊接组件", "amount": "100"}], **extra}
 
     def post(self, path, data, *, client=None, token=None):
         return (client or self.client).post(path, json=data, headers={
@@ -80,7 +80,7 @@ class CostingFormalWebTest(WebAppTestBase):
         self.assertIn('data-costing-identity-toggle aria-expanded="true"', editor)
         kinds = re.search(r'<select name="kind"[^>]*>(.*?)</select>', editor, re.S).group(1)
         self.assertEqual(re.findall(r'<option value="([^"]+)"( selected)?>([^<]+)</option>', kinds),
-                         [("arm", " selected", "控制臂"), ("ball", "", "悬挂球头")])
+                         [("arm", " selected", "控制臂"), ("ball", "", "悬挂球头"), ("bushing", "", "衬套")])
         self.assertIn('data-costing-description>控制臂</span>', editor)
         self.assertEqual(re.findall(r'<th scope="col" data-col="([^"]+)">', editor),
                          ["row", "category", "name", "product_code", "supplier", "material_attribute", "mode", "price", "usage", "total", "details"])
@@ -288,9 +288,9 @@ class CostingFormalWebTest(WebAppTestBase):
         self.assertEqual((tube["source_id"], tube["product_code"], tube["gross_weight"]),
                          (self.code, alias, "0.1052"))
         self.assertEqual((stamp["gross_weight"], stamp["scrap_weight"]), ("2.206929375", "1.256929375"))
-        rows = [{"name": "副板", "product_code": self.code, "mode": "weight", "unit_price": "4",
+        rows = [{"name": "副板", "category": "焊接组件", "product_code": self.code, "mode": "weight", "unit_price": "4",
                  "weight_choice": stamp["token"]},
-                {"name": "焊接管", "product_code": alias, "mode": "weight", "unit_price": "6",
+                {"name": "焊接管", "category": "焊接组件", "product_code": alias, "mode": "weight", "unit_price": "6",
                  "weight_choice": tube["token"]}]
         draft = self.payload(items=rows, scrap_mode="auto")
         csrf = self.csrf()
@@ -411,7 +411,7 @@ class CostingFormalWebTest(WebAppTestBase):
         self.assertEqual(self.post("/costs/preview", draft, token=token).status_code, 409)
 
     def test_line_product_code_is_independent_and_preserved_for_older_editors(self):
-        line = {"name": "外箱", "amount": "6.2", "part_code": "BOX-A"}
+        line = {"category": "外包装", "name": "外箱", "amount": "6.2", "part_code": "BOX-A"}
         original = self.post("/costs/new", self.payload(items=[line])).get_json()["record"]
         url = f"/costs/{original['id']}"
         old_line = {**line, "id": original["items"][0]["id"]}
@@ -428,7 +428,7 @@ class CostingFormalWebTest(WebAppTestBase):
                              (expected, "BOX-A", "6.2"))
 
     def test_material_attribute_optional_saved_copied_and_compatible_with_old_editor(self):
-        line = {"name": "主板", "amount": "9.855", "product_code": "P-21"}
+        line = {"category": "焊接组件", "name": "主板", "amount": "9.855", "product_code": "P-21"}
         original = self.post("/costs/new", self.payload(items=[line])).get_json()["record"]
         self.assertEqual(original["items"][0]["material_attribute"], "自制")
         line["id"] = original["items"][0]["id"]
@@ -460,7 +460,7 @@ class CostingFormalWebTest(WebAppTestBase):
         old_item = legacy["items"][0]
         self.assertNotIn("material_attribute", old_item)
         url = f"/costs/{legacy['id']}"
-        saved = self.post(url, {"version": 1, "items": [old_item, {"name": "主板", "amount": "1"}]})
+        saved = self.post(url, {"version": 1, "items": [old_item, {"category": "焊接组件", "name": "主板", "amount": "1"}]})
         old_item, added = saved.get_json()["record"]["items"]
         self.assertFalse(old_item.get("material_attribute"))
         self.assertEqual(added["material_attribute"], "自制")

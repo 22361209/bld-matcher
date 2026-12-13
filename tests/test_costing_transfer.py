@@ -75,6 +75,89 @@ class CostingTransferTest(unittest.TestCase):
             audit = conn.execute("SELECT action,target_type,target_key,actor FROM audit_logs").fetchone()
         self.assertEqual(audit, ("接入成本试用资料", "costing_transfer", snapshot["digest"], "当前管理员"))
 
+    def test_v5_custom_category_is_validated_and_survives_without_local_directory_rows(self):
+        fields = {"category": "定制硫化", "category_id": "b" * 32, "category_group": "衬套组件"}
+        self.source_service.create(self.sheet(items=[{"name": "人工", "amount": "8", **fields}]),
+                                   source="excel", actor="fixture")
+        snapshot = self.exporter.export_snapshot()
+        self.assertEqual(snapshot["format_version"], 5)
+        for key, invalid in (("category_id", None), ("category_id", " " + "f" * 32), ("category_id", "G" * 32),
+                             ("category_group", None), ("category_group", "未定义"), ("category_group", " 成品总装"),
+                             ("category", "   ")):
+            with self.subTest(key=key, invalid=invalid):
+                altered = deepcopy(snapshot)
+                for record in (altered["records"][0], altered["revisions"][0]["after"]):
+                    if invalid is None:
+                        del record["items"][0][key]
+                    else:
+                        record["items"][0][key] = invalid
+                with self.assertRaises(CostingValidationError):
+                    self.receiver.preview(self.resign(altered))
+        with self.assertRaisesRegex(CostingValidationError, "版本"):
+            self.receiver.preview(self.resign({**snapshot, "format_version": 4}))
+        self.apply(snapshot)
+        self.assertEqual(self.receiver.export_snapshot(), snapshot)
+        with sqlite3.connect(self.target) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM costing_line_categories").fetchone()[0], 0)
+
+    def test_v5_required_when_only_older_revision_has_bushing_type(self):
+        item = {"name": "已登记零件", "amount": "2", "quote_role": "assembly"}
+        original = self.source_service.create(self.sheet(kind="bushing", items=[item]), actor="fixture", source="excel")
+        latest = self.source_service.update(original["id"], {"kind": "arm"}, actor="fixture", expected_version=1)
+        self.assertEqual(latest["kind"], "arm")
+        snapshot = self.exporter.export_snapshot()
+        self.assertEqual(snapshot["format_version"], 5)
+        self.apply(snapshot)
+        self.assertEqual(self.receiver.export_snapshot(), snapshot)
+
+    def test_v5_group_cannot_change_within_a_sheet_across_sheets_or_across_revisions(self):
+        item = {"name": "焊接工费", "amount": "8", "category": "支架", "category_id": "d" * 32,
+                "category_group": "衬套组件"}
+        first = self.source_service.create(self.sheet("A", items=[item, item]), source="excel", actor="fixture")
+        self.source_service.update(first["id"], {"remark": "调整说明"}, expected_version=1, actor="fixture")
+        self.source_service.create(self.sheet("B", items=[{**item, "category": "改名后的支架"}]),
+                                   source="excel", actor="fixture")
+        good = self.exporter.export_snapshot()
+        self.assertEqual(self.receiver.preview(good)["records"], 2)
+        for scope in ("same-sheet", "other-sheet", "older-revision"):
+            with self.subTest(scope=scope):
+                bad = deepcopy(good)
+                sheets = [*bad["records"], *(row["after"] for row in bad["revisions"]),
+                          *(row["before"] for row in bad["revisions"] if row["before"])]
+                for sheet in sheets:
+                    if scope == "same-sheet" and sheet["code"] == "A":
+                        sheet["items"][1]["category_group"] = "焊接组件"
+                    if scope == "other-sheet" and sheet["code"] == "B":
+                        sheet["items"][0]["category_group"] = "焊接组件"
+                    if scope == "older-revision" and sheet["code"] == "A" and sheet["version"] == 1:
+                        for line in sheet["items"]:
+                            line["category_group"] = "焊接组件"
+                self.resign(bad)
+                for operation in (self.receiver.preview, self.apply):
+                    with self.assertRaisesRegex(CostingValidationError, "报价归属"):
+                        operation(bad)
+                self.assertEqual(self.target_service.list()["total"], 0)
+        self.apply(good)
+        self.assertEqual(self.receiver.export_snapshot(), good)
+
+    def test_v5_rechecks_disabled_local_category_after_preview_before_restoring_any_rows(self):
+        item = {"name": "支架", "amount": "8", "category": "支架组", "category_id": "d" * 32,
+                "category_group": "衬套组件"}
+        self.source_service.create(self.sheet(items=[item]), source="excel", actor="fixture")
+        snapshot = self.exporter.export_snapshot()
+        self.assertTrue(self.receiver.preview(snapshot)["can_apply"])
+        with sqlite3.connect(self.target) as db:
+            db.execute("INSERT INTO costing_line_categories VALUES (?, '旧名称', '球头组件', '[]', 0, 2)",
+                       (item["category_id"],))
+        for operation in (self.apply, self.receiver.preview):
+            with self.assertRaisesRegex(CostingValidationError, "报价归属"):
+                operation(snapshot)
+        with sqlite3.connect(self.target) as db:
+            for table in ("costing_records", "costing_revisions", "audit_logs"):
+                self.assertEqual(db.execute(f"SELECT count(*) FROM {table}").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT name, group_key, active FROM costing_line_categories").fetchone(),
+                             ("旧名称", "球头组件", 0))
+
     def test_exact_carton_subtotal_roundtrips_and_accepts_only_reproducible_old_rounding(self):
         items = [{"name": "主板", "amount": "80"}] + [
             dict(name="纸箱", mode="package", unit_price="2", quantity="3", strap_rate="0")

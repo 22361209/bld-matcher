@@ -239,6 +239,20 @@
       "rule": "/costs/<record_id>"
     },
     {
+      "endpoint": "costing.categories",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/costs/categories"
+    },
+    {
+      "endpoint": "costing.change_category",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/costs/categories"
+    },
+    {
       "endpoint": "costing_import.import_page",
       "methods": [
         "GET"
