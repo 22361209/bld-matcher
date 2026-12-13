@@ -211,6 +211,28 @@ class CostingService:
             raise CostingConflict()
         repo.add_revision(before, record, actor=actor, action="update")
 
+    @staticmethod
+    def _selected_parts(repo: CostingRepository, before: dict, record: dict, raw_items: list) -> set[str]:
+        """Validate picker intent in the same transaction as the two cost sheets."""
+        selected: set[str] = set()
+        parts: dict[str, dict] = {}
+        linked = {row["id"] for row in before["items"] if row.get("peer_item_id")}
+        for raw, item in zip(raw_items, record["items"], strict=True):
+            if "selected_part_code" not in raw:
+                continue
+            code = text(raw["selected_part_code"], "selected_part_code", 120)
+            if (not code or not before.get("pair") or item["id"] not in linked or raw.get("pair_kind") == "local"
+                    or item["mode"] != "unit" or item.get("product_code") != code or item["part_code"] not in ("", code)):
+                raise CostingValidationError("选件与配对明细不符，请重新选择零件。", "selected_part_code")
+            if code not in parts:
+                parts[code] = repo.selected_part(code) or {}
+            part = parts[code]
+            # A unit price can be overridden or filled in manually for an unquoted part.
+            if (part.get("code"), part.get("name"), part.get("supplier")) != (code, item["name"], item["supplier"]):
+                raise CostingConflict(f"零件 {code} 资料已变化，请重新选择零件并核对两侧。")
+            selected.add(item["id"])
+        return selected
+
     def update(self, record_id: str, data: Mapping[str, object], *, expected_version: int, actor: str) -> dict:
         actor = self._actor(actor)
         if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 1:
@@ -229,13 +251,14 @@ class CostingService:
                 raise CostingConflict("另一侧成本单已变化或缺少版本。请保留当前输入并重新打开核对。")
             now = _timestamp()
             record = self._edited(before, data, actor, now)
+            raw_items = data.get("items", before["items"])
+            assert isinstance(raw_items, list)  # Validated by _edited.
+            selected = self._selected_parts(repo, before, record, raw_items)
             if peer:
                 if record["code"] != before["code"] or record["kind"] != before["kind"]:
                     raise CostingValidationError("已配对的型号与产品类型不能单侧修改。")
                 record["pair"] = before["pair"]
-                raw_items = data.get("items", before["items"])
-                assert isinstance(raw_items, list)  # Validated by _edited.
-                peer_after = update_peer_rows(before, record, peer, raw_items)
+                peer_after = update_peer_rows(before, record, peer, raw_items, selected)
                 peer_after.update(version=peer["version"] + 1, updated_at=now, updated_by=actor)
                 self._save_edit(repo, peer, peer_after, actor)
                 peer = peer_after

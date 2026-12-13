@@ -1448,6 +1448,30 @@ def _track_business_date_changes(conn: sqlite3.Connection) -> None:
                 """)
 
 
+def _add_costing_parts(conn: sqlite3.Connection) -> None:
+    from .modules.costing.parts_schema import install_parts
+
+    install_parts(conn)
+
+
+def _add_costing_part_categories(conn: sqlite3.Connection) -> None:
+    from .modules.costing.parts_schema import install_part_categories
+
+    install_part_categories(conn)
+
+
+def _add_costing_part_suppliers(conn: sqlite3.Connection) -> None:
+    from .modules.costing.parts_schema import install_part_suppliers
+
+    install_part_suppliers(conn)
+
+
+def _enable_costing_directory_maintenance(conn: sqlite3.Connection) -> None:
+    from .modules.costing.parts_schema import enable_directory_maintenance
+
+    enable_directory_maintenance(conn)
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     ("001_audit_log_actor", _add_audit_actor),
     ("002_product_price_and_image", _add_product_price_and_image),
@@ -1507,6 +1531,10 @@ MIGRATIONS: tuple[Migration, ...] = (
     ("056_catalog_price_permissions", migrate_catalog_price_permissions),
     ("057_user_session_version", _add_user_session_version),
     ("058_development_branch_owners", _add_development_branch_owners),
+    ("059_costing_parts", _add_costing_parts),
+    ("060_costing_part_categories", _add_costing_part_categories),
+    ("061_costing_part_suppliers", _add_costing_part_suppliers),
+    ("062_costing_part_directory_maintenance", _enable_costing_directory_maintenance),
 )
 
 

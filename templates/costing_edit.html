@@ -8,6 +8,9 @@
 {% block page_head %}
 <link rel="stylesheet" href="{{ url_for('static', filename='pages/costing.css', v=static_version('pages/costing.css')) }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='pages/costing_editor_header.css', v=static_version('pages/costing_editor_header.css')) }}">
+{% if can_edit and not costing_trial_mode %}
+<link rel="stylesheet" href="{{ url_for('static', filename='pages/costing_part_picker.css', v=static_version('pages/costing_part_picker.css')) }}">
+{% endif %}
 {% endblock %}
 {% block page_scripts %}
 <script type="module" src="{{ url_for('static', filename='pages/costing_edit.js', v=static_version('pages/costing_edit.js')) }}"></script>
@@ -133,6 +136,9 @@
 {% endblock %}
 {% block page_modals %}
 {% if can_edit %}
+{% if not costing_trial_mode %}
+<div class="combobox-dropdown costing-part-options" id="costing-part-options" data-part-lookup-url="{{ url_for('costing_parts.lookup') }}" role="listbox" aria-label="零件资料" hidden></div>
+{% endif %}
 <dialog class="dialog-panel confirm-dialog" data-costing-leave-dialog aria-labelledby="costing-leave-title" aria-describedby="costing-leave-message">
   <div class="dialog-header confirm-dialog-header"><h2 id="costing-leave-title">返回成本列表前保存？</h2></div>
   <p class="confirm-dialog-message" id="costing-leave-message">当前成本单有未保存的修改。选择“放弃并返回”会丢弃这些修改。</p>

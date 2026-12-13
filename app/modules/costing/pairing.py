@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from .domain import MODE_INPUTS, CostingConflict, CostingValidationError, calculate_cost, number, text
 from .pair_codes import mirror_code, mirror_part_code
+from .quote_roles import line_quote_role
 
 
 PAIR_KINDS = ("shared", "handed", "local")
@@ -151,6 +152,13 @@ def _apply_linked_edits(item: dict, prior: dict, target: dict, kind: str) -> Non
     mode = text(item["mode"], "mode")
     mode_changed = mode != text(prior.get("mode", "fixed"), "mode")
     if mode_changed:
+        # A manually changed mode also propagates. Never reinterpret the other
+        # side's carton count as assembly usage or infer its packing quantity.
+        target_mode = text(target.get("mode", "fixed"), "mode")
+        if mode == "package" and target_mode != "package":
+            target["quantity"] = None
+        elif target_mode == "package" and mode in ("unit", "weight"):
+            target["quantity"] = "1"
         target["mode"] = mode
     linked_values = PRICE_FIELDS
     if kind == "shared" and mode == "package":
@@ -172,7 +180,26 @@ def _apply_linked_edits(item: dict, prior: dict, target: dict, kind: str) -> Non
     _link(item, target, kind)
 
 
-def update_peer_rows(before: dict, record: dict, peer: dict, raw_items: list) -> dict:
+def _replace_shared_part(item: dict, target: dict) -> None:
+    """Preserve the peer's own assembly usage, never its previous carton count."""
+    mode = text(target.get("mode", "fixed"), "mode")
+    usage = target.get("quantity") if mode in ("unit", "weight") else None
+    expense = line_quote_role(target) not in ("assembly", "weld", "unknown")
+    if (mode in ("package", "freight") or expense
+            or target.get("category") in ("电泳", "表面处理", "表明处理", "内包装", "外包装", "包装", "运费")):
+        target.update(category="配件", quote_role="")
+    elif not target.get("category"):
+        target["category"] = "配件"
+    target.update(mode="unit", quantity="1" if usage in (None, "") else usage,
+                  name=item["name"], supplier=item["supplier"], unit_price=item["unit_price"],
+                  product_code=item["product_code"], part_code=item["part_code"],
+                  weight_source=None, scrap_expected=False)
+    for key in ("amount", "weight", "processing_fee", "length", "width", "height", "strap_rate"):
+        target[key] = None
+    _link(item, target, "shared")
+
+
+def update_peer_rows(before: dict, record: dict, peer: dict, raw_items: list, selected: set[str]) -> dict:
     """Apply the user's deltas only. Each side retains its own usage, notes and extra parts."""
     source_rows = {row["id"]: row for row in before["items"]}
     peer_items = deepcopy(peer["items"])
@@ -196,7 +223,16 @@ def update_peer_rows(before: dict, record: dict, peer: dict, raw_items: list) ->
             additions.append((preceding_target, target))
         else:
             assert prior is not None  # Only a previously linked row can have a stored target.
-            _apply_linked_edits(item, prior, target, kind)
+            if item["id"] in selected and kind == "shared":
+                _replace_shared_part(item, target)
+            elif item["id"] in selected:
+                if text(target.get("mode", "fixed"), "mode") != "unit":
+                    raise CostingValidationError("左右对应件请先核对两侧按件用量并保存计价方式，或改为本侧独有。")
+                # A handed selection explicitly sets the price, even if unchanged or blank on this side.
+                target["unit_price"] = item["unit_price"]
+                _link(item, target, kind)
+            else:
+                _apply_linked_edits(item, prior, target, kind)
         if target is not None:
             preceding_target = target["id"]
     peer_items = [row for row in peer_items if row["id"] not in removed]

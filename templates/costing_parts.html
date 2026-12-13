@@ -1,0 +1,258 @@
+{% extends "base.html" %}
+{% from "_table_filter_macros.html" import choice_heading %}
+{% set active_page = 'costs' %}
+{% set editable = can('manage_costs') %}
+{% set columns = [
+  ('code', '零件编码'), ('category', '零件类别'), ('name', '零件名称'), ('spec', '规格型号'),
+  ('material', '材质/等级'), ('finish', '表面处理'), ('weight_g', '单重 (g)'),
+  ('supplier', '首选供应商'), ('unit_price', '单价'), ('kg_price', '元/kg')
+] %}
+{% macro list_url(page, sort=filters.sort) -%}
+  {{ url_for('costing_parts.index', q=filters.q, sort=sort, page=page, _anchor='costing-parts-results', **column_filter_query) }}
+{%- endmacro %}
+{% macro supplier_field(key, label) %}
+  <div class="combobox sheet-fields costing-part-supplier">
+    <label>{{ label }}
+      <input name="{{ key }}" maxlength="200" autocomplete="off" role="combobox" aria-autocomplete="list"
+             aria-controls="part-{{ key }}-choices" aria-expanded="false" placeholder="输入单位抬头或联系人" required>
+    </label>
+    <div class="combobox-dropdown" id="part-{{ key }}-choices" role="listbox" aria-label="{{ label }}候选" hidden></div>
+  </div>
+{% endmacro %}
+{% block page_title %}零件资料 · 成本核算 · BLD{% endblock %}
+{% block page_id %}costing.parts{% endblock %}
+{% block page_type %}list{% endblock %}
+{% block page_head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='pages/costing_parts.css', v=static_version('pages/costing_parts.css')) }}">
+{% endblock %}
+{% block page_content %}
+<section class="data-section" id="costing-parts-results" data-table-results aria-label="零件资料">
+  <div class="workspace-command">
+    <form class="search-form" method="get" action="{{ url_for('costing_parts.index') }}">
+      <h2>零件资料</h2>
+      <label>
+        <span class="data-grid-visually-hidden">搜索零件</span>
+        <input name="q" value="{{ filters.q }}" maxlength="240" placeholder="编码 / 类别 / 名称 / 规格 / 供应商" enterkeyhint="search" data-search-shortcut aria-keyshortcuts="Shift+f">
+      </label>
+      <input type="hidden" name="sort" value="{{ filters.sort }}">
+      {% for key, values in column_filter_query.items() %}
+        {% for value in values %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
+      {% endfor %}
+      <button class="linear-button primary" type="submit">查询</button>
+    </form>
+    <div class="command-actions">
+      <button class="linear-button subtle" type="button" data-reset-list-for="costing-parts" title="清除列头筛选并恢复默认排序、列序和列宽">重置列表</button>
+      <a class="linear-button subtle" href="{{ url_for('costing_parts.index') }}">清除筛选</a>
+      <a class="linear-button subtle" href="{{ url_for('costing.index') }}">返回成本列表</a>
+      {% if editable %}
+        <button class="linear-button subtle" type="button" data-supplier-manage aria-haspopup="dialog">供应商管理</button>
+        <button class="linear-button subtle" type="button" data-category-manage aria-haspopup="dialog">类别管理</button>
+        <button class="linear-button primary" type="button" data-part-new>新增零件</button>
+      {% endif %}
+    </div>
+  </div>
+  <div class="data-grid" data-resizable-grid data-grid-key="costing-parts">
+    <span class="data-grid-controls-visually-hidden" aria-live="polite" data-column-order-status></span>
+    <div class="data-table-scroll" data-grid-scroll>
+      <table class="data-table data-grid-table costing-parts-table" data-column-storage-scope="{{ g.user.id }}">
+        <colgroup>{% for key, label in columns %}<col data-col="{{ key }}">{% endfor %}</colgroup>
+        <thead><tr>
+          {% for key, label in columns %}
+            {% set ascending = filters.sort == key %}
+            {% set descending = filters.sort == '-' ~ key %}
+            {% set sort_control = {
+              'href': list_url(1, '-' ~ key if ascending else key),
+              'label': '按' ~ label ~ ('降序排列' if ascending else '升序排列'),
+              'icon': '↑' if ascending else '↓' if descending else '↕'
+            } %}
+            <th scope="col" data-col="{{ key }}" data-column-label="{{ label }}"{% if ascending or descending %} aria-sort="{{ 'ascending' if ascending else 'descending' }}"{% endif %}>
+              {{ choice_heading('costing-parts', key, label, 'cf_' ~ key, column_filter_options.get(key, []), column_filters.get(key, []), draggable=true, sort_control=sort_control) }}
+            </th>
+          {% endfor %}
+        </tr></thead>
+        <tbody>
+          {% for part in result.records %}
+            <tr>
+              <td data-col="code"><button type="button" class="link-button" data-part-detail="{{ url_for('costing_parts.detail', part_id=part.id) }}" aria-haspopup="dialog">{{ part.code }}</button></td>
+              {% for key, label in columns[1:] %}<td data-col="{{ key }}">{{ part[key] or '—' }}</td>{% endfor %}
+            </tr>
+          {% else %}
+            <tr><td colspan="{{ columns|length }}"><div class="empty-state">
+              {% if filters.q or column_filters %}没有符合条件的零件，请调整搜索或筛选条件。
+              {% else %}暂无零件资料。{% if editable %}点击「新增零件」登记编码和供应商报价。{% endif %}{% endif %}
+            </div></td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% set ns = namespace(links=[]) %}
+    {% for number in range([1, result.page-2]|max, [result.pages, result.page+2]|min + 1) %}
+      {% set _ = ns.links.append({'page': number, 'current': number == result.page, 'url': list_url(number)}) %}
+    {% endfor %}
+    {% set pagination = {
+      'total_pages': result.pages, 'page': result.page, 'has_prev': result.page > 1, 'has_next': result.page < result.pages,
+      'prev_url': list_url(result.page-1), 'next_url': list_url(result.page+1), 'links': ns.links,
+      'jump_url': url_for('costing_parts.index'), 'start': (result.page-1)*result.page_size+1,
+      'end': [result.page*result.page_size, result.total]|min
+    } %}
+    {% set data_grid_label = '零件资料' %}
+    {% set data_grid_total = result.total %}
+    {% set data_grid_footer_context = '单价取首选供应商当前报价 · 元/kg = 单价 ÷ 单重 (g) × 1000' %}
+    {% include '_data_grid_footer.html' %}
+  </div>
+</section>
+{% endblock %}
+{% block page_modals %}
+<dialog class="dialog-panel app-surface costing-parts-dialog" data-part-dialog aria-labelledby="costing-part-title">
+  <div class="dialog-header">
+    <h2 id="costing-part-title" data-part-title>零件资料</h2>
+    <button type="button" class="dialog-close" data-part-close aria-label="关闭零件资料">×</button>
+  </div>
+  <p class="muted-text" data-part-loading role="status" hidden>正在读取零件资料…</p>
+  <form method="post" action="{{ url_for('costing_parts.save') }}" autocomplete="off" hidden>
+    {% if editable %}{{ csrf_field() }}{% endif %}
+    <fieldset class="sheet-fields costing-parts-fields" aria-label="零件信息"{% if not editable %} disabled{% endif %}>
+      {% for key, label in columns[:6] %}
+        {% if key == 'category' %}
+        <div class="combobox sheet-fields costing-part-category">
+          <label>零件类别
+            <input name="category" maxlength="40" autocomplete="off" role="combobox" aria-autocomplete="list"
+                   aria-controls="costing-part-categories" aria-expanded="false"
+                   placeholder="{{ '输入类别或零件名匹配' if editable else '未分类' }}"
+                   data-categories='{{ category_records|tojson }}' data-category-rules='{{ category_rules|tojson }}'>
+          </label>
+          <div class="combobox-dropdown" id="costing-part-categories" role="listbox" aria-label="已有零件类别" hidden></div>
+        </div>
+        {% else %}
+        <label>{{ label }}{% if key in ('code','name') %} *{% endif %}
+          <input name="{{ key }}" maxlength="{{ 120 if key == 'code' else 200 }}"{% if key in ('code','name') %} required{% endif %}>
+        </label>
+        {% endif %}
+      {% endfor %}
+      <label>单重 (g)<input name="weight_g" type="number" inputmode="decimal" min="0.0001" max="10000000" step="0.0001" placeholder="可留空"></label>
+    </fieldset>
+    <div class="sheet-fields costing-parts-preferred">
+      {% if editable %}
+        {{ supplier_field('supplier', '首选供应商') }}
+        <button type="button" class="linear-button subtle" data-price-toggle aria-expanded="false" aria-controls="costing-part-price">新增报价</button>
+      {% else %}
+        <label>首选供应商<input name="supplier" disabled placeholder="暂无报价"></label>
+      {% endif %}
+    </div>
+    {% if editable %}
+      <fieldset id="costing-part-price" class="sheet-fields costing-parts-fields costing-parts-price" aria-label="新增报价" data-price-fields disabled hidden>
+        <div class="costing-parts-quote-company">
+          {{ supplier_field('price_supplier', '报价供应商 *') }}
+          <button type="button" class="link-button" data-supplier-quick-new aria-haspopup="dialog">新增供应商</button>
+        </div>
+        <label>单价 (元) *<input name="unit_price" type="number" inputmode="decimal" min="0" max="10000000" step="0.0001" required></label>
+        <label>生效日期 *<input name="effective_date" type="date" required></label>
+        <label class="check"><input name="preferred" type="checkbox">设为首选供应商</label>
+        <output class="costing-parts-preview" data-price-preview></output>
+      </fieldset>
+    {% endif %}
+    <section class="costing-parts-history" aria-label="报价记录">
+      <h3>报价记录</h3>
+      <div class="data-table-scroll" data-price-table tabindex="0" role="region" aria-label="各供应商当前及历史报价">
+        <table class="data-table">
+          <thead><tr>
+            {% for label in ['供应商', '单价 (元)', '生效日期', '报价时单重 (g)', '元/kg', '状态', '登记人'] %}<th scope="col">{{ label }}</th>{% endfor %}
+          </tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <p class="muted-text" data-no-prices>暂无报价。{% if editable %}登记首笔报价时自动设为首选。{% endif %}</p>
+    </section>
+    <div class="form-actions">
+      <button type="button" class="linear-button subtle" data-part-close>{{ '取消' if editable else '关闭' }}</button>
+      {% if editable %}<button type="submit" class="linear-button primary" data-part-save>保存零件</button>{% endif %}
+    </div>
+  </form>
+  <p class="message error" data-part-error role="alert" hidden></p>
+</dialog>
+{% if editable %}
+<dialog class="dialog-panel app-surface costing-parts-dialog costing-parts-suppliers" data-supplier-dialog
+        data-suppliers-url="{{ url_for('costing_parts.suppliers') }}" aria-labelledby="costing-suppliers-title">
+  <div class="dialog-header">
+    <h2 id="costing-suppliers-title" data-supplier-title>供应商管理</h2>
+    <button type="button" class="dialog-close" data-supplier-close aria-label="关闭供应商窗口">×</button>
+  </div>
+  <div data-supplier-list>
+    <div class="command-actions costing-suppliers-toolbar">
+      <input type="search" aria-label="搜索供应商" placeholder="单位抬头 / 联系人" data-supplier-search data-search-shortcut aria-keyshortcuts="Shift+f">
+      <button type="button" class="linear-button primary" data-supplier-new>新增供应商</button>
+    </div>
+    <p data-supplier-status class="muted-text" role="status"></p>
+    <div class="data-table-scroll" data-supplier-table tabindex="0" role="region" aria-label="已登记的供应商">
+      <table class="data-table">
+        <thead><tr><th scope="col">单位抬头</th><th scope="col">联系人</th><th scope="col">电话</th><th scope="col">邮箱</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </div>
+  <form method="post" action="{{ url_for('costing_parts.save_supplier') }}" autocomplete="off" hidden>
+    {{ csrf_field() }}
+    <div class="sheet-fields costing-supplier-fields">
+      <label>单位抬头 *<input name="name" required maxlength="200"></label>
+      <label>联系人<input name="contact" maxlength="80"></label>
+      <label>电话<input inputmode="tel" name="phone" maxlength="60"></label>
+      <label>邮箱<input type="email" name="email" maxlength="200"></label>
+    </div>
+    <p class="muted-text costing-parts-usage" data-directory-usage hidden></p>
+    <div class="message error" role="alert" data-supplier-error hidden>
+      <span data-supplier-message></span>
+      <ul data-supplier-similar></ul>
+    </div>
+    <div class="form-actions">
+      <button class="linear-button subtle" type="button" data-supplier-cancel>取消</button>
+      <button class="linear-button primary" type="submit" data-supplier-save>保存供应商</button>
+      <button class="linear-button primary" type="button" data-supplier-confirm hidden>仍要新增</button>
+      <button class="linear-button danger costing-directory-delete" type="submit" data-supplier-delete
+              formaction="{{ url_for('costing_parts.delete_supplier') }}" formnovalidate hidden disabled>删除供应商</button>
+    </div>
+  </form>
+</dialog>
+<dialog class="dialog-panel app-surface costing-parts-dialog costing-parts-categories" data-category-dialog aria-labelledby="costing-category-title">
+  <div class="dialog-header">
+    <h2 id="costing-category-title" data-category-title>类别管理</h2>
+    <button type="button" class="dialog-close" data-category-close aria-label="关闭类别管理">×</button>
+  </div>
+  <div data-category-list>
+    <p class="muted-text">点击类别名称可改名或删除。</p>
+    <div class="costing-parts-category-list">
+    <table aria-label="已有类别与零件名称示例">
+      <thead><tr><th scope="col">已有类别（{{ category_records|length }}）</th><th scope="col">零件名称示例</th><th scope="col">零件数</th></tr></thead>
+      <tbody>
+        {% for category in category_records %}
+          <tr>
+            <th scope="row"><button type="button" class="link-button" data-category-edit='{{ category|tojson }}'>{{ category.name }}</button></th>
+            <td>{{ category_rules.get(category.name, [])|join('、') or '—' }}</td>
+            <td>{{ category.part_count }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </div>
+  <form class="sheet-fields" method="post" action="{{ url_for('costing_parts.create_category') }}" autocomplete="off">
+    {{ csrf_field() }}
+    <label>类别名称<input name="name" maxlength="40" required placeholder="输入新的零件类别"></label>
+    <p class="muted-text costing-parts-usage" data-directory-usage hidden></p>
+    <div class="message error" role="alert" data-category-error hidden>
+      <span data-category-message></span>
+      <ul data-category-similar></ul>
+    </div>
+    <div class="form-actions">
+      <button class="linear-button subtle" type="button" data-category-cancel>取消</button>
+      <button class="linear-button primary" type="submit" data-category-add>新增类别</button>
+      <button class="linear-button primary" type="button" data-category-confirm hidden>仍要新增</button>
+      <button class="linear-button danger costing-directory-delete" type="submit" data-category-delete
+              formaction="{{ url_for('costing_parts.delete_category') }}" formnovalidate hidden disabled>删除类别</button>
+    </div>
+  </form>
+</dialog>
+{% endif %}
+{% endblock %}
+{% block page_scripts %}
+<script type="module" src="{{ url_for('static', filename='pages/costing_parts.js', v=static_version('pages/costing_parts.js')) }}"></script>
+{% endblock %}

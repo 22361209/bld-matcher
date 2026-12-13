@@ -1,4 +1,5 @@
 import {createWeightLookup, weightLookupControls, weightSourceDetails, showWeightOrigin} from "./costing_weight_lookup.js";
+import {applyCostPart, attachPartPicker, beginPartSearch, changeCostMode, partSelectionProblem, selectedPartCode} from "./costing_part_picker.js";
 import {rowActionButton as rowButton} from "../components/row_action_button.js";
 import {createScrapSummary} from "./costing_scrap.js";
 import {costAmountLabel, setCostInput} from "./costing_numbers.js";
@@ -64,9 +65,15 @@ export const editableCostPayload = (record, values = {}) => {
   if (record.id) payload.id = record.id;
   if (record.version != null) payload.version = record.version;
   const paired = Boolean(record.pair || payload.create_pair);
-  payload.items = (record.items || []).map((item) => Object.fromEntries(
-    ITEM_FIELDS.filter((key) => key in item && (paired || !PAIR_ITEM_FIELDS.has(key)) && (!NUMERIC_FIELDS.has(key) || MODE_NUMBERS[item.mode]?.includes(key))).map((key) => [key, item[key]]),
-  ));
+  payload.items = (record.items || []).map((item) => {
+    const row = Object.fromEntries(ITEM_FIELDS
+      .filter((key) => key in item && (paired || !PAIR_ITEM_FIELDS.has(key)) &&
+        (!NUMERIC_FIELDS.has(key) || MODE_NUMBERS[item.mode]?.includes(key)))
+      .map((key) => [key, item[key]]));
+    const selected = record.pair && selectedPartCode(item);
+    if (selected) row.selected_part_code = selected;
+    return row;
+  });
   return payload;
 };
 
@@ -143,6 +150,7 @@ export const initializeCostEditor = (form) => {
   for (const item of record.items) item.mode = text(item.mode ?? "fixed").trim();
   const savedOrSelectedAttributes = new WeakSet(record.items.filter((item) => "material_attribute" in item));
   const editable = form.dataset.editable === "true";
+  const partPanel = editable && document.querySelector("[data-part-lookup-url]");
   const tbody = form.querySelector("[data-costing-items]");
   const attributeOptions = [["", "—"], ...JSON.parse(tbody.dataset.materialAttributes).map((value) => [value, value])];
   const modeOptions = Object.entries(MODES);
@@ -153,6 +161,7 @@ export const initializeCostEditor = (form) => {
   const createPair = form.querySelector("[data-create-pair]");
   const pairActive = () => Boolean(record.pair || createPair?.checked);
   const originalKinds = new Map(record.items.map((item) => [item.id, item.pair_kind]));
+  const savedModes = new WeakMap(record.items.map((item) => [item, item.mode]));
   const updatePairCode = () => {
     const otherCode = mirrorCostCode(modelCode.value);
     const preview = form.querySelector("[data-pair-code-preview]");
@@ -397,6 +406,15 @@ export const initializeCostEditor = (form) => {
     input.dataset.itemField = key; input.dataset.itemIndex = index; setCostInput(input, item[key]);
     input.setAttribute("aria-label", `第 ${index + 1} 项 ${label}`);
     input.disabled = !editable;
+    if (partPanel && (key === "name" || key === "product_code")) {
+      input.setAttribute("role", "combobox");
+      input.setAttribute("aria-autocomplete", "list");
+      input.setAttribute("aria-controls", partPanel.id);
+      input.setAttribute("aria-expanded", "false");
+      input.autocomplete = "off";
+      input.placeholder = "搜索或手填";
+      input.title = "输入名称或编码查找零件，按方向键选择后回车带入。也可直接手填。";
+    }
     if (options.placeholder) input.placeholder = options.placeholder;
     if (options.inline) {
       if (!options.unit) return input;
@@ -545,7 +563,31 @@ export const initializeCostEditor = (form) => {
     button.setAttribute("aria-expanded", String(!open));
     updateDetailsButton(button);
   });
+  const capturePart = (input) => beginPartSearch(record.items[input.dataset.itemIndex], input.dataset.itemField, weights);
+  const closePartPicker = partPanel && attachPartPicker(tbody, partPanel, capturePart, (input, part, original) => {
+    const index = Number(input.dataset.itemIndex);
+    const item = record.items[index];
+    if (saving || !item) return;
+    const accepted = applyCostPart(item, part, {
+      previousCode: original?.code, keepAttribute: savedOrSelectedAttributes.has(item), savedMode: savedModes.get(item),
+      confirmReplace: (message) => window.confirm(message), warn: (message) => window.alert(message),
+    });
+    if (accepted) weights.clearMode(item);
+    else if (original) original.restore();
+    else return;
+    const row = input.closest("[data-costing-row]");
+    if (row.nextElementSibling?.classList.contains("costing-detail-row")) row.nextElementSibling.remove();
+    const replacement = renderRow(item, index);
+    row.replaceWith(replacement);
+    scheduleCalculation();
+    const key = accepted ? (item.unit_price === "" ? "unit_price" : "quantity") : input.dataset.itemField;
+    const target = replacement.querySelector(`[data-item-field="${key}"]`);
+    if (key === "unit_price") target.placeholder = "未报价";
+    target.focus();
+    target.select();
+  });
   const renderItems = () => {
+    if (closePartPicker) closePartPicker();
     tbody.replaceChildren(...record.items.map(renderRow));
     if (!record.items.length) {
       const row = element("tr");
@@ -579,7 +621,8 @@ export const initializeCostEditor = (form) => {
     if (!Number.isInteger(index) || !record.items[index] || !ITEM_FIELDS.includes(key)) return;
     const item = record.items[index];
     const previous = item[key];
-    item[key] = target.value;
+    if (key === "mode") changeCostMode(item, target.value);
+    else item[key] = target.value;
     if (key === "product_code" && item.mode === "weight") weights.changed(item);
     if (key === "weight" && item.mode === "weight") weights.manual(item);
     if (key === "mode") {
@@ -661,7 +704,7 @@ export const initializeCostEditor = (form) => {
     }
   });
   tbody.addEventListener("keydown", (event) => {
-    if (!editable || saving || event.key !== "Enter" || event.isComposing || event.keyCode === 229 ||
+    if (event.defaultPrevented || !editable || saving || event.key !== "Enter" || event.isComposing || event.keyCode === 229 ||
         event.altKey || event.ctrlKey || event.metaKey) return;
     const control = event.target;
     const row = control.closest("tr");
@@ -757,11 +800,16 @@ export const initializeCostEditor = (form) => {
     event.preventDefault();
     if (!editable || saving) return;
     const destination = event.submitter?.hasAttribute("data-costing-leave-save") ? leaveTo : null;
+    if (closePartPicker) closePartPicker();
     saving = true; gate.invalidate(); clearTimeout(timer); showError("");
     status.textContent = "正在保存…";
     const controls = [...form.querySelectorAll("input, select, textarea, button")].filter((control) => !control.disabled);
     controls.forEach((control) => { control.disabled = true; });
     try {
+      for (const [index, item] of record.items.entries()) {
+        const problem = partSelectionProblem(item, savedModes.get(item));
+        if (problem) throw new Error(`第 ${index + 1} 项${problem}当前输入已保留。`);
+      }
       const blocked = await weights.settle();
       if (blocked) {
         const index = record.items.indexOf(blocked);

@@ -8,6 +8,21 @@ const isPlateLine = (item) => /主板|副板|加强板|冲压件|冲压片|冲�
 export function createWeightLookup({items, lookup, notify}) {
   const states = new WeakMap();
   const state = (item) => states.get(item);
+  // Typing in the code cell detaches the old source before a candidate is confirmed.
+  const checkpoint = (item) => {
+    const prior = state(item);
+    const keys = ["weight", "weight_source", "weight_choice", "scrap_expected"];
+    const saved = Object.fromEntries(keys.filter(key => key in item).map(key => [key, item[key]]));
+    return () => {
+      for (const key of keys) delete item[key];
+      Object.assign(item, saved);
+      if (!prior) states.delete(item);
+      else if (prior.phase === "loading") {
+        states.set(item, {phase: "edited"});
+        resolve(item);
+      } else states.set(item, prior);
+    };
+  };
   const changed = (item) => {
     if (item.weight_source?.kind === "stamping") item.scrap_expected = true;
     delete item.weight_source;
@@ -110,7 +125,7 @@ export function createWeightLookup({items, lookup, notify}) {
     const knownStamp = item.scrap_expected || item.weight_source?.kind === "stamping" || isPlateLine(item);
     if (knownStamp || codeOf(item)) return resolve(item, true, {kind: "stamping", optional: !knownStamp && !state(item)});
   }));
-  return {state, changed, manual, choose, clearMode, resolve, settle, unresolved, removed, refreshStamps};
+  return {state, checkpoint, changed, manual, choose, clearMode, resolve, settle, unresolved, removed, refreshStamps};
 }
 
 export function weightLookupControls(item, index, controller, editable) {

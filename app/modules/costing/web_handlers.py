@@ -25,7 +25,7 @@ EDIT_FIELDS = {"code", "kind", "name", "brand", "models", "remark", "approved_co
                "scrap_mode", "scrap_unit_price", "scrap_credit_override"}
 ITEM_FIELDS = {"quote_role", "id", "category", "name", "product_code", "material_attribute", "part_code", "supplier", "remark", "mode", "amount", "unit_price",
                "quantity", "weight", "processing_fee", "length", "width", "height", "strap_rate", "review_note", "pair_kind",
-               "peer_product_code", "peer_part_code", "weight_choice", "scrap_expected"}
+               "peer_product_code", "peer_part_code", "weight_choice", "scrap_expected", "selected_part_code"}
 
 
 def _body() -> tuple[dict, dict]:
@@ -38,6 +38,10 @@ def _body() -> tuple[dict, dict]:
             raise CostingValidationError("成本明细格式不正确。", "items")
         data["items"] = [{key: value for key, value in item.items() if key in ITEM_FIELDS}
                          if isinstance(item, dict) else item for item in data["items"]]
+        if request.endpoint not in ("costing.update", "costing.preview") and any(
+            isinstance(item, dict) and "selected_part_code" in item for item in data["items"]
+        ):
+            raise CostingValidationError("只有正式成本单已配对的明细才能联动选件。")
         weights().apply(data["items"])
     return raw, data
 

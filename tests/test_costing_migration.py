@@ -8,6 +8,7 @@ from pathlib import Path
 from flask import Flask
 
 from app.migrations import MIGRATIONS, run_migrations
+from app.modules.costing.parts_service import PartsService
 from app.modules.costing.repository import initialize_costing_database
 from app.modules.costing.schema import COSTING_TABLES, install_schema
 from app.modules.costing.service import CostingService
@@ -89,6 +90,125 @@ class CostingMigrationTest(unittest.TestCase):
             self.assertEqual(connection.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall(), [])
         finally:
             connection.close()
+
+    def test_part_library_upgrade_keeps_existing_cost_snapshots_and_starts_empty(self):
+        with sqlite3.connect(self.path) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("CREATE TABLE schema_migrations(id TEXT PRIMARY KEY)")
+            db.executemany("INSERT INTO schema_migrations VALUES (?)",
+                           [(key,) for key, _ in MIGRATIONS if key < "059_costing_parts"])
+            install_schema(db)
+            db.commit()
+            costs = CostingService(self.path)
+            original = costs.create({"code": "K-OLD", "kind": "arm", "items": [
+                {"name": "螺栓", "product_code": "001", "supplier": "甲", "amount": "3.8"},
+                {"name": "防尘罩", "amount": "2"},
+            ]}, actor="fixture")
+            revisions = costs.revisions(original["id"])
+            run_migrations(db)
+            run_migrations(db)
+            self.assertEqual(costs.get(original["id"]), original)
+            self.assertEqual(costs.revisions(original["id"]), revisions)
+            for table in ("costing_parts", "costing_part_prices", "costing_part_suppliers"):
+                self.assertEqual(db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0)
+            self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+    def test_upgrade_from_059_backfills_categories_and_supplier_links_once_without_repricing(self):
+        db = sqlite3.connect(self.path)
+        self.addCleanup(db.close)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute("CREATE TABLE schema_migrations(id TEXT PRIMARY KEY)")
+        db.executemany("INSERT INTO schema_migrations VALUES (?)",
+                       [(key,) for key, _ in MIGRATIONS if key < "060_costing_part_categories"])
+        dict(MIGRATIONS)["059_costing_parts"](db)
+        db.execute("""
+            INSERT INTO costing_parts(id,code,name,spec,material,finish,weight_g,supplier,version)
+            VALUES (1,'001','六角螺栓','M8×25','8.8级','镀白锌','12.5000','甲厂',4),
+                   (2,'002','防尘罩','','','','','',2),
+                   (3,'003','试制样件','','','','','',7)
+        """)
+        db.execute("""
+            INSERT INTO costing_part_prices(part_id,supplier,unit_price,weight_g,effective_date,created_at,actor)
+            VALUES (1,'甲厂','0.2000','12.0000','2025-01-01','2025-01-01 09:00:00','采购'),
+                   (1,'甲厂','0.2500','12.5000','2025-05-01','2025-05-01 09:00:00','采购'),
+                   (1,'乙厂','0.2300','12.5000','2025-05-02','2025-05-02 09:00:00','采购'),
+                   (1,'甲 厂','0.9000','12.5000','2025-05-03','2025-05-03 09:00:00','采购')
+        """)
+        db.commit()
+        original_prices = """
+            SELECT id, part_id, supplier, unit_price, weight_g, effective_date, created_at, actor
+            FROM costing_part_prices ORDER BY id
+        """
+        prices = db.execute(original_prices).fetchall()
+        run_migrations(db)
+        changes = db.total_changes
+        run_migrations(db)
+        self.assertEqual(db.total_changes, changes)
+        categories = dict(db.execute("SELECT name, normalized FROM costing_part_categories"))
+        self.assertTrue({"紧固件", "橡胶件", "球销", "球壳", "塑料件"}.issubset(categories))
+        self.assertTrue(all(categories.values()))
+        rows = db.execute("SELECT code, category, version FROM costing_parts ORDER BY id")
+        self.assertEqual([tuple(row) for row in rows], [("001", "紧固件", 5), ("002", "橡胶件", 3), ("003", None, 7)])
+        self.assertEqual(db.execute(original_prices).fetchall(), prices)
+        suppliers = dict(db.execute("SELECT name, id FROM costing_part_suppliers"))
+        self.assertEqual(set(suppliers), {"甲厂", "甲 厂", "乙厂"})
+        self.assertEqual(len(set(suppliers.values())), 3)
+        linked = db.execute("SELECT supplier_id FROM costing_parts ORDER BY id")
+        self.assertEqual([row[0] for row in linked], [suppliers["甲厂"], None, None])
+        history = db.execute("SELECT supplier_id FROM costing_part_prices ORDER BY id")
+        self.assertEqual([row[0] for row in history], [suppliers[row["supplier"]] for row in prices])
+        # Equal normalized names may represent separate historical sources.
+        # Preserve each quote series and the original preferred price.
+        part = PartsService(self.path).detail(1)
+        self.assertEqual((part["supplier"], part["unit_price"]), ("甲厂", "0.2500"))
+        self.assertEqual([row["current"] for row in part["prices"]], [True, True, True, False])
+        self.assertEqual([row["quoted_supplier"] for row in part["prices"]], ["甲 厂", "乙厂", "甲厂", "甲厂"])
+        self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+    def test_directory_maintenance_upgrade_from_061_keeps_custom_categories_and_supplier_ids(self):
+        db = sqlite3.connect(self.path)
+        self.addCleanup(db.close)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute("CREATE TABLE schema_migrations(id TEXT PRIMARY KEY)")
+        for key, migration in MIGRATIONS:
+            if key >= "062_costing_part_directory_maintenance":
+                break
+            if key >= "059_costing_parts":
+                migration(db)
+            db.execute("INSERT INTO schema_migrations VALUES (?)", (key,))
+        db.execute("INSERT INTO costing_part_categories(name,normalized) VALUES ('特制件','特制')")
+        db.execute("""
+            INSERT INTO costing_part_suppliers(id,name,normalized,contact,phone,email,version)
+            VALUES (17,'专用五金厂','专用五金厂','陈工','0576-12345678','c@example.com',7)
+        """)
+        db.execute("""
+            INSERT INTO costing_parts(id,code,name,spec,material,finish,weight_g,supplier,version,category,supplier_id)
+            VALUES (11,'C001','球座','','','','12.5000','专用五金厂',4,'特制件',17)
+        """)
+        db.execute("""
+            INSERT INTO costing_part_prices(part_id,supplier,unit_price,weight_g,effective_date,created_at,actor,supplier_id)
+            VALUES (11,'专用五金厂','0.2500','12.5000','2025-03-01','2025-03-02 12:00:00','采购',17)
+        """)
+        db.commit()
+        run_migrations(db)
+        changes = db.total_changes
+        run_migrations(db)
+        self.assertEqual(db.total_changes, changes)
+        service = PartsService(self.path)
+        result = service.listing("", "code", "1", {}, options=False)
+        category, = [entry for entry in result["category_records"] if entry["name"] == "特制件"]
+        self.assertIsInstance(category["id"], int)
+        self.assertEqual((category["version"], category["part_count"]), (1, 1))
+        supplier, = service.suppliers()
+        self.assertEqual((supplier["id"], supplier["name"], supplier["contact"], supplier["phone"], supplier["email"]),
+                         (17, "专用五金厂", "陈工", "0576-12345678", "c@example.com"))
+        self.assertEqual((supplier["version"], supplier["part_count"], supplier["price_count"]), (7, 1, 1))
+        part = service.detail(11)
+        self.assertEqual((part["category"], part["supplier_id"], part["unit_price"]), ("特制件", 17, "0.2500"))
+        self.assertEqual(part["prices"][0]["quoted_supplier"], "专用五金厂")
+        self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
     def test_grade_migration_classifies_all_parts_without_touching_other_data_and_enforces_future_writes(self):
         connection = self.historical_main()

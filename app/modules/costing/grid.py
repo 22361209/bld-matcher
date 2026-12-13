@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
 from .domain import COST_KIND_LABELS, CostingValidationError
 from .formatters import format_cost_money
@@ -97,11 +97,13 @@ def _option_label(field: str, value: str) -> str:
 def column_filter_options(
     records: list[dict], filters: Mapping[str, tuple[str, ...]],
     fields: Sequence[str] = COLUMN_FILTER_FIELDS,
+    *, value_of: Callable[[dict, str], str] = column_value,
+    label_of: Callable[[str, str], str] = _option_label,
 ) -> dict[str, list[dict[str, object]]]:
     # Candidate values honor other columns, while retaining alternatives in their own column.
     counters: dict[str, Counter[str]] = {field: Counter() for field in fields}
     for record in records:
-        values = {field: column_value(record, field) for field in fields}
+        values = {field: value_of(record, field) for field in fields}
         unmatched = {field for field, selected in filters.items() if values[field] not in selected}
         for field, counter in counters.items():
             if not unmatched or unmatched == {field}:
@@ -112,7 +114,7 @@ def column_filter_options(
         for selected in filters.get(field, ()):
             counter.setdefault(selected, 0)
         options[field] = [
-            {"value": value, "label": _option_label(field, value), "count": count}
+            {"value": value, "label": label_of(field, value), "count": count}
             for value, count in sorted(counter.items(), key=lambda item: (-item[1], item[0].casefold()))
         ]
     return options

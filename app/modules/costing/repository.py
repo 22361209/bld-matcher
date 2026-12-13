@@ -73,6 +73,12 @@ class SQLiteCostingRepository:
         row = self.connection.execute("SELECT payload_json FROM costing_records WHERE code=?", (code,)).fetchone()
         return json.loads(row[0]) if row else None
 
+    def selected_part(self, code: str) -> dict | None:
+        # The parts repository shares this transaction and imports our unit of work.
+        from .parts_repository import PartsRepository
+
+        return PartsRepository(self.connection).get_by_code(code)
+
     def count(self, *, q: str, kind: str, status: str) -> int:
         clause, parameters = _filters(q, kind, status)
         return self.connection.execute("SELECT COUNT(*) FROM costing_records" + clause, parameters).fetchone()[0]

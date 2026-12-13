@@ -1,0 +1,21 @@
+.costing-part-options {
+  position: fixed;
+  right: auto;
+  width: min(380px, calc(100vw - 16px));
+  overscroll-behavior: contain;
+  font-size: 13px;
+}
+.costing-part-options .combobox-option {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  overflow-wrap: anywhere;
+  background: var(--linear-surface);
+  color: var(--linear-text);
+}
+.costing-part-options .combobox-option:is(:hover, [aria-selected="true"]) {
+  background: var(--linear-subtle);
+}
+.costing-part-options .combobox-option[aria-selected="true"] {
+  box-shadow: inset 3px 0 var(--linear-accent);
+}

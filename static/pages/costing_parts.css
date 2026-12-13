@@ -1,0 +1,338 @@
+body[data-page="costing.parts"] .workspace-command .search-form {
+  flex-basis: 480px;
+}
+
+.costing-parts-table col {
+  width: 125px;
+}
+
+.costing-parts-table col[data-col="supplier"] {
+  width: 138px;
+}
+
+.costing-parts-table col[data-col="material"],
+.costing-parts-table col[data-col="category"] {
+  width: 132px;
+}
+
+.costing-parts-table col[data-col="unit_price"] {
+  width: 100px;
+}
+
+.costing-parts-table col[data-col="kg_price"] {
+  width: 102px;
+}
+
+.costing-parts-table .link-button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.costing-parts-table .empty-state {
+  padding: 30px 12px;
+  color: var(--linear-muted);
+}
+
+.costing-parts-dialog {
+  width: min(870px, calc(100vw - 24px));
+  max-width: none;
+  max-height: calc(100dvh - 28px);
+  padding: 18px 22px;
+  overscroll-behavior: contain;
+}
+
+.costing-parts-dialog .dialog-header {
+  margin-bottom: 14px;
+}
+
+.costing-parts-dialog h2,
+.costing-parts-dialog h3 {
+  margin: 0;
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+
+.costing-parts-dialog h3 {
+  margin-bottom: 10px;
+  font-size: 14px;
+}
+
+.costing-parts-dialog .sheet-fields {
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+
+.costing-parts-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px 20px;
+}
+
+.costing-parts-dialog label {
+  gap: 4px;
+}
+
+.costing-parts-dialog .combobox-option {
+  display: block;
+  font-size: 14px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.costing-parts-dialog .combobox-option-detail {
+  margin-left: 8px;
+}
+
+.costing-parts-dialog .combobox-option.active {
+  box-shadow: inset 3px 0 var(--linear-accent);
+}
+
+.costing-parts-dialog :is(input, select):is(:disabled, [readonly]) {
+  background: var(--linear-subtle);
+  opacity: 1;
+}
+
+.costing-parts-dialog [aria-invalid] {
+  outline: 1px solid var(--linear-danger);
+}
+
+.costing-parts-dialog .costing-parts-preferred {
+  display: flex;
+  align-items: flex-end;
+  gap: 14px;
+  margin: 16px 0;
+}
+
+.costing-parts-preferred .linear-button {
+  flex: 0 0 auto;
+}
+
+.costing-parts-preferred .costing-part-supplier {
+  flex: 1;
+}
+
+.costing-parts-quote-company {
+  position: relative;
+  min-width: 0;
+}
+
+.costing-parts-quote-company .link-button {
+  position: absolute;
+  top: 0;
+  right: 0;
+  font-size: 12px;
+}
+
+.costing-parts-suppliers .data-table-scroll {
+  max-height: min(52vh, 510px);
+  overscroll-behavior: contain;
+}
+
+.costing-parts-suppliers .data-table {
+  min-width: 665px;
+}
+
+.costing-parts-suppliers th:first-child {
+  width: 34%;
+}
+
+.costing-parts-suppliers th:nth-child(2) {
+  width: 16%;
+}
+
+.costing-parts-suppliers .link-button,
+.costing-parts-category-list .link-button {
+  max-width: 100%;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.costing-suppliers-toolbar input {
+  flex: 1;
+  min-width: 100px;
+  height: 34px;
+  font-size: 14px;
+}
+
+.costing-parts-suppliers p.muted-text,
+.costing-parts-categories p.muted-text {
+  margin: 10px 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.costing-parts-dialog td small.muted-text {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.costing-parts-suppliers .costing-supplier-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 20px;
+}
+
+.costing-parts-dialog .costing-parts-price {
+  padding: 12px;
+  margin-bottom: 16px;
+  border: 1px solid var(--linear-line);
+  border-radius: 4px;
+  background: var(--linear-accent-soft);
+}
+
+.costing-parts-preview {
+  grid-column: 2 / -1;
+  align-self: center;
+  justify-self: end;
+  color: var(--linear-accent);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.costing-parts-history {
+  margin-top: 20px;
+}
+
+.costing-parts-history .muted-text {
+  font-size: 13px;
+}
+
+.costing-parts-history .data-table-scroll {
+  max-height: min(32vh, 300px);
+  overscroll-behavior: contain;
+}
+
+.costing-parts-history .data-table {
+  min-width: 750px;
+}
+
+.costing-parts-history th:first-child {
+  width: 21%;
+}
+
+.costing-parts-history th:nth-child(6) {
+  width: 9%;
+}
+
+.costing-parts-dialog .form-actions {
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+
+.costing-directory-delete {
+  order: -1;
+  margin-right: auto;
+}
+
+.costing-directory-delete:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.costing-parts-dialog .message {
+  margin: 12px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.costing-parts-categories {
+  width: min(560px, calc(100vw - 24px));
+}
+
+.costing-parts-category-list {
+  margin: 10px 0 18px;
+  border: 1px solid var(--linear-line);
+  border-radius: 4px;
+  max-height: 32vh;
+  overflow-y: auto;
+}
+
+.costing-parts-category-list table {
+  width: 100%;
+  table-layout: fixed;
+  border-spacing: 0;
+  font-size: 13px;
+  text-align: left;
+}
+
+.costing-parts-category-list :is(th, td) {
+  padding: 8px 10px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.costing-parts-category-list thead th {
+  position: sticky;
+  top: 0;
+  background: var(--linear-subtle);
+}
+
+.costing-parts-category-list th:first-child {
+  width: 30%;
+}
+
+.costing-parts-category-list th:last-child {
+  width: 68px;
+}
+
+.costing-parts-category-list th[scope="row"] {
+  position: static;
+  background: var(--linear-surface);
+}
+
+.costing-parts-category-list tbody :is(th, td) {
+  border-top: 1px solid var(--linear-line);
+}
+
+.costing-parts-category-list td {
+  color: var(--linear-muted);
+}
+
+.costing-parts-dialog .message ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+@media (max-width: 760px) {
+  body[data-page="costing.parts"] .search-form h2 {
+    flex: 0 0 100%;
+  }
+
+  body[data-page="costing.parts"] .search-form label {
+    flex: 1;
+  }
+
+  .costing-parts-dialog {
+    padding: 12px;
+  }
+
+  .costing-parts-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .costing-parts-suppliers .costing-supplier-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .costing-parts-quote-company,
+  .costing-parts-price label:first-child,
+  .costing-parts-price .check,
+  .costing-parts-preview {
+    grid-column: 1 / -1;
+  }
+
+  .costing-parts-preview {
+    justify-self: start;
+  }
+
+  .costing-parts-history .data-table-scroll {
+    max-height: 180px;
+  }
+}

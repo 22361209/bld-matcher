@@ -323,6 +323,69 @@
       "rule": "/costs/pairs/<record_id>"
     },
     {
+      "endpoint": "costing_parts.index",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/costs/parts"
+    },
+    {
+      "endpoint": "costing_parts.save",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/costs/parts"
+    },
+    {
+      "endpoint": "costing_parts.detail",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/costs/parts/<int:part_id>"
+    },
+    {
+      "endpoint": "costing_parts.create_category",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/costs/parts/categories"
+    },
+    {
+      "endpoint": "costing_parts.delete_category",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/costs/parts/categories/delete"
+    },
+    {
+      "endpoint": "costing_parts.lookup",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/costs/parts/lookup"
+    },
+    {
+      "endpoint": "costing_parts.suppliers",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/costs/parts/suppliers"
+    },
+    {
+      "endpoint": "costing_parts.save_supplier",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/costs/parts/suppliers"
+    },
+    {
+      "endpoint": "costing_parts.delete_supplier",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/costs/parts/suppliers/delete"
+    },
+    {
       "endpoint": "costing.preview",
       "methods": [
         "POST"

@@ -620,6 +620,10 @@ class TestWebMaterialsAndOperations(WebAppTestBase):
                 "056_catalog_price_permissions",
                 "057_user_session_version",
                 "058_development_branch_owners",
+                "059_costing_parts",
+                "060_costing_part_categories",
+                "061_costing_part_suppliers",
+                "062_costing_part_directory_maintenance",
             ],
         )
 

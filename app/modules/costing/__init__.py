@@ -11,6 +11,7 @@ def register(app) -> None:
     from .historical_scrap_service import HistoricalScrapService
     from .import_web import costing_import
     from .material_price_web import material_prices
+    from .parts_web import parts
     from .web import costing
     from .web_support import template_context
     from .weight_lookup import CostWeightLookup
@@ -26,3 +27,4 @@ def register(app) -> None:
     app.register_blueprint(costing)
     app.register_blueprint(costing_import)
     app.register_blueprint(material_prices)
+    app.register_blueprint(parts)

@@ -37,6 +37,9 @@
     <tbody>
       <tr><th scope="row">直接金额</th><td>按填写的每件金额计入。</td></tr>
       <tr><th scope="row">按件计算</th><td>零件单价 × 每件用量。</td></tr>
+      {% if not costing_trial_mode and can('view_cost_details') %}
+      <tr><th scope="row"><a href="{{ url_for('costing_parts.index') }}">零件资料</a></th><td>在明细中选择零件，带入首选供应商和当前单价。可手填无编码暂估件，调价不改旧单。资料中的元/kg 按单价 × 1000 ÷ 单重（克）折算，仅用于比价。</td></tr>
+      {% endif %}
       <tr><th scope="row">按重量计算</th><td>（单价 × 单件重量 + 单件加工费）× 每件用量。重量按 kg，加工费留空按 0.00，用量留空按 1.00。</td></tr>
       <tr><th scope="row">按重量运费</th><td>运费单价（元/kg）× 重量（kg）。</td></tr>
       <tr><th scope="row">包装分摊</th><td>（纸箱单价 + 每箱打包带费用）÷ 每箱装箱数。打包带费用 = 用带长度（米）× 每米单价。箱尺寸按厘米输入，用带长度 = [4.00 ×（长 + 高）+ 4.00 ×（宽 + 高）+ 2.00 ×（长 + 宽）] ÷ 100.00。</td></tr>
