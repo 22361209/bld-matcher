@@ -55,7 +55,9 @@ def _slot(row: sqlite3.Row, files: Iterable[CustomerDrawingFile] = ()) -> Custom
     )
 
 
-def _product(row: sqlite3.Row, drawings: Iterable[CustomerDrawingSlot] = ()) -> CustomerProduct:
+def _product(
+    row: sqlite3.Row, drawings: Iterable[CustomerDrawingSlot] = (), links: Iterable[tuple[int, int, int]] = (),
+) -> CustomerProduct:
     return CustomerProduct(
         id=int(row["id"]),
         customer_id=int(row["customer_id"]),
@@ -68,6 +70,7 @@ def _product(row: sqlite3.Row, drawings: Iterable[CustomerDrawingSlot] = ()) -> 
         created_at=str(row["created_at"]),
         updated_at=str(row["updated_at"]),
         drawings=tuple(drawings),
+        quote_links=tuple(links),
     )
 
 
@@ -130,7 +133,18 @@ class SQLiteCustomerProductRepository:
         slots_by_product: dict[int, list[CustomerDrawingSlot]] = {product_id: [] for product_id in product_ids}
         for slot in slots:
             slots_by_product[slot.customer_product_id].append(slot)
-        return [_product(row, slots_by_product[int(row["id"])]) for row in rows]
+        links: dict[int, list[tuple[int, int, int]]] = {}
+        if slots:
+            for product_id, link_id, quote_id, file_id in self.connection.execute(
+                f"""SELECT g.customer_product_id, l.id, l.quote_record_id, f.id
+                    FROM customer_drawing_groups g
+                    JOIN customer_drawing_files f ON f.group_id = g.id
+                    JOIN quote_record_drawings l ON l.drawing_file_id = f.id
+                    WHERE g.customer_product_id IN ({placeholders}) ORDER BY l.id""",
+                product_ids,
+            ):
+                links.setdefault(product_id, []).append((link_id, quote_id, file_id))
+        return [_product(row, slots_by_product[row["id"]], links.get(row["id"], ())) for row in rows]
 
     def _attach_files(self, rows: Sequence[sqlite3.Row]) -> list[CustomerDrawingSlot]:
         if not rows:

@@ -28,6 +28,22 @@ class TestMaterialCopy(WebAppTestBase):
         self.assertEqual(current["B2"], previous_sync)
         self.assertEqual(len(set(current.values())), 3)
 
+    def test_edit_form_shows_actual_thickness_and_changes_it_only_when_requested(self):
+        self.login()
+        fields = dict(model="W-PRECISION", code="P-PRECISION", part="副板", pieces="1", active="1", spec_text="1.238×100×100")
+        self.client.post("/materials/items/save", data=fields)
+        with self.web.connect(self.web.DB_PATH) as conn:
+            row = conn.execute("SELECT * FROM material_items WHERE code='P-PRECISION'").fetchone()
+            self.assertEqual(row["spec_text"], "1.24×100×100")
+        edit_url = f"/materials/items/{row['id']}/edit"
+        self.assertIn('name="spec_text" value="1.238×100×100"', self.client.get(edit_url).get_data(as_text=True))
+        for expected in (1.238, 1.24):
+            form = dict(fields, id=row["id"], revision=self.edit_revision(edit_url), car="新车型", spec_text=f"{expected}×100×100")
+            self.assertEqual(self.client.post("/materials/items/save", data=form).status_code, 302)
+            with self.web.connect(self.web.DB_PATH) as conn:
+                saved = conn.execute("SELECT * FROM material_items WHERE id=?", (row["id"],)).fetchone()
+                self.assertEqual((saved["car"], saved["thickness"]), ("新车型", expected))
+
     def test_copy_keeps_actual_cutting_dimensions_and_creates_an_independent_part(self):
         self.login()
         source = {"model": "COPY-MODEL", "code": "COPY-A", "part": "副板", "category": "冲压",

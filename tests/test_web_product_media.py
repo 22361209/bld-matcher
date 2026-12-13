@@ -169,6 +169,7 @@ class TestWebProductMedia(WebAppTestBase):
             "/products/save",
             data={
                 "copy_source_product_id": str(product["id"]),
+                "copy_source_revision": self.edit_revision(f"/products/{product['id']}/edit"),
                 "bld_no": "K-DRAW-COPY-001",
                 "series": "TEST",
                 "item": "DRAWING PART",
@@ -203,7 +204,9 @@ class TestWebProductMedia(WebAppTestBase):
 
         duplicate_copy = self.client.post(
             "/products/save",
-            data={"copy_source_product_id": str(product["id"]), "bld_no": "K-DRAW-COPY-001", "active": "1"},
+            data={"copy_source_product_id": str(product["id"]),
+                  "copy_source_revision": self.edit_revision(f"/products/{product['id']}/edit"),
+                  "bld_no": "K-DRAW-COPY-001", "active": "1"},
             follow_redirects=False,
         )
         self.assertEqual(duplicate_copy.status_code, 302)
@@ -472,6 +475,7 @@ class TestWebProductMedia(WebAppTestBase):
                 "/products/save",
                 data={
                     "copy_source_product_id": str(source["id"]),
+                    "copy_source_revision": self.edit_revision(f"/products/{source['id']}/edit"),
                     "bld_no": "K-DRAW-ROLLBACK-COPY",
                     "series": "TEST",
                     "item": "ROLLBACK PART",
@@ -528,6 +532,7 @@ class TestWebProductMedia(WebAppTestBase):
             "/products/save",
             data={
                 "copy_source_product_id": str(image_source["id"]),
+                "copy_source_revision": self.edit_revision(f"/products/{image_source['id']}/edit"),
                 "bld_no": "K-DRAW-MISSING-IMAGE-COPY",
                 "active": "1",
             },
@@ -563,6 +568,7 @@ class TestWebProductMedia(WebAppTestBase):
             "/products/save",
             data={
                 "copy_source_product_id": str(drawing_source["id"]),
+                "copy_source_revision": self.edit_revision(f"/products/{drawing_source['id']}/edit"),
                 "bld_no": "K-DRAW-MISSING-PDF-COPY",
                 "active": "1",
             },

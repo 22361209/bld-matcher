@@ -65,6 +65,23 @@ class MaterialSheetTest(unittest.TestCase):
             self.assertEqual(detail["K2"].number_format, "0.0000")
             self.assertEqual(detail["L2"].number_format, "0.00")
 
+    def test_plan_preserves_displayed_models_and_detects_duplicate_header_groups(self):
+        with closing(Workbook()) as book:
+            sheet = book.active
+            sheet.append(["型号", "计划数/只"])
+            sheet.append([123, 100])
+            sheet["A2"].number_format = "00000"
+            sheet.append(["123", 100])
+            book.save(self.plan)
+            _, rows = sheets.read_plan(self.plan)
+            self.assertEqual([r["model"] for r in rows], ["00123", "123"])
+            sheet["C1"], sheet["D1"] = "型号", "计划数/只"
+            for model, qty in ((None, None), ("123", 100)):
+                sheet["C2"], sheet["D2"] = model, qty
+                book.save(self.plan)
+                with self.assertRaisesRegex(ValueError, "C1.*重复"):
+                    sheets.read_plan(self.plan)
+
     def test_plan_without_an_active_data_sheet_is_rejected(self):
         with closing(Workbook()) as book:
             sheet = book.worksheets[0]

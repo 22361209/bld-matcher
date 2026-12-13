@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import json
+import re
 import sqlite3
+from html import unescape
 from datetime import datetime, timedelta
 from unittest.mock import patch
 
@@ -163,6 +166,94 @@ class CustomerWriteIntegrityTest(WebAppTestBase):
             archived = service.get(cid, group.id)
             self.assertTrue(archived.archived)
             self.assertEqual(archived.files, current.files)
+
+    def test_manual_drawing_upload_checks_open_dialog_even_after_rename(self):
+        product = self.add_product("K5888")
+        url = self.drawing_url(product)
+        def upload(name, version):
+            return self.client.post(url + "/versions", data={"version": version, "files": drawing(name)},
+                                    headers=self.headers)
+
+        self.assertEqual(upload("v1", product.edit_version).status_code, 200)
+        old = self.client.get(url + "/versions.json").get_json()["version"]
+        self.products.rename_bld_no("K5888", "K5999", actor="007", backup_path=self.root / "backup" / "rename.db")
+        self.assertEqual(upload("K5888", old).status_code, 409)
+        new = self.client.get(url + "/versions.json").get_json()["version"]
+        self.assertEqual(upload("K5999", new).status_code, 200)
+        for revision in ("", old, new):
+            self.assertEqual(upload("stale", revision).status_code, 409)
+        state = self.client.get(url + "/versions.json").get_json()
+        self.assertEqual(state["bld_no"], "K5999")
+        self.assertEqual([v["original_name"] for v in state["versions"]], ["K5999.pdf", "v1.pdf"])
+
+    def test_document_version_uses_original_metadata_and_file_revision(self):
+        from app.modules.customer_documents.factory import get_customer_document_service
+
+        service = get_customer_document_service()
+        cid = self.customer.id
+        fields = {"title": "标贴A", "category": "label"}
+        group = service.create(cid, fields, files=(drawing("v1"),), actor="007")
+        url = f"/customers/{cid}/documents/{group.id}/versions"
+        html = self.client.get(f"/customers/{cid}?view=documents").get_data(as_text=True)
+        form = html.split('class="customer-document-version-form"')[1].split("</form>")[0]
+        self.assertIn(f'name="version" value="{group.edit_version}"', form)
+        changed = service.update(cid, group.id, {**fields, "title": "标贴B"}, actor="007",
+                                 expected_version=group.edit_version)
+        def upload(version):
+            return self.client.post(url, data={"files": drawing("v2"), "version": version}, headers=self.headers)
+        for revision in ("", group.edit_version):
+            self.assertEqual(upload(revision).status_code, 409)
+        self.assertEqual(upload(changed.edit_version).status_code, 200)
+        self.assertEqual(upload(changed.edit_version).status_code, 409)
+        current = service.get(cid, group.id)
+        self.assertEqual((current.title, current.current_version, len(current.files)), ("标贴B", 2, 2))
+
+    def test_add_replace_and_remove_quote_links_invalidate_both_delete_confirmations(self):
+        product = self.add_product("K7999")
+        cid = self.customer.id
+        quote = self.quotes.latest(customer_name=self.customer.name, bld_no="K7999")
+        for name in ("v1", "v2"):
+            product = self.customer_products.upload_version(cid, product.id, "customer", [drawing(name)], actor="007")
+        first, second = product.slot("customer").files
+        product_url = f"/customers/{cid}/products/{product.id}/delete"
+        quote_url = f"/quotes/{quote.id}/delete"
+
+        def snapshots():
+            html = self.client.get(f"/customers/{cid}?view=products").get_data(as_text=True)
+            form = html.split(f'action="{product_url}"')[1].split("</form>")[0]
+            token = re.search(r'name="version" value="([^"]+)"', form).group(1)
+            page = self.client.get("/quotes?bld_no=K7999").get_data(as_text=True)
+            payloads = [json.loads(unescape(raw)) for raw in re.findall(r"data-quote-edit-record='([^']*)'", page)]
+            record = next(item for item in payloads if item["id"] == quote.id)
+            return [(product_url, {"version": token}), (quote_url, {
+                "version": record["version"], "drawing_version": record.get("drawing_version", ""),
+            })]
+
+        def reject_both(old):
+            for url, data in old:
+                self.assertEqual(self.client.post(url, data=data, headers=self.headers).status_code, 409, url)
+            self.assertEqual(self.customer_products.get(cid, product.id).edit_version, product.edit_version)
+            self.assertEqual(self.quotes.get_record(quote.id).version, quote.version)
+            self.assertTrue(self.customer_products.file_payload(cid, first.id, actor="007").path.is_file())
+
+        def unlink():
+            link = self.quotes.drawing_links_by_quote_no(quote.quote_no)[quote.id][0].link
+            self.quotes.unlink_drawing(quote.id, link.id, actor="007")
+
+        original = snapshots()
+        self.quotes.link_drawing(quote.id, first.id, actor="007")
+        reject_both(original)
+        linked = snapshots()
+        unlink()
+        reject_both(linked)
+        self.quotes.link_drawing(quote.id, second.id, actor="007")
+        reject_both(linked)
+        (_, product_fields), (_, quote_fields) = snapshots()
+        self.assertEqual(self.client.post(quote_url, data=quote_fields, headers=self.headers).status_code, 200)
+        self.assertEqual(self.client.post(product_url, data=product_fields, headers=self.headers).status_code, 409)
+        current = self.customer_products.get(cid, product.id)
+        self.assertEqual(self.client.post(product_url, data={"version": current.delete_version},
+                                          headers=self.headers).status_code, 200)
 
     def test_drawing_detail_and_list_use_a_bounded_number_of_connections(self):
         product = self.add_product("K7800")

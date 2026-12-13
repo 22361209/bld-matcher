@@ -115,16 +115,9 @@ def _is_cover_title(value: object) -> bool:
 
 
 def _find_inquiry_columns(sheet) -> tuple[int, dict[str, int]]:
-    aliases = {_norm_header(alias): key for key, names in INQUIRY_HEADERS.items() for alias in names}
-    for row_index in range(min(sheet.nrows, 20)):
-        columns: dict[str, int] = {}
-        for col_index in range(sheet.row_len(row_index)):
-            key = aliases.get(_norm_header(sheet.cell_value(row_index, col_index)))
-            if key:
-                columns[key] = col_index
-        if "oe" in columns:
-            return row_index, columns
-    raise ValueError("询价表没有找到可识别表头，需要包含 OE号。")
+    rows = [sheet.row_values(index) for index in range(min(sheet.nrows, 20))]
+    row, columns = _find_xlsx_inquiry_columns_from_rows(rows)
+    return row - 1, {key: col - 1 for key, col in columns.items()}
 
 
 def _column_label(index: int) -> str:
@@ -138,10 +131,6 @@ def _column_label(index: int) -> str:
 
 def has_source_value(value: object) -> bool:
     return value is not None and (not isinstance(value, str) or bool(value.strip()))
-
-
-def _norm_openpyxl_cell(value: object) -> str:
-    return str(value or "").strip().upper().replace(" ", "")
 
 
 def _manual_match_columns(match_column: object) -> list[int]:
@@ -172,11 +161,8 @@ def _combined_match_text(match_values: list[tuple[str, object]]) -> str:
     return "\n".join(str(value).strip() for _, value in match_values if value is not None and str(value).strip())
 
 
-def _selected_match_row_is_header(match_values: list[tuple[str, object]]) -> bool:
-    values = [value for _, value in match_values if value is not None and str(value).strip()]
-    if not values:
-        return False
-    return all(_is_manual_header_label(value) for value in values)
+def header_signature(values: Iterable[object]) -> dict[int, str]:
+    return {i: _norm_header(value) for i, value in enumerate(values) if has_source_value(value)}
 
 
 def _xls_match_values(
@@ -234,6 +220,10 @@ def cached_xlsx_rows(
                             f"工作表「{sheet.title}」的 {cell.coordinate} 公式没有可用的计算结果。"
                             "请用 Excel 重新计算并保存文件后再上传。",
                         )
+                    if cell.data_type == "e":
+                        raise InquiryValidationError(
+                            "inquiry.cell_error", f"工作表「{sheet.title}」的 {cell.coordinate} 包含 Excel 错误值，请核对。",
+                        )
             values = [cell.value for cell in row]
             for column in identifiers or ():
                 if column > len(row):
@@ -275,10 +265,18 @@ def _find_xlsx_inquiry_columns_from_rows(rows: Sequence[Sequence]) -> tuple[int,
     aliases = {_norm_header(alias): key for key, names in INQUIRY_HEADERS.items() for alias in names}
     for row_index, row in enumerate(rows[:20], start=1):
         columns: dict[str, int] = {}
+        duplicates = []
         for col_index, value in enumerate(row, start=1):
-            key = aliases.get(_norm_openpyxl_cell(value))
+            key = aliases.get(_norm_header(value))
             if key:
+                if key in columns:
+                    duplicates.extend([_column_label(columns[key] - 1), _column_label(col_index - 1)])
                 columns[key] = col_index
         if "oe" in columns:
+            if duplicates:
+                raise InquiryValidationError(
+                    "inquiry.duplicate_columns",
+                    f"第 {row_index} 行表头重复（{'、'.join(dict.fromkeys(duplicates))} 列），请指定匹配列 match_column。",
+                )
             return row_index, columns
     raise ValueError("询价表没有找到可识别表头，需要包含 OE号。")

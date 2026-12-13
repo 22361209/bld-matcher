@@ -205,12 +205,19 @@ class CustomerProduct:
     updated_at: str
     drawings: tuple[CustomerDrawingSlot, ...] = ()
     catalog: CatalogProductInfo | None = None
+    quote_links: tuple[tuple[int, int, int], ...] = ()
 
     @property
     def edit_version(self) -> str:
-        # Deleting the product also deletes its attached drawing versions.
         state = asdict(replace(self, catalog=None))
+        state.pop("quote_links")
         return hashlib.sha256(json.dumps(state, sort_keys=True).encode()).hexdigest()
+
+    @property
+    def delete_version(self) -> str:
+        if not self.quote_links:
+            return self.edit_version
+        return hashlib.sha256(json.dumps((self.edit_version, self.quote_links)).encode()).hexdigest()
 
     def require_version(self, expected: str | None) -> None:
         if expected is not None and expected != self.edit_version:

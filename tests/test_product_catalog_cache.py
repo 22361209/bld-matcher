@@ -19,9 +19,9 @@ class _Repository:
     def catalog_version(self) -> tuple[object, ...]:
         return self.version
 
-    def catalog_snapshot(self) -> tuple[tuple[object, ...], list[dict], dict[str, str]]:
+    def catalog_snapshot(self) -> tuple[tuple[object, ...], list[dict], dict[str, str], set[str]]:
         self.snapshots += 1
-        return self.version, [{"BLD NO.": "K-CACHE", "OE NO.1": "CACHE-OE"}], {}
+        return self.version, [{"BLD NO.": "K-CACHE", "OE NO.1": "CACHE-OE"}], {}, set()
 
 
 class _UnitOfWork:

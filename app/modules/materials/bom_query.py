@@ -8,8 +8,8 @@ from math import ceil
 
 from app.modules.tubes.bom_catalog import bom_tube_codes, unavailable_tube
 
-from .bom_common import TUBE_KINDS, assembly_revision, exact_spec
-from .bom_pending import pending_label, pending_rows, pending_warning
+from .bom_common import TUBE_KINDS, assembly_revision, exact_spec, positive
+from .bom_pending import merge_revision, pending_label, pending_rows, pending_warning
 from .bom_store import ASSEMBLY, KINDS, PLATE, STAMP
 from .domain import material_grade_for_code
 from .specification import _parse_material_spec_query
@@ -32,9 +32,13 @@ class MaterialBOM:
         self.children = defaultdict(list)
         self.parents = defaultdict(list)
         self.legacy = pending_rows(conn)
-        duplicates = Counter((r["model"], r["code"]) for r in self.legacy)
-        for r in self.legacy:
-            r["duplicate_count"] = duplicates[r["model"], r["code"]]
+        groups = defaultdict(list)
+        for row in self.legacy:
+            groups[row["model"], row["code"]].append(row)
+        for group in groups.values():
+            revision = merge_revision(group) if len(group) > 1 else ""
+            for row in group:
+                row.update(duplicate_count=len(group), merge_revision=revision)
         self.source_aliases = defaultdict(list)
         for r in conn.execute("SELECT origin,relation FROM bom_source_aliases"):
             self.source_aliases[r["relation"]].append(r["origin"])
@@ -270,6 +274,9 @@ class MaterialBOM:
             conflicts = [r for r in pending if (r["code"] or "").casefold() in active]
             if conflicts:
                 raise ValueError("正式关系与历史明细重复：" + pending_warning(conflicts))
+            for row in pending:
+                for field, label in (("thickness", "厚度"), ("width", "宽度"), ("length", "长度"), ("pieces", "下料只数")):
+                    positive(row[field], f"{pending_label(row)} {label}")
             rows = [dict(r, assembly_qty=factor, component_kind=STAMP, pending_source=pending_label(r),
                          blank_spec=exact_spec(r)) for r in pending]
             for link in self.children[code]:

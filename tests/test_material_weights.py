@@ -52,9 +52,25 @@ class MaterialWeightsTest(unittest.TestCase):
         valid = upsert_material_item(self.conn, self.row)
         missing = upsert_material_item(self.conn, self.row)
         self.conn.execute("UPDATE material_items SET sync_id = '' WHERE id = ?", (missing,))
-        upsert_material_item(self.conn, self.row | {"spec_text": "0×357×1260"})
+        invalid = upsert_material_item(self.conn, self.row)
+        self.conn.execute("UPDATE material_items SET thickness=0, spec_text='0×357×1260' WHERE id=?", (invalid,))
         self.assertEqual([row["sync_id"] for row in self.repo.costing_candidates("KA8057")],
                          [get_material_item(self.conn, valid)["sync_id"]])
+
+    def test_material_dimensions_and_pieces_must_be_finite_and_positive(self):
+        for spec in ("0×100×100", "2×-100×100", "-2×100×100", "2--100-100", "2 -100 100", "NaN×10×1", "2×inf×1"):
+            with self.subTest(spec=spec), self.assertRaises(ValueError):
+                upsert_material_item(self.conn, self.row | {"spec_text": spec})
+        for count in ("NaN", "inf", "0", "-1"):
+            with self.subTest(count=count), self.assertRaises(ValueError):
+                upsert_material_item(self.conn, self.row | {"pieces": count})
+        item = upsert_material_item(self.conn, self.row | {"spec_text": "1.238-100-100"})
+        self.assertEqual(get_material_item(self.conn, item)["thickness"], 1.238)
+        old = dict(get_material_item(self.conn, item))
+        upsert_material_item(self.conn, old | {"car": "A"})
+        self.assertEqual(get_material_item(self.conn, item)["thickness"], 1.238)
+        upsert_material_item(self.conn, old | {"spec_text": "1.3×100×100"})
+        self.assertEqual(get_material_item(self.conn, item)["thickness"], 1.3)
 
     def workbook(self, width, extra_headers=(), extra_values=(), *, code="KA8057", model="8057"):
         book = Workbook()

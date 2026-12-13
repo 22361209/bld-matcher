@@ -8,7 +8,7 @@ from pathlib import Path, PurePosixPath
 from typing import TypedDict
 
 from app.config import PRODUCT_IMAGE_DATA_PREFIX
-from app.platform.clock import now_text
+from app.platform.record_revision import revision_time
 from app.product_image_processing import (
     PRODUCT_IMAGE_OUTPUT_SUFFIX,
     atomic_write_bytes,
@@ -273,6 +273,7 @@ def apply_product_images(
     image_dir: Path,
     backup_root: Path,
     changes: list[MediaChange],
+    previous_revisions: dict[str, str],
 ) -> int:
     entries = product_image_entries(manifest)
     if not entries:
@@ -317,6 +318,8 @@ def apply_product_images(
         plans_by_file.setdefault(plan.file_name, []).append(plan)
 
     changed_targets: set[Path] = set()
+    codes = {code for code, _ in target_names.values()}
+    revisions = {code: revision_time(previous_revisions.get(code, "")) for code in codes}
     old_names = {plan.old_name for plans in plans_by_file.values() for plan in plans if plan.old_name}
     with tarfile.open(package_path, "r:gz") as archive:
         for file_name, plans in sorted(plans_by_file.items()):
@@ -346,7 +349,7 @@ def apply_product_images(
                     f"UPDATE products SET {plan.field} = ?, updated_at = ? WHERE id = ?",
                     (
                         f"{PRODUCT_IMAGE_DATA_PREFIX}{plan.destination_name}",
-                        now_text(),
+                        revisions[plan.bld_no],
                         plan.product_id,
                     ),
                 )

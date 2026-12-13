@@ -81,11 +81,22 @@ def register(app) -> None:
                 group_id,
                 _uploads(),
                 actor=actor_name(),
+                expected_version=request.form.get("version", ""),
             )
+        except CustomerDocumentValidationError as exc:
+            if wants_json_response():
+                status = 409 if exc.code == "customer_document.version_conflict" else 400
+                return jsonify({"ok": False, "error": exc.message}), status
+            _failed("上传客户资料新版本", customer_id, exc)
         except Exception as exc:
+            if wants_json_response():
+                logger.exception("Customer document upload failed", extra={"customer_id": customer_id})
+                return jsonify({"ok": False, "error": "上传客户资料失败，请稍后重试。"}), 500
             _failed("上传客户资料新版本", customer_id, exc)
         else:
             flash("客户资料新版本已保存，旧版本继续保留。", "success")
+            if wants_json_response():
+                return jsonify({"ok": True})
         return redirect(_documents_url(customer_id))
 
     @app.post("/customers/<int:customer_id>/documents/<int:group_id>/archive")

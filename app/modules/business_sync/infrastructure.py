@@ -150,8 +150,9 @@ class BusinessSyncRepository:
         connection: sqlite3.Connection,
         payload: dict[str, list[dict[str, object]]],
         mappings: dict[str, str | None],
+        customer_ids: dict[str, str],
     ) -> None:
-        resolve_quote_customers(connection, payload, mappings)
+        resolve_quote_customers(connection, payload, mappings, customer_ids)
 
     def apply(
         self,
@@ -228,11 +229,12 @@ class BusinessSyncRepository:
         manifest: dict[str, object],
         backup_root: Path,
         changes: list[tuple[Path, Path | None]],
+        previous_revisions: dict[str, str],
     ) -> int:
         image_dir = self.media_dirs["product_images"]
         if image_dir is None:
             raise ValueError("当前系统未配置产品图片目录。")
-        count = apply_product_images(connection, package_path, manifest, image_dir, backup_root, changes)
+        count = apply_product_images(connection, package_path, manifest, image_dir, backup_root, changes, previous_revisions)
         clear_product_image_caches()
         return count
 

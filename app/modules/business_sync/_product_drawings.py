@@ -40,10 +40,8 @@ def product_drawing_sources(
         if (stored.parent in (Path("drawings/pdf"), Path("drawings")) and stored.suffix.lower() == ".pdf"
                 and (root / stored.relative_to("drawings")).is_file()):
             source = root / stored.relative_to("drawings")
-        elif not source.is_file():
-            # Early packages kept active PDFs directly under drawings/.
-            relative = Path(name)
-            source = root / relative
+        # As in product_drawing_path(), only pdf/ has an implicit fallback.
+        # A root PDF can belong to a former product that used the same code.
         if not source.is_file():
             continue
         if any(owners.get(media_name_key(candidate), set()) != {code} for candidate in (name, source.name)):
@@ -154,8 +152,8 @@ def deletion_paths(connection: sqlite3.Connection, codes: set[str]) -> set[Path]
             continue
         paths.add(Path("pdf") / drawing_storage_name(code))
         stored = Path(reference or "")
-        if stored.parent == Path("drawings/pdf") and stored.suffix.lower() == ".pdf":
-            paths.add(Path("pdf") / stored.name)
+        if stored.parent in (Path("drawings/pdf"), Path("drawings")) and stored.suffix.lower() == ".pdf":
+            paths.add(stored.relative_to("drawings"))
     return paths
 
 

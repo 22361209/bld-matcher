@@ -207,7 +207,8 @@ class SharedMaterialBOMTests(unittest.TestCase):
         self.create("W", "焊接件", "焊接件")
         self.create("AX", "轴", "轴类", parent="W")
         for code, include in (("W2", "1"), ("W3", "")):
-            update_bom(self.conn, dict(action="copy", source="W", code=code, kind="焊接件", name=code, copy_children=include))
+            update_bom(self.conn, dict(action="copy", source="W", code=code, kind="焊接件", name=code, copy_children=include,
+                                       structure_revision=MaterialBOM(self.conn).page("", "active", 1, "tree", "W")["structure_revision"]))
         g = MaterialBOM(self.conn)
         self.assertEqual([r["child"] for r in g.children["W2"]], ["AX"])
         self.assertFalse(g.children["W3"])
@@ -470,7 +471,8 @@ class SharedMaterialBOMTests(unittest.TestCase):
         self.legacy("W", "KA")
         migrate_rows(self.conn)
         self.assertEqual(len(MaterialBOM(self.conn).legacy), 2)
-        update_bom(self.conn, dict(action="merge", parent="W", code="KA", qty=2))
+        update_bom(self.conn, dict(action="merge", parent="W", code="KA", qty=2,
+                                   revision=MaterialBOM(self.conn).legacy[0]["merge_revision"]))
         graph = MaterialBOM(self.conn)
         self.assertFalse(graph.legacy)
         self.assertEqual(graph.production()["W"][0]["assembly_qty"], 2)

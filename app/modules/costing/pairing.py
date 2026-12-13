@@ -140,7 +140,10 @@ def establish_pair(record: dict, peer: dict, rows: list[dict] | None, *, mirror:
                 old["product_code"] = corresponding["product_code"]
     overrides = {}
     if missing_source or len(peer["items"]) != len(record["items"]):
-        overrides = {"approved_cost": None, "suggested_tax_price_override": None}
+        # A new mirror with a different material basis has no confirmed scrap
+        # allowance. Auto mode derives it from the remaining rows.
+        overrides = {"approved_cost": None, "suggested_tax_price_override": None,
+                     "scrap_credit_override": None, "scrap_credit": None, "theoretical_scrap": None}
     peer.update(_costed_with_links(peer, peer["items"], original_peer, **overrides))
 
 

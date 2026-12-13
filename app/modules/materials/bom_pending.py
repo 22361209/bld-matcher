@@ -1,6 +1,13 @@
 """Unconverted material rows are still production requirements until explicitly reconciled."""
 from __future__ import annotations
 
+from app.platform.record_revision import record_revision
+
+
+def merge_revision(rows):
+    # pending_rows returns complete rows in stable identity order.
+    return record_revision({"rows": rows})
+
 
 def pending_rows(conn, *, parent=None, child=None, active_only=False, overlap=False, item_id=None):
     clauses = ["b.sync_id IS NULL", "a.origin IS NULL", "r.origin IS NULL"]

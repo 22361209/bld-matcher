@@ -200,7 +200,7 @@ def find_catalog_header_row(rows: list[tuple], max_scan: int = 20) -> tuple[int,
 class ProductCatalog:
     def __init__(
         self, rows: list[dict], manual_map: dict[str, str] | None = None, headers: list[str] | None = None,
-        *, legacy_aliases: dict[str, str] | None = None,
+        *, legacy_aliases: dict[str, str] | None = None, inactive_blds: set[str] | None = None,
     ):
         self.rows = rows
         self.headers = headers or []
@@ -239,7 +239,11 @@ class ProductCatalog:
                         if psa_key and self._row_is_psa_352x(row):
                             self.by_psa_352x.setdefault(psa_key[0], []).append(row)
             self.quick_search_rows.append((row, bld_no, bld_key, tuple(quick_codes)))
-        self.by_bld: dict[str, dict] = {key: group[0] for key, group in self._bld_groups.items() if len(group) == 1}
+        self._inactive_blds = {compact_text(code).upper() for code in inactive_blds or ()}
+        self._inactive_keys = {normalize_code(code) for code in self._inactive_blds}
+        self.by_bld: dict[str, dict] = {
+            key: group[0] for key, group in self._bld_groups.items() if len(group) == 1 and key not in self._inactive_keys
+        }
         self._sorted_oe_keys: tuple[str, ...] = tuple(sorted(self.by_oe))
         self._variant_groups = build_variant_groups(rows)
 
@@ -249,12 +253,29 @@ class ProductCatalog:
         if key in self.by_bld:
             return self.by_bld[key]
         literal = compact_text(value).upper()
+        if literal in self._inactive_blds:
+            return None
         exact = [row for row in self._bld_groups.get(key, ()) if compact_text(row.get("BLD NO.")).upper() == literal]
         return exact[0] if len(exact) == 1 else None
 
+    def known_bld(self, value: object) -> bool:
+        # Keep retired kits together, but never join independent worksheet cells.
+        if re.search(r"[\n\r\t]", str(value or "").strip()):
+            return False
+        return compact_text(value).upper() in self._inactive_blds or self.literal_bld(value)
+
+    def unavailable_reason(self, value: object) -> str:
+        key = normalize_code(value)
+        if key in self._inactive_keys and not self.literal_bld(value):
+            return "原型号或近似型号已停用，请核对 BLD 编号"
+        target = self.manual_map.get(key)
+        if target and not self.literal_bld(target) and not self.literal_bld(value):
+            return "人工映射产品已停用或不存在，请核对映射"
+        return ""
+
     def _bld_match(self, value: object, *, multiple: bool = False) -> CatalogMatch | None:
         key = normalize_code(value)
-        if not key or key not in self._bld_groups:
+        if not key or key not in self._bld_groups or self.unavailable_reason(value):
             return None
         row = self.bld_row(value)
         codes = (compact_text(value),)
@@ -327,11 +348,13 @@ class ProductCatalog:
 
     def match(self, inquiry_name: object, inquiry_oe: object, inquiry_desc: object = "") -> CatalogMatch | None:
         parts = split_codes(inquiry_oe)
-        if len(parts) > 1 and not self.literal_bld(inquiry_oe):
+        if len(parts) > 1 and not self.known_bld(inquiry_oe):
             return self._match_split_oe_parts(parts)
         return self._match_number(inquiry_oe, name=inquiry_name)
 
     def _match_number(self, value: object, *, name: object = "", multiple: bool = False) -> CatalogMatch | None:
+        if self.unavailable_reason(value):
+            return None
         if bld := self._bld_match(value, multiple=multiple):
             return bld
         key = normalize_code(value)
@@ -341,6 +364,8 @@ class ProductCatalog:
             manual = self.manual_map.get(normalize_code(name))
             if manual and self.literal_bld(name):
                 return self._bld_match(name)
+        if manual and not self.literal_bld(manual):
+            return None
         if manual and (row := self.bld_row(manual)):
             reason = "多号码人工确认映射" if multiple else "人工确认映射"
             return CatalogMatch(compact_text(row["BLD NO."]), 100, reason, row, matched_codes=codes)

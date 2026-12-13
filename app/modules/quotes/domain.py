@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import math
 import re
 from collections.abc import Mapping, Sequence
@@ -212,6 +213,13 @@ class QuoteDrawingLink:
     drawing_file_id: int
     created_by: str
     created_at: str
+
+
+def drawing_link_version(links: Sequence[QuoteDrawingLink]) -> str:
+    if not links:
+        return ""
+    pairs = sorted((link.id, link.quote_record_id, link.drawing_file_id) for link in links)
+    return hashlib.sha256(str(pairs).encode()).hexdigest()
 
 
 @dataclass(frozen=True, slots=True)

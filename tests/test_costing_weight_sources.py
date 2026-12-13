@@ -39,6 +39,29 @@ class CostingWeightSourceTest(unittest.TestCase):
         return self.service.update(r["id"], {"peer_version": r.get("peer_version"), **changes},
                                    expected_version=r["version"], actor="qa")
 
+    def test_mirror_without_stamp_does_not_inherit_credit_or_theory(self):
+        for code, options in (("QA1010LA", {"scrap_credit_override": "3"}), ("QA1011LA", {}),
+                              ("QA1012LA", {"scrap_mode": "legacy", "scrap_credit": "3", "theoretical_scrap": "4"})):
+            with self.subTest(code=code):
+                local = dict(sheet()["items"][0], pair_kind="local")
+                fee = dict(name="焊接工费", amount="10", pair_kind="shared")
+                left = self.service.create(sheet(code=code, create_pair=True, items=[local, fee], **options), actor="qa")
+                right = self.service.get(left["pair"]["peer_id"])
+                self.assertEqual(left["scrap_credit"], "3")
+                self.assertEqual((right["net_cost"], right["minimum_tax_price"]), ("10", "13.75"))
+                self.assertIsNone(right.get("scrap_credit_override"))
+                self.assertIn(right["theoretical_scrap"], (None, "0"))
+
+    def test_linking_existing_sheets_keeps_their_own_manual_scrap_decisions(self):
+        left = self.service.create(sheet(scrap_credit_override="1"), actor="qa")
+        right = self.service.create(sheet(code="QA1000RA", scrap_credit_override="2"), actor="qa")
+        match = dict(id=left["items"][0]["id"], mode="shared", other_id=right["items"][0]["id"])
+        CostingPairCatalog(self.service).link_existing(left["id"], version=1, other_version=1, matches=[match], actor="qa")
+        for source in (left, right):
+            linked = self.service.get(source["id"])
+            for key in ("scrap_credit_override", "net_cost", "minimum_tax_price"):
+                self.assertEqual(linked[key], source[key])
+
     def test_stamping_quantity_rate_floor_and_precedence(self):
         r = self.service.create(sheet(), actor="qa")
         self.assertEqual((r["items"][0]["weight"], r["items"][0]["scrap_weight"], r["scrap_known_weight"],

@@ -26,7 +26,7 @@ from .domain import (
     looks_like_bld_shorthand,
 )
 from .adjustments import InquiryAdjustment
-from .excel.analysis import analyze_number_rows
+from .excel.analysis import analyze_number_rows, analyze_xlsx_with_bld
 from .excel.cleanup import WorkbookCleanupResult
 from .excel.preview import PREVIEW_WINDOW_ROWS, preview_inquiry_rows
 
@@ -99,6 +99,8 @@ class WorkbookInquiryEngine:
             # Formula-like pasted entries were skipped by Excel's empty cache.
             # Keep their source row without introducing an unevaluated formula.
             sheet.append([None if number.startswith("=") and len(number) > 1 else number])
+            if number.startswith("#"):
+                sheet.cell(sheet.max_row, 1).data_type = "s"  # Typed input is text, not an Excel error cell.
         sheet.column_dimensions["A"].width = 28
         path.parent.mkdir(parents=True, exist_ok=True)
         workbook.save(path)
@@ -135,6 +137,8 @@ class WorkbookInquiryEngine:
                 ]
             )
             sheet.append(values)
+            if str(values[0]).startswith("#"):
+                sheet.cell(sheet.max_row, 1).data_type = "s"
         for letter, width in {"A": 28, "B": 18, "C": 14, "D": 18, "E": 34, "F": 26, "G": 34}.items():
             sheet.column_dimensions[letter].width = width
         output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -152,9 +156,7 @@ class WorkbookInquiryEngine:
     ) -> tuple[dict, Path | None]:
         def analyze_number_workbook(path: Path) -> dict:
             self.write_numbers_workbook(numbers, path)
-            return self.analyze_workbook(
-                path, self.internal_output_dir / "__analysis.xlsx", catalog, write_output=False, options=options,
-            )
+            return analyze_xlsx_with_bld(path, catalog, price_mode=options.price_mode, number_list=True)
 
         source_path = persistent_source_path
         # Editable web previews need a physical source row, even for a single fragment.

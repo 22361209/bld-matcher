@@ -6,6 +6,7 @@ from typing import Any
 
 from app.matcher import compact_text
 
+from .bom_common import positive
 from .domain import material_grade_for_code
 
 
@@ -23,27 +24,34 @@ def _format_material_int(value: float) -> int | float:
     return int(value) if float(value).is_integer() else value
 
 
-def _format_material_thickness(value: float) -> str:
-    text = f"{value:.2f}".rstrip("0")
-    return text + "0" if text.endswith(".") else text
+def _format_material_spec(thickness: float, width: float, length: float, *, editing=False) -> str:
+    # The stored presentation is part of the historical Excel import identity.
+    text = str(float(thickness)) if editing else f"{thickness:.2f}".rstrip("0")
+    if text.endswith("."):
+        text += "0"
+    return f"{text}×{_format_material_int(width)}×{_format_material_int(length)}"
 
 
-def _format_material_spec(thickness: float, width: float, length: float) -> str:
-    return f"{_format_material_thickness(thickness)}×{_format_material_int(width)}×{_format_material_int(length)}"
+def editable_spec(row) -> str:
+    stored = row["spec_text"]
+    dimensions = (row["thickness"], row["width"], row["length"])
+    if all(isinstance(value, (int, float)) for value in dimensions) and stored == _format_material_spec(*dimensions):
+        return _format_material_spec(*dimensions, editing=True)
+    return stored  # Preserve custom descriptions on legacy rows.
 
 
 def _parse_material_spec_text(value: object) -> tuple[float, float, float]:
     text = compact_text(value)
     if not text:
         raise ValueError("规格尺寸不能为空。")
-    normalized = re.sub(r"[×xX*＊/／\\\-－—]+", " ", text)
-    parts = re.sub(r"\s+", " ", normalized).strip().split(" ")
-    if len(parts) != 3:
-        raise ValueError("规格尺寸请按“厚度 宽度 长度”填写，例如 2.5 357 1260。")
-    try:
-        return float(parts[0]), float(parts[1]), float(parts[2])
-    except ValueError as exc:
-        raise ValueError(f"规格尺寸必须包含 3 个数字：{text}") from exc
+    # A single hyphen between numbers is a separator. A second separator
+    # followed by a minus sign must not turn a negative dimension positive.
+    number = r"(\+?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][+-]?\d+)?)"
+    separator = r"(?:\s*[×xX*＊/／\\]\s*|[-－—]|\s+[-－—]\s+|\s+)"
+    match = re.fullmatch(separator.join([number] * 3), text)
+    if not match:
+        raise ValueError("规格尺寸请按“厚度 宽度 长度”填写 3 个正数，例如 2.5 357 1260。")
+    return positive(match[1], "厚度"), positive(match[2], "宽度"), positive(match[3], "长度")
 
 
 def _parse_material_spec_query(value: object) -> list[float]:
@@ -83,8 +91,10 @@ def _material_values_from_data(
         thickness = _parse_required_float(data.get("thickness"), "规格1")
         width = _parse_required_float(data.get("width"), "规格2")
         length = _parse_required_float(data.get("length"), "规格3")
-    if pieces <= 0:
-        raise ValueError("下料只数必须大于 0。")
+        positive(thickness, "厚度")
+        positive(width, "宽度")
+        positive(length, "长度")
+    positive(pieces, "下料只数")
     return {
         "model": model,
         "code": code,

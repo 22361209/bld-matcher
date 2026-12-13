@@ -38,7 +38,9 @@ class InquiryNumberAnalysisTest(unittest.TestCase):
                 self.assertEqual(actual.api_payload(), reference.api_payload())
                 self.assertEqual(actual.legacy_payload(), reference.legacy_payload())
                 self.assertEqual(actual.summary["rows"][0]["oe"], "0012345")
-                self.assertEqual(actual.summary["rows"][1]["adjustment_key"], "sheet:1:row:4")
+                self.assertEqual(actual.summary["rows"][1]["oe"], "OE")
+                self.assertEqual(actual.summary["rows"][1]["adjustment_key"], "sheet:1:row:3")
+                self.assertEqual(actual.summary["rows"][2]["adjustment_key"], "sheet:1:row:4")
 
     def test_special_cells_use_real_workbook_and_keep_source_row_numbers(self) -> None:
         for special in ("=12345", "#N/A", "OE-002\n0012345", "参考002", "X" * 32768):

@@ -6,7 +6,6 @@ from pathlib import Path, PurePosixPath
 from flask import Blueprint, flash, jsonify, make_response, redirect, render_template, request, send_file, url_for
 
 from app.config import OUTPUT_DIR
-from app.helpers import user_upload_path
 from app.security import (
     actor_name, can, can_generate_contract_from_quote, permission_required, safe_referrer, wants_json_response,
 )
@@ -14,7 +13,8 @@ from app.security import (
 from .domain import QuoteValidationError, quote_price_text
 from .factory import get_quote_service
 from .list_query import filters_from_request, page_url, pagination as build_pagination, requested_page
-from .service import QuoteImportBusyError, QuoteImportError, QuoteNotFoundError, QuoteVersionConflictError
+from .web_import import confirm_response, preview_response
+from .service import QuoteNotFoundError, QuoteVersionConflictError
 from .web_context import quote_edit_payload
 
 
@@ -64,6 +64,9 @@ def quotes():
 def _quote_list_context() -> dict[str, object]:
     filters = filters_from_request()
     requested = requested_page()
+    can_edit_quotes = can("edit_customer_prices")
+    can_delete_quotes = can("delete_customer_prices")
+    links = {}
     try:
         service = get_quote_service()
         first_page = service.list_records(filters, limit=QUOTE_PAGE_SIZE, offset=0)
@@ -88,6 +91,8 @@ def _quote_list_context() -> dict[str, object]:
         quote_filter_options = service.filter_options(filters)
         quote_column_filters = filters["column_filters"]
         records = page.records
+        if records and can_delete_quotes and can_edit_quotes:
+            links = service.deletion_links(records)
         total = page.total
     except QuoteValidationError as exc:
         flash(exc.message, "error")
@@ -108,8 +113,6 @@ def _quote_list_context() -> dict[str, object]:
         total = 0
         quote_filter_options = {}
         quote_column_filters = {}
-    can_edit_quotes = can("edit_customer_prices")
-    can_delete_quotes = can("delete_customer_prices")
     return {
         "records": records,
         "latest": latest,
@@ -121,7 +124,7 @@ def _quote_list_context() -> dict[str, object]:
             "selected": quote_column_filters,
         },
         "quote_edit_payloads": {
-            record.id: quote_edit_payload(record, allow_delete=can_delete_quotes)
+            record.id: quote_edit_payload(record, allow_delete=can_delete_quotes, drawing_links=links.get(record.id))
             for record in records
         }
         if can_edit_quotes
@@ -231,7 +234,10 @@ def _change_quote(quote_id: int, *, delete: bool):
         return respond("报价表单版本已失效，请刷新后再操作。", 409)
     try:
         if delete:
-            get_quote_service().delete(quote_id, actor=actor_name(), expected_version=int(version))
+            get_quote_service().delete(
+                quote_id, actor=actor_name(), expected_version=int(version),
+                expected_drawings=request.form.get("drawing_version", ""),
+            )
         else:
             get_quote_service().update(quote_id, _web_quote_data(), actor=actor_name(), expected_version=int(version))
     except QuoteValidationError as exc:
@@ -239,6 +245,8 @@ def _change_quote(quote_id: int, *, delete: bool):
     except QuoteNotFoundError:
         return respond("报价记录不存在，请刷新后核对。", 404)
     except QuoteVersionConflictError:
+        if delete:
+            return respond("报价记录或图纸关联已变化，请刷新核对后再删除。", 409)
         return respond("报价记录已被其他操作修改，请刷新页面后核对。", 409)
     except Exception:
         logger.exception("Quote mutation failed", extra={"quote_id": quote_id})
@@ -261,58 +269,13 @@ def delete_quote(quote_id: int):
 @quote_web.post("/quotes/import/preview", endpoint="quote_import_preview")
 @permission_required("add_customer_prices")
 def quote_import_preview():
-    file = request.files.get("quote_file")
-    customer_name = request.form.get("customer_name", "").strip()
-    currency = request.form.get("currency", "").strip().upper()
-    if not file or not file.filename:
-        flash("请选择报价记录 Excel 文件。", "error")
-        return redirect(url_for("quote_web.quotes"))
-    if Path(file.filename).suffix.lower() not in {".xls", ".xlsx"}:
-        flash("报价记录导入文件支持 .xls 和 .xlsx。", "error")
-        return redirect(url_for("quote_web.quotes"))
-
-    upload_path = user_upload_path(file.filename, prefix="quote-records")
-    file.save(upload_path)
-    service = get_quote_service()
-    try:
-        preview = service.preview_import(
-            upload_path,
-            customer_name=customer_name,
-            currency=currency,
-        )
-    except QuoteValidationError as exc:
-        flash(exc.message, "error")
-        return redirect(url_for("quote_web.quotes"))
-    except QuoteImportError as exc:
-        flash(f"解析失败：{exc}", "error")
-        return redirect(url_for("quote_web.quotes"))
-    return render_template(
-        "quote_import.html",
-        preview=preview,
-        payload=service.encode_import_rows(preview["rows"]),
-    )
+    return preview_response()
 
 
 @quote_web.post("/quotes/import/apply", endpoint="quote_import_apply")
 @permission_required("add_customer_prices")
 def quote_import_apply():
-    try:
-        imported, skipped = get_quote_service().apply_import_payload(
-            request.form.get("payload", "[]"),
-            actor=actor_name(),
-        )
-    except QuoteImportBusyError as exc:
-        flash(str(exc), "error")
-        return redirect(url_for("quote_web.quotes"))
-    except (QuoteImportError, QuoteValidationError) as exc:
-        flash(f"导入数据无效：{exc}", "error")
-        return redirect(url_for("quote_web.quotes"))
-    except Exception:
-        logger.exception("Quote import failed")
-        flash("导入失败，请稍后重试。", "error")
-        return redirect(url_for("quote_web.quotes"))
-    flash(f"报价记录导入完成：新增 {imported} 条，跳过 {skipped} 条。", "success")
-    return redirect(url_for("quote_web.quotes"))
+    return confirm_response()
 
 
 def register(app) -> None:

@@ -14,11 +14,15 @@ from app.modules.products.catalog_navigation import (
     _product_page_url, _product_brand_preview_url, _product_pagination,
 )
 from app.modules.products.presentation import product_web_payload
+from app.platform.record_revision import record_revision
 from app.security import actor_name, can, permission_required
 
 
 def _product_list_payload(record, *, include_price: bool, language: str) -> dict[str, Any]:
-    return product_web_payload(record, include_price=include_price, include_drawing=can("view_product_drawings"), language=language)
+    payload = product_web_payload(record, include_price=include_price, include_drawing=can("view_product_drawings"), language=language)
+    if can("edit_products"):
+        payload["copy_revision"] = record_revision(record.web_payload())
+    return payload
 
 
 def _product_list_context(*, include_admin_preview: bool) -> dict[str, Any]:

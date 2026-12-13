@@ -52,6 +52,63 @@ class ProductionBOMConsistencyTest(unittest.TestCase):
             migrate_rows(conn)
             self.assertEqual(len(MaterialBOM(conn).legacy), 2)
 
+    def test_material_codes_and_plan_use_excel_format_without_collapsing_models(self):
+        from app.modules.materials.excel_import import import_materials_from_excel
+
+        path = self.root / "source.xlsx"
+        with closing(Workbook()) as book:
+            page = book.worksheets[0]
+            page.title = "材料数据"
+            page.append(["母件", "子件", "类别", "车型", "名称", "规格", "只数", "净重", "厚", "宽", "长"])
+            page.append(["123", "432", "", "", "主板", "", 1, None, 2, 100, 100])
+            page.append([123, 432, "", "", "副板", "", 1, None, 4, 100, 100])
+            page["A3"].number_format = page["B3"].number_format = "00000"
+            book.save(path)
+        with connect(self.path) as conn:
+            import_materials_from_excel(conn, path)
+            migrate_rows(conn)
+            self.assertEqual(MaterialBOM(conn).children["00123"][0]["child"], "00432")
+        self.assertAlmostEqual(self.sheet(("00123", 100))[1]["total_weight"], 31.4)
+        self.assertAlmostEqual(self.sheet(("123", 100))[1]["total_weight"], 15.7)
+        with closing(Workbook()) as book:
+            page = book.worksheets[0]
+            page.append(PLAN_HEADERS)
+            page.append([123, "", 100])
+            page["A2"].number_format = "00000"
+            book.save(path)
+        _, summary = self.service.generate_sheet(path, self.root / "out", filename_prefix="test-", actor="test")
+        self.assertAlmostEqual(summary["total_weight"], 31.4)
+
+    def test_invalid_historical_material_blocks_its_plan_with_row_information(self):
+        with connect(self.path) as conn:
+            row = upsert_material_item(conn, self.source)
+            conn.execute("UPDATE material_items SET thickness=0, source_row=44 WHERE id=?", (row,))
+        with self.assertRaisesRegex(ValueError, "W.*S.*44.*厚度"):
+            self.sheet(("W", 100))
+
+    def test_merging_requires_the_reviewed_set_of_sources_to_be_unchanged(self):
+        self.mixed()
+        form = dict(action="merge", parent="W", code="S", qty="2")
+        with self.assertRaisesRegex(ValueError, "重新核对"):
+            self.change(**form)
+        for mutation in ("insert", "deactivate", "update", "delete"):
+            with self.subTest(mutation=mutation):
+                rows = self.service.bom_page("", "active", 1, "review", "")["legacy"]
+                form["revision"] = rows[0]["merge_revision"]
+                with connect(self.path) as conn:
+                    if mutation == "insert":
+                        upsert_material_item(conn, self.source)
+                    elif mutation == "deactivate":
+                        conn.execute("UPDATE material_items SET active=0 WHERE id=?", (rows[0]["id"],))
+                    elif mutation == "update":
+                        conn.execute("UPDATE material_items SET pieces=3 WHERE id=?", (rows[1]["id"],))
+                    else:
+                        conn.execute("DELETE FROM material_items WHERE id=?", (rows[0]["id"],))
+                with self.assertRaisesRegex(ValueError, "重新核对"):
+                    self.change(**form)
+                with connect(self.path) as conn:
+                    self.assertFalse(conn.execute("SELECT * FROM bom_source_aliases").fetchall())
+
     def test_material_formula_or_incomplete_component_never_disappears_from_preview(self):
         self.service.files.lock_factory = lambda *_: nullcontext()
         path = self.root / "source.xlsx"
@@ -128,8 +185,8 @@ class ProductionBOMConsistencyTest(unittest.TestCase):
             self.assertEqual([row[5] for row in parts if row[1] == "S"], [100, 100])
             for sheet in ("焊接子件需求", "料单明细", "按规格汇总", "总汇总", "检查提醒"):
                 self.assertIn("待核对", str(list(book[sheet].values)), sheet)
-        self.change(action="merge", parent="W", code="S", qty="2")
-        self.change(**copy)
+        self.change(action="merge", parent="W", code="S", qty="2", revision=page["legacy"][0]["merge_revision"])
+        self.change(**copy, structure_revision=self.service.bom_page("", "active", 1, "tree", "W")["structure_revision"])
         for model in ("W", "W2"):
             path, summary = self.sheet((model, 100))
             self.assertEqual((summary["total_qty"], summary["detail_count"]), (300, 2))

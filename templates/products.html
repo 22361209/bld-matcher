@@ -140,6 +140,7 @@
           <form action="{{ url_for('save_product') }}" method="post" enctype="multipart/form-data" class="record-form modal-form" data-product-create-form>
             {{ csrf_field() }}
             <input type="hidden" name="copy_source_product_id" value="">
+            <input type="hidden" name="copy_source_revision" value="">
             <label>
               BLD NO.
               <input name="bld_no" required>

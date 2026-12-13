@@ -38,6 +38,7 @@
               {% if can("edit_customers") and not group.archived %}
                 <form class="customer-document-version-form" action="{{ url_for('add_customer_document_version', customer_id=customer.id, group_id=group.id) }}" method="post" enctype="multipart/form-data">
                   {{ csrf_field() }}
+                  <input type="hidden" name="version" value="{{ group.edit_version }}" data-versioned-edit>
                   <label><span>上传新版本（旧版本保留）</span><input name="files" type="file" required multiple accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx,.xls,.xlsx,.xlsm,.ppt,.pptx,.txt,.csv"></label>
                   <button class="linear-button subtle compact" type="submit">上传新版本</button>
                 </form>

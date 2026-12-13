@@ -415,8 +415,11 @@ class InquiryService:
         sync_target: str,
         *,
         actor: str,
+        product_revision: str | None = None,
     ) -> bool:
         with self.unit_of_work_factory() as unit_of_work:
+            transaction = unit_of_work.repository.begin_mapping()
+            self.catalog_port.require_mapping_target(transaction, bld_no, product_revision)
             unit_of_work.repository.save_alias(source_code, bld_no, note, actor=actor)
             appended = False
             if sync_target in {"oe", "brand_code"}:

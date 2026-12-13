@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { contractPreview, setupContractProductLookup } from "../../static/pages/contracts.js";
+import { contractPreview, downloadSalesContract, setupContractProductLookup } from "../../static/pages/contracts.js";
 
 test("preview rounds half cents up per line and strips only insignificant price zeros", () => {
   const preview = contractPreview([
@@ -183,3 +183,20 @@ for (const sales of [false, true]) {
     assert.equal(oe.value, "CUSTOM-1");
   });
 }
+
+test("sales PDF failure preserves quantities, dates and terms for resubmission", async t => {
+  const original = globalThis.FormData;
+  const values = [["quantity[]", "100"], ["delivery_date[]", "分批发货"], ["quality_terms", "样品验收"]];
+  const form = { action: "/sales-contracts/generate", values: structuredClone(values) };
+  globalThis.FormData = class extends URLSearchParams {
+    constructor(source) { super(source.values); }
+  };
+  t.after(() => { globalThis.FormData = original; });
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(url, form.action);
+    assert.deepEqual([...options.body], values);
+    return new Response(JSON.stringify({ error: "生成失败，请核对" }), { status: 400 });
+  });
+  await assert.rejects(downloadSalesContract(form), /生成失败，请核对/);
+  assert.deepEqual(form.values, values);
+});

@@ -12,6 +12,7 @@ from app.modules.products.domain import (
 )
 from app.modules.products.factory import get_product_service
 from app.modules.products.catalog_language import ITEM_TRANSLATIONS
+from app.platform.record_revision import record_revision
 from app.product_status import format_product_status
 from app.security import actor_name, can, permission_required
 
@@ -63,6 +64,8 @@ def register(app) -> None:
                 "item": record.item,
                 "series": record.series,
             }
+            if request.args.get("mapping") == "1" and can("manage_aliases"):
+                row["revision"] = record_revision(record.web_payload())
             if include_details:
                 row.update(
                     {

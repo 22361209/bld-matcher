@@ -14,6 +14,8 @@ from zipfile import BadZipFile, ZipFile
 
 from openpyxl import load_workbook
 
+from app.platform.excel_cells import identifier_value
+
 from .import_formulas import parse_cost_item
 from .import_references import REFERENCE_SHEETS, attach_totals, read_pivot, read_references, scrap_by_code
 from .import_values import WorkbookImportError, WorkbookValues, text
@@ -24,6 +26,40 @@ MAX_EXPANDED_BYTES = 200 * 1024 * 1024
 MAX_ROWS = 100_000
 MAX_COLS = 40
 _SHEETS = {"摆臂成本核算", "球头成本核算", "透视表", "片件重量", "球座单价", "封板单价", "纸箱"}
+
+
+# Column positions follow the original, fixed layouts. Never apply a display
+# format to costs, quantities or the formula expressions kept as provenance.
+_CODE_COLUMNS = {"摆臂成本核算": (1, 7), "球头成本核算": (1, 6), "透视表": (1, 10)}
+
+
+def _read_matrix(sheet) -> list[tuple]:
+    sheet.reset_dimensions()
+    columns = _CODE_COLUMNS.get(sheet.title, (1,))
+    # Introductory rows can contain dates or amounts in the same columns.
+    awaiting_header = sheet.title in {"摆臂成本核算", "球头成本核算"}
+    first_data_row = 4 if sheet.title == "透视表" else 2
+    rows = []
+    for row in sheet.iter_rows():
+        if len(rows) >= MAX_ROWS or len(row) > MAX_COLS:
+            raise WorkbookImportError(f"{sheet.title} 工作表范围过大，请清理空白格式后重试")
+        values = [c.value for c in row]
+        if awaiting_header or len(rows) + 1 < first_data_row:
+            if values and text(values[0]) == "本厂编码":
+                awaiting_header = False
+            rows.append(tuple(values))
+            continue
+        for column in columns:
+            if column > len(row) or values[column - 1] is None:
+                continue
+            cell = row[column - 1]
+            try:
+                code = identifier_value(cell.value, cell.number_format)
+                values[column - 1] = int(code) if isinstance(code, float) and code.is_integer() else code
+            except ValueError as exc:
+                raise WorkbookImportError(f"{sheet.title}!{cell.coordinate} {exc}") from exc
+        rows.append(tuple(values))
+    return rows
 
 
 def load_workbook_values(path: Path, *, sheets_to_read: set[str] = _SHEETS) -> WorkbookValues:
@@ -44,9 +80,7 @@ def load_workbook_values(path: Path, *, sheets_to_read: set[str] = _SHEETS) -> W
                 for sheet in book:
                     if sheet.title not in sheets_to_read:
                         continue
-                    if sheet.max_row > MAX_ROWS or sheet.max_column > MAX_COLS:
-                        raise WorkbookImportError(f"{sheet.title} 工作表范围过大，请清理空白格式后重试")
-                    sheets[sheet.title] = list(sheet.values)
+                    sheets[sheet.title] = _read_matrix(sheet)
                 matrices.append(sheets)
             return WorkbookValues(matrices[0], matrices[1])
         finally:

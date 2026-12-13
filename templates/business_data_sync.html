@@ -90,6 +90,9 @@
     <div>
       <h2>导入预览</h2>
       {% if preview.date_changes %}<p>按日期导出 · {{ preview.date_changes.start }} 至 {{ preview.date_changes.end }}</p>{% endif %}
+      {% if preview.summary.quotes and preview.summary.quotes.name_only_customers %}
+        <p><strong>以下报价缺少客户同步标识，只能按名称匹配。</strong>请核对同名客户，必要时在发送端重新导出完整客户和报价。涉及 {{ preview.summary.quotes.name_only_customers|length }} 位客户，包括 {{ preview.summary.quotes.name_only_customers[:5]|join('、') }}。</p>
+      {% endif %}
       {% if preview.summary.quotes and preview.summary.quotes.legacy_date_warning %}
         <p><strong>旧版日期包缺少同批报价明细摘要。</strong>同一张报价分多次导出且明细没有重叠时，可能被拆成多张。建议改用完整报价包，或升级发送端后重新导出。</p>
       {% endif %}
@@ -179,7 +182,7 @@
             {% for name in preview.unresolved_customers %}
               <tr>
                 <td><strong>{{ name }}</strong>
-                  {% if name in preview.disputed_customers %}<br><small>本机同名客户的同步标识不同，导入此报价须确认原客户。</small>
+                  {% if name in preview.disputed_customers %}<br><small>本机同名客户的同步标识不同或原客户名称已变，导入此报价须确认原客户。</small>
                   {% elif name in preview.conditional_customer_mappings %}<br><small>仅在处理客户冲突后仍无同名客户时使用</small>
                   {% elif name not in preview.required_customer_mappings %}<br><small>仅采用冲突报价时需处理</small>{% endif %}
                 </td>

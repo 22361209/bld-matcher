@@ -38,7 +38,7 @@ class CustomerDrawingRefreshTest(WebAppTestBase):
             for index in (1, 2):
                 response = self.client.post(
                     drawings(product) + "/versions",
-                    data={"files": (io.BytesIO(b"%PDF-1.4\nx"), f"file{index}.pdf")}, headers=headers,
+                    data={"version": versions(product)["version"], "files": (io.BytesIO(b"%PDF-1.4\nx"), f"file{index}.pdf")}, headers=headers,
                 )
                 self.assertEqual(response.status_code, 200)
         one = versions(first)

@@ -62,11 +62,11 @@
     <table class="data-table data-grid-table bom-review-table" data-grid-table>
       <thead><tr><th>母件</th><th>子件</th><th>名称</th><th>牌号 / 规格</th><th class="bom-number">只/条</th><th class="bom-number">净重 kg</th><th>源行</th><th>操作</th></tr></thead>
       <tbody>{% for r in legacy %}<tr>
-        <td>{{ r.model }}</td><td>{{ r.code or '缺少编码' }}</td><td>{{ r.part }}</td><td>{{ r.material_grade }} · {{ r.spec_text }}</td><td class="bom-number">{{ r.pieces }}</td><td class="bom-number">{{ r.net_weight or '—' }}</td><td>{{ r.source_row }}</td>
+        <td>{{ r.model }}</td><td>{{ r.code or '缺少编码' }}</td><td>{{ r.part }}</td><td>{{ r.material_grade }} · {{ r.spec_text }}</td><td class="bom-number">{{ r.pieces }}</td><td class="bom-number">{{ r.net_weight or '—' }}</td><td>{{ r.source_row }}{% if not r.active %} · 停用{% endif %}</td>
         <td class="bom-actions"><a href="{{ url_for('edit_material_item',item_id=r.id,resolve=1) }}">核对</a>
         {% if r.code and r.duplicate_count>1 and (loop.first or loop.previtem.model!=r.model or loop.previtem.code!=r.code) %}
         <form class="bom-inline-form bom-merge-form" method="post" action="{{ url_for('save_material_bom') }}">{{ csrf_field() }}
-          <input type="hidden" name="action" value="merge"><input type="hidden" name="parent" value="{{ r.model }}"><input type="hidden" name="code" value="{{ r.code }}">
+          <input type="hidden" name="action" value="merge"><input type="hidden" name="revision" value="{{ r.merge_revision }}"><input type="hidden" name="parent" value="{{ r.model }}"><input type="hidden" name="code" value="{{ r.code }}">
           <input aria-label="确认 {{ r.model }} / {{ r.code }} 装配用量" type="number" step="any" name="qty" placeholder="用量" required>
           <button class="link-button" type="submit" data-confirm="将 {{ r.model }} 下 {{ r.duplicate_count }} 条 {{ r.code }} 合并，并采用填写的用量？">合并</button>
         </form>{% endif %}</td>

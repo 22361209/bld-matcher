@@ -177,6 +177,7 @@ def register(app) -> None:
                 get_product_service().copy_as_new(
                     data=data,
                     source_product_id=source_product_id,
+                    expected_source_revision=request.form.get("copy_source_revision", ""),
                     copy_drawing=can("view_product_drawings"),
                     actor=actor_name(),
                     image_files=image_files,
@@ -250,7 +251,7 @@ def register(app) -> None:
         flash("产品已停用，历史资料仍保留。", "success")
         return redirect(url_for("products"))
 
-    @app.get("/products/<bld_no>/rename")
+    @app.get("/products/<bld:bld_no>/rename", merge_slashes=False)
     @permission_required("view_products")
     @permission_required("rename_products")
     def rename_product_form(bld_no: str):
@@ -260,7 +261,7 @@ def register(app) -> None:
             return redirect(url_for("products"))
         return render_template("product_rename.html", product=product, revision=record_revision(product.web_payload()))
 
-    @app.post("/products/<bld_no>/rename")
+    @app.post("/products/<bld:bld_no>/rename", merge_slashes=False)
     @permission_required("view_products")
     @permission_required("rename_products")
     def rename_product(bld_no: str):

@@ -82,3 +82,90 @@ class TestQuoteSheetRules(WebAppTestBase):
             response = self.import_preview(buf.getvalue())
             self.assertIn("列超出范围", response.text)
             self.assertNotIn("确认导入报价记录", response.text)
+
+    def preview_form(self, rows):
+        from tests.test_web_inquiry_headerless import FormFields
+
+        data = source_workbook(".xlsx", {"历史": [("BLD号", "含税单价"), *rows]})
+        page = self.import_preview(data)
+        return FormFields(page.text).forms["/quotes/import/apply"]
+
+    def test_reusing_bld_or_renaming_customer_cancels_entire_confirmation(self):
+        from app.modules.products.factory import get_product_service
+
+        product = get_product_service()
+        form = self.preview_form([("KQQ1", 80), ("KQQ2", 90)])
+        count = self.quotes.stats().total
+        product.rename_bld_no("KQQ2", "KQQ3", actor="tester", backup_path=self.root / "qq-backup.db")
+        product.save({"bld_no": "KQQ2", "active": "1", "price_cny": 200}, actor="tester")
+        reply = self.client.post("/quotes/import/apply", data=form, follow_redirects=True)
+        self.assertIn("重新预览", reply.text)
+        self.assertEqual(self.quotes.stats().total, count)
+        form = self.preview_form([("KQQ1", 80)])
+        with self.web.connect(self.web.DB_PATH) as conn:
+            conn.execute("UPDATE customers SET sync_id='new-customer' WHERE name='批量报价'")
+        reply = self.client.post("/quotes/import/apply", data=form, follow_redirects=True)
+        self.assertIn("重新预览", reply.text)
+        self.assertEqual(self.quotes.stats().total, count)
+
+    def test_large_preview_retries_once_and_keeps_first_and_last_price(self):
+        from unittest.mock import patch
+        from urllib.parse import urlencode
+
+        count = self.quotes.stats().total
+        form = self.preview_form([("KQQ1", i) for i in range(1, 1251)])
+        self.assertLess(len(urlencode(form)), 1024)
+        with patch.dict(self.web.app.config, TESTING=False):
+            for _ in range(2):
+                reply = self.client.post("/quotes/import/apply", data=form)
+                self.assertEqual(reply.status_code, 302)
+        self.assertEqual(self.quotes.stats().total, count + 1250)
+        last = self.quotes.latest(customer_name="批量报价", bld_no="KQQ1")
+        records = self.quotes.records_by_quote_no(last.quote_no)
+        self.assertEqual([r.tax_price for r in records], list(range(1, 1251)))
+        new = self.preview_form([("KQQ1", 20)])
+        self.client.post("/quotes/import/apply", data=new)
+        self.assertEqual(self.quotes.stats().total, count + 1251)
+
+    def test_modified_preview_and_source_are_rejected(self):
+        count = self.quotes.stats().total
+        form = self.preview_form([("KQQ1", 81)])
+        self.client.post("/quotes/import/apply", data={**form, "payload": form["payload"] + "x"})
+        newest = max((self.root / "uploads").rglob("quote-records-*.xlsx"), key=lambda p: p.stat().st_mtime_ns)
+        newest.write_bytes(b"changed")
+        self.client.post("/quotes/import/apply", data=form)
+        self.assertEqual(self.quotes.stats().total, count)
+
+    def test_failed_receipt_rolls_back_and_concurrent_retries_return_one_number(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from time import time
+        from unittest.mock import patch
+
+        from app.modules.quotes.repository import SQLiteQuoteRepository
+        from app.modules.quotes.service import QuoteImportError
+
+        count = self.quotes.stats().total
+        path = self.root / "test-consistency.xlsx"
+        path.write_bytes(source_workbook(".xlsx", {"历史": [("BLD号", "含税单价"), ("KQQ1", 80)]}))
+        preview = self.quotes.preview_import(path, customer_name="批量报价", currency="CNY")
+        payload = self.quotes.encode_import_rows(preview["rows"])
+        with patch.object(SQLiteQuoteRepository, "finish_import", side_effect=RuntimeError("no receipt")):
+            with self.assertRaisesRegex(RuntimeError, "no receipt"):
+                self.quotes.confirm_import(payload, actor="tester")
+        self.assertEqual(self.quotes.stats().total, count)
+        with ThreadPoolExecutor(2) as executor:
+            results = list(executor.map(lambda _: self.quotes.confirm_import(payload, actor="tester"), range(2)))
+        self.assertEqual(results[0][:3], results[1][:3])
+        self.assertCountEqual([item[3] for item in results], [False, True])
+        with patch("app.modules.quotes.import_preview.time", return_value=time() + 3700):
+            with self.assertRaises(QuoteImportError):
+                self.quotes.confirm_import(payload, actor="tester")
+        self.assertEqual(self.quotes.stats().total, count + 1)
+
+    def test_case_variants_across_batches_still_identify_one_product(self):
+        path = self.root / "test-case.xlsx"
+        path.write_bytes(source_workbook(".xlsx", {"历史": [
+            ("BLD号", "含税单价"), ("KQQ1", 80), *((f"KX{i}", 10) for i in range(880)), ("kqq1", 90),
+        ]}))
+        preview = self.quotes.preview_import(path, customer_name="批量报价", currency="CNY")
+        self.assertEqual(preview["counts"]["valid"], 2)

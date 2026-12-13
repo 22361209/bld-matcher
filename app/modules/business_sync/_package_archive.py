@@ -35,6 +35,7 @@ from ._product_image_transfer import (
     collect_product_image_exports,
     validate_product_image_manifest,
 )
+from ._quote_customers import quote_customer_ids, validate_quote_customer_ids
 from ._quote_numbers import quote_batch_peers, validate_quote_batch_peers
 from ._schema import (
     DATASETS, DATE_DATASETS, DATE_PACKAGE_VERSION,
@@ -328,6 +329,10 @@ def read_package(package_path: Path) -> tuple[Manifest, Payload]:
         validate_date_metadata(manifest.get("date_changes"), selected, typed_payload)
         if enabled_media - {"product_images"}:
             raise ValueError("日期业务包只能附带所选产品的图片。")
+    if "quote_customer_ids" in manifest:
+        if version != DATE_PACKAGE_VERSION:
+            raise ValueError("报价客户标识仅适用于日期包。")
+        validate_quote_customer_ids(manifest["quote_customer_ids"], typed_payload)
     if "quote_batch_peers" in manifest:
         if version != DATE_PACKAGE_VERSION or "quotes" not in selected:
             raise ValueError("只有含报价的日期业务包可以携带报价批次信息。")
@@ -415,6 +420,7 @@ def export_package(
             raise ValueError("按日期导出可附带所选产品的图片。图纸请通过完整导出打包。")
     payload: Payload = {}
     product_rows: list[dict[str, object]] = []
+    customer_ids: dict[str, str] = {}
     costing = None
     has_tube_weights = False
     with connect(database_path) as connection:
@@ -441,6 +447,8 @@ def export_package(
                 )]
             if key == "products":
                 product_rows = [dict(row) for row in rows if row["active"] == 1]
+            if key == "quotes" and bounds is not None and "customers" in selected:
+                customer_ids = quote_customer_ids(connection, rows)
             for row in rows:
                 for column in LOCAL_MEDIA_COLUMNS.get(key, set()):
                     row[column] = ""
@@ -483,6 +491,8 @@ def export_package(
         # Earlier v20 writers have no such field, so a split remains possible.
         if "quotes" in selected:
             manifest["quote_batch_peers"] = peers
+            if "customers" in selected:
+                manifest["quote_customer_ids"] = customer_ids
         manifest["version"] = DATE_PACKAGE_VERSION
         manifest["date_changes"] = {"start": date_range[0], "end": date_range[1], "deletions": deletions}
     output_path.parent.mkdir(parents=True, exist_ok=True)

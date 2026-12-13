@@ -84,6 +84,9 @@ class ContractService:
             raise ValueError("合同草稿明细无效。")
         contract_rows = [dict(item) for item in draft_items]
         for row in contract_rows:
+            # Single-line inputs discard newlines. Only normalize this display copy.
+            for field in ("oe_no", "product_name", "models", "note"):
+                row[field] = " / ".join(line.strip() for line in str(row.get(field) or "").splitlines() if line.strip())
             row["unit_price"] = _unit_price(_parse_unit_price(row.get("unit_price"), "来源报价单价"))
         minimum_rows = 0 if contract_draft.get("source_quote_no") else 3
         while len(contract_rows) < minimum_rows:

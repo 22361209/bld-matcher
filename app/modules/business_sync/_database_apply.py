@@ -15,6 +15,7 @@ from app.modules.products.option_values import register_product_option_values
 from app.modules.quotes.service import ensure_drawing_customer
 from app.modules.tubes.bom_catalog import normalize_imported_borrows
 from app.platform.audit_store import log_event
+from app.platform.record_revision import revision_time
 from app.product_media import check_discovered_image_ownership, product_image_deletion_paths
 
 from ._authorization import SyncAccess, SyncPermissionError
@@ -25,8 +26,6 @@ from ._comparison import (
     check_archived_material_changes,
     check_bom_identities,
     columns,
-    customer_collisions,
-    customer_name_key,
     package_digest,
     incoming_status,
     legacy_material_matches,
@@ -45,6 +44,7 @@ from ._product_drawings import (
     apply_drawing_references, archive_deleted_drawings, check_imported_drawings, deletion_paths, drawing_import_problem,
 )
 from ._product_image_transfer import PRODUCT_IMAGE_SLOTS_FIELD, product_image_entries
+from ._quote_customers import customer_collisions, customer_name_key
 from ._quote_numbers import plan_quote_numbers, reserve_imported_numbers
 from ._schema import DATASETS, LOCAL_MEDIA_COLUMNS, MEDIA_DATASETS
 from ._development import apply_aggregates, verify_applied_files
@@ -58,11 +58,11 @@ MediaCopy = Callable[
 ]
 MediaRestore = Callable[[list[tuple[Path, Path | None]]], None]
 ProductImageApply = Callable[
-    [sqlite3.Connection, Path, dict[str, object], Path, list[tuple[Path, Path | None]]],
+    [sqlite3.Connection, Path, dict[str, object], Path, list[tuple[Path, Path | None]], dict[str, str]],
     int,
 ]
 QuoteCustomerResolver = Callable[
-    [sqlite3.Connection, dict[str, list[dict[str, object]]], dict[str, str | None]],
+    [sqlite3.Connection, dict[str, list[dict[str, object]]], dict[str, str | None], dict[str, str]],
     None,
 ]
 
@@ -152,6 +152,8 @@ def _write_values(
     values = [incoming[column] for column in write_columns]
     if key == "quotes" and local_row is not None and "version" in write_columns:
         values[write_columns.index("version")] = int(local_row["version"] or 0) + 1
+    if key == "products" and local_row is not None and incoming["updated_at"] == local_row["updated_at"]:
+        values[write_columns.index("updated_at")] = revision_time(local_row["updated_at"])
     return values
 
 
@@ -159,6 +161,7 @@ def resolve_quote_customers(
     connection: sqlite3.Connection,
     payload: dict[str, list[dict[str, object]]],
     mappings: dict[str, str | None],
+    customer_ids: dict[str, str],
 ) -> None:
     unresolved = unresolved_customers(connection, payload)
     if not unresolved:
@@ -169,7 +172,7 @@ def resolve_quote_customers(
     for name in unresolved:
         target = mappings.get(name)
         if target is None:
-            sync_id = customer_sync_id(name)
+            sync_id = customer_ids.get(customer_name_key(name)) or customer_sync_id(name)
             existing = connection.execute("SELECT name FROM customers WHERE sync_id = ?", (sync_id,)).fetchone()
             if existing is None:
                 connection.execute("INSERT INTO customers (name, sync_id) VALUES (?, ?)", (name, sync_id))
@@ -253,7 +256,8 @@ def _apply_package(
             raise ValueError("预览后数据包或本机数据已变化，请重新上传预览。")
         check_product_identities(connection, payload, date_changes)
         check_bom_identities(connection, payload)
-        blocked_customers = customer_collisions(connection, payload)
+        customer_ids = cast(dict[str, str], manifest.get("quote_customer_ids", {}))
+        blocked_customers = customer_collisions(connection, payload, customer_ids)
         plan_quote_numbers(
             connection, payload.get("quotes", []), cast(dict, manifest.get("quote_batch_peers", {})),
             legacy_v1=manifest["version"] == 1,
@@ -287,6 +291,7 @@ def _apply_package(
         imported_numbers: set[str] = set()
         imported_tubes: set[str] = set()
         imported_products: set[str] = set()
+        previous_image_revisions: dict[str, str] = {}
         new_products: set[str] = set()
         kept_deleted_products: set[str] = set()
         previous_tubes = bom_tube_references(connection) if payload.get("tubes") else {}
@@ -310,6 +315,10 @@ def _apply_package(
             updates = ", ".join(f"{column}=excluded.{column}" for column in write_columns if column != identity)
             local_rows = connection.execute(f"SELECT * FROM {table}").fetchall()
             local = {str(row[identity]): row for row in local_rows}
+            if key == "products" and structured_product_images:
+                # An accepted price conflict can overwrite updated_at with a remote clock.
+                # Invalidate the local revision visible before either write, once per product.
+                previous_image_revisions = {code: row["updated_at"] for code, row in local.items()}
             material_matches = legacy_material_matches(local, syncable_rows, material_sources) if key == "materials" else None
             bom_matches = bom_origin_matches(local_rows, syncable_rows) if key == "bom_links" else {}
             counts = {
@@ -432,7 +441,8 @@ def _apply_package(
             if kept_deleted_products:
                 slots = [entry for entry in product_image_entries(manifest) if entry["bld_no"] not in kept_deleted_products]
                 manifest = {**manifest, "media": {**cast(dict, manifest["media"]), PRODUCT_IMAGE_SLOTS_FIELD: slots}}
-            product_image_apply_fn(connection, package_path, manifest, media_backup_root, media_changes)
+            product_image_apply_fn(connection, package_path, manifest, media_backup_root, media_changes,
+                                   previous_image_revisions)
         image_root = media_dirs.get("product_images")
         if image_root and new_products:
             check_discovered_image_ownership(connection, new_products, image_root)
@@ -455,14 +465,14 @@ def _apply_package(
                     if access is not None:
                         access.require("view_customers")
                     if customer_mappings.get(name) != expected:
-                        raise ValueError(f"「{name}」与本机另一客户同名，请明确映射到同一标识的客户「{expected}」。")
+                        raise ValueError(f"「{name}」与本机客户名称不一致，不能按同名匹配。请明确映射到同一标识的客户「{expected}」。")
                     quote["customer_name"] = expected
             for name in unresolved_customers(connection, written):
                 if access is not None:
                     access.require("view_customers" if customer_mappings.get(name) else "add_customers")
                 if name in customer_mappings and customer_mappings[name] is None:
                     new_names.add(name)
-            resolve_quote_customers_fn(connection, written, customer_mappings)
+            resolve_quote_customers_fn(connection, written, customer_mappings, customer_ids)
         _normalize_quote_customer_links(
             connection, imported_quotes=imported_quotes, renamed=renamed, new_names=new_names,
         )

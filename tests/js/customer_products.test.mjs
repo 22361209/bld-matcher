@@ -117,6 +117,9 @@ test("a late drawing response cannot change another product's preview, download 
   const download = new Link();
   const next = new Element();
   const setCurrent = new Element();
+  class Input extends Element {}
+  const fileInput = new Input();
+  const uploadStatus = new Element();
   doc.body = new Element({ page: "customers.detail" });
   doc.createElement = () => new Element();
   doc.children["[data-customer-drawing-modal]"] = modal;
@@ -124,8 +127,10 @@ test("a late drawing response cannot change another product's preview, download 
     "[data-drawing-stage]": stage, "[data-drawing-caption]": caption,
     "[data-drawing-next]": next, "[data-drawing-download]": download,
     "[data-drawing-set-current]": setCurrent,
+    "[data-drawing-file-input]": fileInput, "[data-drawing-intake]": new Element(),
+    "[data-drawing-upload-status]": uploadStatus,
   };
-  const mocks = { document: doc, HTMLElement: Element, HTMLInputElement: class extends Element {}, HTMLAnchorElement: Link };
+  const mocks = { document: doc, HTMLElement: Element, HTMLInputElement: Input, HTMLAnchorElement: Link };
   Object.assign(globalThis, mocks);
   t.after(() => Object.keys(mocks).forEach(key => { delete globalThis[key]; }));
   const pending = new Map();
@@ -133,7 +138,7 @@ test("a late drawing response cannot change another product's preview, download 
   t.mock.method(globalThis, "fetch", async (url, init) => {
     if (init.method === "POST") {
       changes.push([url, init.body.get("file_id"), init.body.get("version_no"), init.body.get("version")]);
-      return { ok: false, json: async () => ({ ok: false }) };
+      return { ok: false, status: 409, json: async () => ({ ok: false }) };
     }
     // Deliberately resolve the old response even if the transport has been aborted.
     return new Promise(resolve => pending.set(url, resolve));
@@ -141,7 +146,7 @@ test("a late drawing response cannot change another product's preview, download 
   await import("../../static/pages/customer_products.js?test-async");
   const open = id => doc.listeners.click({ target: new Element({
     productId: String(id), bldNo: "K" + id, kindLabel: "客户图纸", kind: "customer",
-    versionsUrl: "versions/" + id, currentUrl: "current/" + id,
+    versionsUrl: "versions/" + id, currentUrl: "current/" + id, uploadUrl: "upload/" + id,
   }) });
   const close = () => doc.listeners.keydown({ key: "Escape" });
   const show = async id => {
@@ -166,6 +171,13 @@ test("a late drawing response cannot change another product's preview, download 
   next.listeners.click();
   await setCurrent.listeners.click();
   assert.deepEqual(changes, [["current/2", "21", "1", "revision-2"]]);
+  fileInput.value = "old.pdf";
+  fileInput.files = [new File(["old"], "old.pdf", { type: "application/pdf" })];
+  fileInput.listeners.change();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(changes.at(-1), ["upload/2", null, null, "revision-2"]);
+  assert.equal(fileInput.value, "old.pdf");
+  assert.match(uploadStatus.textContent, /保留所选文件 old.pdf/);
   close();
   assert.ok(download.hidden);
   assert.equal(download.href, undefined);

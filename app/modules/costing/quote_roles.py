@@ -81,6 +81,8 @@ def line_quote_role(item: dict) -> str | frozenset[str]:
         return "unknown"
     if len(options) > 1:
         return options if _BUNDLE_WORDS.fullmatch(remainder) else "unknown"
+    if options and options <= {"inner", "outer"} and remainder in {"费", "费用", "工费", "印刷费", "加工费"}:
+        return next(iter(options))
     if name in _INNER_NAMES or category == "内包装":
         return "inner"
     if name in _OUTER_NAMES or line_identity_changes(item).get("name") == "纸箱":
@@ -110,10 +112,10 @@ def line_quote_role(item: dict) -> str | frozenset[str]:
         return "packing_unassigned"
     if any(word in name or word in category for word in FREIGHT_WORDS):
         return "unknown"
+    if options & {"inner", "outer"} or "包装" in name:
+        return "unknown"
     if ball_section:
         return "assembly"
-    if any(word in name for word in ("包装", "内袋", "外箱")):
-        return "unknown"
     if _SURFACE.search(name) or category in {"表面处理", "表明处理", "电泳"}:
         return "unknown"
     if category in _WELD_CATEGORIES or name in _WELD_NAMES:

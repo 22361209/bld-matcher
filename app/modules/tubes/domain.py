@@ -149,6 +149,7 @@ class TubeImportRow:
     source_row: int
     weight_length_mm: float | None = None
     weight_recomputed: bool = False
+    raw_code: str = ""
 
     @property
     def abbreviated_borrow(self) -> bool:
@@ -172,6 +173,21 @@ class TubeImportRow:
         return weight
 
 
+def validate_unique_rows(rows: Sequence[TubeImportRow]) -> None:
+    def label(row: TubeImportRow) -> str:
+        weight = f"{row.weight_kg} kg" if row.weight_kg is not None else "未填重量"
+        return f"第 {row.source_row} 行 {row.raw_code or row.code}（{weight}）"
+
+    by_code: dict[str, TubeImportRow] = {}
+    for row in rows:
+        prior = by_code.get(row.code.casefold())
+        if prior is not None:
+            raise ValueError(
+                f"管件编号重复：{prior.source_sheet} {label(prior)}与{label(row)}对应同一编号 {row.code}，请核对后重新导入。"
+            )
+        by_code[row.code.casefold()] = row
+
+
 def row_from_2026(values: Sequence[Any], row_number: int) -> TubeImportRow | None:
     if len(values) < 19:
         return None
@@ -181,6 +197,10 @@ def row_from_2026(values: Sequence[Any], row_number: int) -> TubeImportRow | Non
         return None
     spec_text = clean_text(values[4]) or clean_text(values[5])
     note = clean_text(values[11])
+    for column, value in zip("MNOPQRS", values[12:19], strict=True):
+        if isinstance(value, str) and ("," in value or "，" in value):
+            if not re.fullmatch(r"[+-]?[1-9][0-9]{0,2}(?:,[0-9]{3})+(?:\.[0-9]+)?", value.strip()):
+                raise ValueError(f"2026 第 {row_number} 行 {code}：{column} 列数字分组不明确，请核对并使用小数点。")
     dimensions = {
         "outer_diameter_mm": number_or_none(values[12]),
         "inner_diameter_mm": number_or_none(values[13]),
@@ -195,6 +215,7 @@ def row_from_2026(values: Sequence[Any], row_number: int) -> TubeImportRow | Non
         raise ValueError(f"2026 第 {row_number} 行 {code}：{exc}") from exc
     return TubeImportRow(
         code=code,
+        raw_code=clean_text(raw_code),
         tube_type=classify_tube(name=values[9], form_type=values[10], spec_text=spec_text),
         spec_text=spec_text,
         weight_kg=weight,

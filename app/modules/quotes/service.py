@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import logging
 import math
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -8,6 +9,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
+from time import time
 from typing import cast
 
 from .domain import (
@@ -25,6 +27,7 @@ from .domain import (
     build_quote_filters,
     clean_multiline,
     compact_text,
+    drawing_link_version,
     rounded_quote_price,
 )
 from .ports import (
@@ -602,7 +605,14 @@ class QuoteService:
                 repository.audit("修正报价记录", after, actor=actor)
         return after
 
-    def delete(self, quote_id: int, *, actor: str, expected_version: int | None = None) -> QuoteRecord:
+    def deletion_links(self, records: Sequence[QuoteRecord]) -> dict[int, tuple[int, str]]:
+        with self.unit_of_work_factory() as unit_of_work:
+            links = unit_of_work.repository.drawing_links([record.id for record in records])
+        return {key: (len(items), drawing_link_version(items)) for key, items in links.items() if items}
+
+    def delete(
+        self, quote_id: int, *, actor: str, expected_version: int | None = None, expected_drawings: str = "",
+    ) -> QuoteRecord:
         with self.unit_of_work_factory() as unit_of_work:
             before = unit_of_work.repository.lock_for_edit(quote_id)
             if before is None:
@@ -611,6 +621,12 @@ class QuoteService:
                 raise QuoteVersionConflictError(
                     quote_id, expected_version=expected_version, current_version=before.version
                 )
+            if expected_version is not None:
+                links = unit_of_work.repository.drawing_links([quote_id]).get(quote_id, [])
+                if expected_drawings != drawing_link_version(links):
+                    raise QuoteVersionConflictError(
+                        quote_id, expected_version=expected_version, current_version=before.version
+                    )
             record = unit_of_work.repository.delete(quote_id)
             if record is None:
                 raise QuoteNotFoundError(quote_id)
@@ -638,68 +654,85 @@ class QuoteService:
         except Exception as exc:
             logger.exception("Quote import preview parsing failed")
             raise QuoteImportError("无法解析报价文件，请检查文件内容和格式。") from exc
-        for row in preview.get("rows", []):
+        rows = preview["rows"]
+        if not rows:
+            return preview
+        requested = {row["bld_no"] for row in rows if row.get("status") == "valid"}
+        with self.unit_of_work_factory() as unit:
+            client, products = unit.repository.import_targets(customer, requested)
+        rows[0].update(_issued=time(), _customer=client)
+        for row in rows:
             if row.get("status") != "valid":
                 continue
             bld_no = str(row.get("bld_no") or "").strip()
             try:
-                self._validate_product(bld_no)
+                identity = products.get(bld_no.upper())
+                if not identity:
+                    raise QuoteValidationError(
+                        "quote.bld_unknown", f"产品目录中不存在 BLD 号 {bld_no} 或编号不唯一，请核对。", field="bld_no",
+                    )
+                if not client:
+                    raise QuoteValidationError("quote.customer_unknown", "客户已变更，请重新预览。")
                 draft = build_quote_draft(row, actor="preview")
-                row.update(tax_price=draft.tax_price, net_price=draft.net_price, quote_date=draft.quote_date)
+                row.update(_product=identity, tax_price=draft.tax_price, net_price=draft.net_price, quote_date=draft.quote_date)
             except QuoteValidationError as exc:
                 row["status"] = "invalid"
                 row["error"] = str(exc)
-            else:
-                continue
-            preview["counts"]["valid"] -= 1
-            preview["counts"]["invalid"] += 1
+                preview["counts"]["valid"] -= 1
+                preview["counts"]["invalid"] += 1
         return preview
 
     def encode_import_rows(self, rows: list[dict]) -> str:
         return self.import_port.encode(rows)
 
     def apply_import_payload(self, payload: str, *, actor: str) -> tuple[int, int]:
+        _, imported, skipped, _ = self.confirm_import(payload, actor=actor)
+        return imported, skipped
+
+    def confirm_import(self, payload: str, *, actor: str) -> tuple[str, int, int, bool]:
+        key = hashlib.sha256(payload.encode()).hexdigest()
         try:
-            rows = self.import_port.decode(payload)
-        except Exception as exc:
-            logger.info("Quote import payload decode failed", exc_info=True)
-            raise QuoteImportError("导入数据无法解码或已过期。") from exc
-        try:
-            with self.import_lock_port(actor, "报价记录批量导入"):
-                return self._apply_import_rows(rows, actor=actor)
+            with self.unit_of_work_factory() as unit:
+                previous = unit.repository.begin_import(key)
+                try:
+                    rows = self.import_port.decode(payload)
+                except (ValueError, KeyError, OSError, TypeError) as exc:
+                    raise QuoteImportError("预览已过期或源文件已变化，请重新预览。") from exc
+                if previous is not None:
+                    return *previous, True
+                with self.import_lock_port(actor, "报价记录批量导入"):
+                    result = self._apply_import_rows(unit.repository, rows, actor=actor)
+                    unit.repository.finish_import(key, *result)
+                    unit.commit()
+                    return *result, False
         except ImportLockBusyError as exc:
             raise QuoteImportBusyError(str(exc)) from exc
 
-    def _apply_import_rows(self, rows: list[dict], *, actor: str) -> tuple[int, int]:
+    def _apply_import_rows(self, repository: QuoteRepository, rows: list[dict], *, actor: str) -> tuple[str, int, int]:
+        eligible = [row for row in rows if row.get("status") == "valid"]
+        customer_id = None
+        if eligible and "_customer" in rows[0]:
+            client, products = repository.import_targets(eligible[0]["customer_name"], {r["bld_no"] for r in eligible})
+            if not client or client != rows[0]["_customer"]:
+                raise QuoteImportError("客户已变更，请重新预览。")
+            customer_id = client[0]
+            for row in eligible:
+                if not row.get("_product") or products.get(row["bld_no"].upper()) != row["_product"]:
+                    raise QuoteImportError(f"第 {row['row']} 行产品已变更，请重新预览。")
+        quote_no = ""
         imported = 0
-        skipped = 0
-        with self.unit_of_work_factory() as unit_of_work:
-            quote_no = ""
-            for row in rows:
-                if row.get("status") != "valid":
-                    skipped += 1
-                    continue
-                if not quote_no:
-                    quote_no = self._next_quote_no(unit_of_work.repository)
-                values = dict(row)
-                values.update(
-                    {
-                        "quoted_by": actor,
-                        "source_type": "excel",
-                        "source_text": "",
-                        "attachment_path": "",
-                        "quote_no": quote_no,
-                    }
-                )
-                try:
-                    draft = build_quote_draft(values, actor=actor)
-                    customer_id = self._validate_targets(bld_no=draft.bld_no, customer_name=draft.customer_name)
-                    draft = replace(draft, customer_id=customer_id)
-                except QuoteValidationError:
-                    skipped += 1
-                    continue
-                record = unit_of_work.repository.add(draft)
-                unit_of_work.repository.audit("新增报价记录", record, actor=actor)
-                imported += 1
-            unit_of_work.commit()
-        return imported, skipped
+        for row in eligible:
+            values = dict(row, quoted_by=actor, source_type="excel", source_text="", attachment_path="")
+            try:
+                draft = build_quote_draft(values, actor=actor)
+                target = customer_id or self._validate_targets(bld_no=draft.bld_no, customer_name=draft.customer_name)
+            except QuoteValidationError:
+                if customer_id:
+                    raise
+                continue
+            if not quote_no:
+                quote_no = self._next_quote_no(repository)
+            record = repository.add(replace(draft, customer_id=target, quote_no=quote_no))
+            repository.audit("新增报价记录", record, actor=actor)
+            imported += 1
+        return quote_no, imported, len(rows) - imported

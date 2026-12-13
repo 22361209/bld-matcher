@@ -140,6 +140,9 @@ test("quote edit payload preserves special characters and only accepts matching 
 
   assert.equal(payload.customer_name, special);
   assert.equal(payload.remark, special);
+  const linked = parseQuoteEditPayload({ ...payload, drawing_count: 2, drawing_version: "links" });
+  assert.equal(linked.drawing_version, "links");
+  assert.match(quoteDeleteConfirmation(linked), /解除 2 条图纸关联，保留图纸文件/);
   assert.equal(payload.net_price, "");
   assert.equal(payload.tax_price, "12.34");
   assert.equal(payload.edit_url, "/quotes/42/edit");

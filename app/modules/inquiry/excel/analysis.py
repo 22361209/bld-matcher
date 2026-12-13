@@ -26,7 +26,7 @@ from .reader import (
     _find_xlsx_inquiry_columns_from_rows,
     _manual_match_columns,
     _row_match_values,
-    _selected_match_row_is_header,
+    header_signature,
 )
 
 
@@ -76,7 +76,7 @@ def summary_row(
     match,
     customer_product_code: str = "",
     variant_option_rows: list[dict] | None = None,
-    *, cleared: bool = False,
+    *, cleared: bool = False, unavailable: str = "",
 ) -> dict:
     parts = split_codes(inquiry_oe)
     match_note = ""
@@ -94,6 +94,8 @@ def summary_row(
 
     if cleared:
         match_note = "已手动清除匹配"
+    elif unavailable:
+        match_note = unavailable
     elif len(parts) > 1:
         if match and match.matched_codes:
             notes = [f"命中号码：{', '.join(match.matched_codes)}"]
@@ -141,7 +143,7 @@ class SheetLayout:
     first_data_row: int
     columns: dict[str, int]
     match_columns: list[int]
-    skip_headers: bool = True
+    repeated_header: dict[int, str] | None = None
 
 
 def _empty_summary() -> dict:
@@ -169,7 +171,7 @@ def _append_rows(
             else ""
         )
         match_values = _row_match_values(values, layout.match_columns)
-        if layout.skip_headers and _selected_match_row_is_header(match_values):
+        if layout.repeated_header and header_signature(values) == layout.repeated_header:
             continue
         inquiry_oe = _combined_match_text(match_values)
         inquiry_desc = _cell_from_values(values, columns["description"]) if "description" in columns else ""
@@ -213,7 +215,7 @@ def _append_rows(
             summary["unmatched"] += 1
             row_summary = summary_row(
                 row_index, inquiry_oe, inquiry_name, None, customer_product_code,
-                cleared=bool(adjustment and adjustment.clear_match),
+                cleared=bool(adjustment and adjustment.clear_match), unavailable=catalog.unavailable_reason(inquiry_oe),
             )
             row_summary["adjustment_key"] = adjustment_key
         if source is not None:
@@ -241,6 +243,7 @@ def analyze_xlsx_with_bld(
     include_source_columns: bool = False,
     header_rows: dict[int, int] | None = None,
     *,
+    number_list: bool = False,
     write_sheet: Callable[[SheetLayout, list[dict]], None] | None = None,
 ) -> dict:
     workbook = load_workbook(inquiry_path, read_only=True, data_only=True)
@@ -265,7 +268,7 @@ def analyze_xlsx_with_bld(
             else:
                 selected_match_columns = [column + 1 for column in manual_match_columns]
                 header_row, headers = read_only_xlsx_header(
-                    inquiry_path, sheet, manual_match_columns, override, include_headers=include_source_columns,
+                    inquiry_path, sheet, manual_match_columns, override, include_headers=True,
                 )
                 if header_row is None:
                     continue
@@ -284,7 +287,8 @@ def analyze_xlsx_with_bld(
                 identifiers.add(customer_code_column + 1)
             inputs = identifiers.union(columns.values())
             layout = SheetLayout(
-                sheet_number, first_data_row, columns, selected_match_columns, skip_headers=override != 0,
+                sheet_number, first_data_row, columns, selected_match_columns,
+                repeated_header=None if number_list or not header_row else header_signature(headers),
             )
             first_result = len(summary["rows"])
             with closing(cached_xlsx_rows(inquiry_path, sheet, first_data_row, inputs, identifiers=identifiers)) as rows:

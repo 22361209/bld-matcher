@@ -19,7 +19,7 @@ from app.helpers import (
 from app.security import actor_name, can, permission_required, wants_json_response
 
 from app.platform.record_revision import EditConflict
-from .edit_revision import material_revision
+from .edit_revision import material_edit_fields, material_revision
 from .factory import get_material_service
 from .infrastructure import MaterialImportBusyError
 from .list_query import column_filters_from_request, pagination as build_pagination
@@ -210,7 +210,7 @@ def register(app) -> None:
         if not item:
             flash("材料明细不存在。", "error")
             return redirect(url_for("material_items"))
-        return render_template("material_item_form.html", item=item, revision=material_revision(item), resolve_bom=request.args.get("resolve") == "1")
+        return render_template("material_item_form.html", **material_edit_fields(item), resolve_bom=request.args.get("resolve") == "1")
 
     @app.post("/materials/items/save")
     @permission_required("manage_material_items")

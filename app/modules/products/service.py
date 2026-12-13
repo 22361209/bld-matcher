@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Lock
@@ -143,6 +143,12 @@ class ProductService:
         with self.unit_of_work_factory() as unit_of_work:
             return unit_of_work.repository.stats()
 
+    def require_mapping_target(self, transaction: object, bld_no: str, revision: str | None) -> None:
+        product = self.unit_of_work_factory().join(transaction).get_by_bld(bld_no)
+        if (not product or not product.active or product.bld_no != compact_text(bld_no)
+                or (revision is not None and record_revision(product.web_payload()) != revision)):
+            raise EditConflict("所选产品已变更、停用或页面已过期，请重新选择产品后核对。")
+
     def _load_catalog(self) -> ProductCatalog | None:
         legacy_aliases = self.legacy_alias_port()
         with self.unit_of_work_factory() as unit_of_work:
@@ -154,8 +160,8 @@ class ProductService:
             # Never publish an index if another worker changed its inputs while it was being built.
             catalog: ProductCatalog | None = None
             for _ in range(3):
-                snapshot, rows, aliases = repository.catalog_snapshot()
-                catalog = ProductCatalog(rows, manual_map=aliases, legacy_aliases=legacy_aliases) if rows else None
+                snapshot, rows, aliases, inactive = repository.catalog_snapshot()
+                catalog = ProductCatalog(rows, manual_map=aliases, legacy_aliases=legacy_aliases, inactive_blds=inactive) if rows else None
                 current_aliases = self.legacy_alias_port()
                 with self._catalog_lock:
                     if legacy_aliases == current_aliases and repository.catalog_version() == snapshot:
@@ -222,6 +228,7 @@ class ProductService:
         image_files: list[tuple[int, object]] | None = None,
         drawing_file: object | None = None,
         copy_drawing: bool = True,
+        expected_source_revision: str | None = None,
     ) -> ProductRecord:
         target_bld_no = str(data.get("bld_no") or "").strip()
         if not target_bld_no:
@@ -230,6 +237,10 @@ class ProductService:
             # Reserve the writer before checking that the copy target is still unused.
             unit_of_work.repository.begin_media_write()
             source = unit_of_work.repository.get(source_product_id)
+            if expected_source_revision is not None and (
+                source is None or expected_source_revision != record_revision(source.web_payload())
+            ):
+                raise EditConflict("复制来源已变更或删除，请在新窗口核对最新资料，重新选择产品后再复制。")
             if source is None:
                 raise ProductNotFoundError(source_product_id)
             if unit_of_work.repository.get_by_bld(target_bld_no) is not None:
@@ -246,6 +257,17 @@ class ProductService:
             unit_of_work.commit()
         self.invalidate_catalog()
         return product
+
+    def rename_in_transaction(
+        self, old_bld_no: str, new_bld_no: str, *, transaction: object, on_rollback: ExitStack,
+        on_commit: ExitStack, actor: str, backup_path: Path,
+    ) -> dict[str, int]:
+        """Join the API writer and keep the original files recoverable until its commit."""
+        repository = self.unit_of_work_factory().join(transaction)
+        on_rollback.callback(repository.rollback_rename_media)
+        on_commit.callback(self.invalidate_catalog)
+        on_commit.callback(repository.finalize_rename_media)
+        return repository.rename_bld_no(old_bld_no, new_bld_no, actor=actor, backup_path=backup_path)
 
     def rename_bld_no(
         self,

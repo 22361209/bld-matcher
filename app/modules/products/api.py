@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import ExitStack
 from datetime import datetime
 from functools import wraps
 
@@ -93,23 +94,25 @@ def update_product_price_v1(product_id: int, *, payload: ProductPriceUpdateReque
     return success_response(data.model_dump(mode="json"))
 
 
-@product_v1_api.post("/api/v1/products/<bld_no>/rename")
+@product_v1_api.post("/api/v1/products/<bld:bld_no>/rename", merge_slashes=False)
 @api_scope_required("products:admin")
-@idempotency_required
+@idempotency_required(atomic=True, with_files=True)
 @api_schema(ProductRenameRequest)
 @_product_api_errors
-def rename_product_bld_no_v1(bld_no: str, *, payload: ProductRenameRequest):
+def rename_product_bld_no_v1(bld_no: str, *, payload: ProductRenameRequest, transaction: object,
+                             on_rollback: ExitStack, on_commit: ExitStack):
     backup_path = (
         DATA_DIR
         / "local-backups"
         / f"before-bld-rename-{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}.sqlite3"
     )
     try:
-        counts = get_product_service().rename_bld_no(
+        counts = get_product_service().rename_in_transaction(
             bld_no,
             payload.new_bld_no,
             actor=api_actor_name(),
             backup_path=backup_path,
+            transaction=transaction, on_rollback=on_rollback, on_commit=on_commit,
         )
     except ValueError as exc:
         raise ApiError("product.rename.invalid", str(exc), 400) from exc

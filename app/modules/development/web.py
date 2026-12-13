@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-from collections import Counter
 
 from flask import abort, flash, redirect, render_template, request, url_for
 
@@ -24,19 +23,19 @@ def register(app) -> None:
         legacy = request.args.get("type") == "legacy"
         archived = legacy and request.args.get("archived") == "1"
         legacy_status = request.args.get("status", "") if legacy else ""
-        rows = get_development_service().list_projects(query=query, status=legacy_status, include_archived=archived,
-                                                      worksheet=not legacy)
-        selected, status_options = [], []
-        if not legacy:
-            requested = set(request.args.getlist("status"))
-            selected = [value for value in WORKSHEET_STATUSES if value in requested]
-            counts = Counter(row["status"] for row in rows)
-            status_options = [{"value": value, "label": label, "count": counts[value]}
-                              for value, label in WORKSHEET_STATUSES.items()]
-            if selected:
-                rows = [row for row in rows if row["status"] in selected]
-        page_rows, pagination = paginate(rows)
-        return render_template("development_list.html", projects=page_rows, total=len(rows), pagination=pagination,
+        requested = set(request.args.getlist("status"))
+        selected = [] if legacy else [value for value in WORKSHEET_STATUSES if value in requested]
+        page = max(1, request.args.get("page", 1, type=int))
+        page_size = 30
+        page_rows, total, counts = get_development_service().project_page(
+            query=query, statuses=[legacy_status] if legacy_status else selected,
+            include_archived=archived, worksheet=not legacy, page=page, page_size=page_size,
+        )
+        status_options = [] if legacy else [
+            {"value": value, "label": label, "count": counts[value]} for value, label in WORKSHEET_STATUSES.items()
+        ]
+        pagination = paginate(total, page, page_size)
+        return render_template("development_list.html", projects=page_rows, total=total, pagination=pagination,
                                labels=LABELS if legacy else WORKSHEET_STATUSES, legacy=legacy,
                                filters={"q": query, "status": legacy_status, "archived": archived},
                                selected_statuses=selected, status_options=status_options)

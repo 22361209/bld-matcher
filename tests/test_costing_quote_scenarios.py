@@ -36,6 +36,17 @@ def quote(sheet, **flags):
 
 
 class CostingQuoteScenariosTest(TestCase):
+    def test_box_fees_in_a_welding_section_still_follow_the_packaging_option(self):
+        flags = dict(stage="weld", ecoat=False, inner=False, outer=False, freight=False)
+        for name in ("内盒", "内盒费", "内盒印刷费"):
+            with self.subTest(name=name):
+                sheet = model(items=[{"name": "焊接工费", "amount": "40"},
+                                     {"category": "焊接组件", "name": name, "amount": "10"}])
+                self.assertEqual(line_quote_role(sheet["items"][1]), "inner")
+                self.assertEqual(quote(sheet, **flags)["minimum_tax_price"], "55")
+                self.assertEqual(quote(sheet, **dict(flags, inner=True))["minimum_tax_price"], "68.75")
+        self.assertEqual(line_quote_role({"category": "焊接组件", "name": "内盒待分摊"}), "unknown")
+
     def test_all_32_combinations_and_full_sheet_approved_price(self):
         sheet = model()
         before = deepcopy(sheet)

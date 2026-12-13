@@ -1,3 +1,5 @@
+import { attachmentFilename } from "../components/excel_save.js?v=20261213-1";
+
 const maxCents = 99_999_999_999_999_999n;
 const powerOfTen = (places) => 10n ** BigInt(places);
 const invalidGrouping = text => text.includes(",") && !/^\+?\d{1,3}(?:,\d{3})+(?:\.\d*)?(?:e[+-]?\d+)?$/i.test(text);
@@ -217,6 +219,23 @@ export function setupContractProductLookup(body, { isSalesContract, syncRows }) 
   body.addEventListener("blur", lookup, true);
 }
 
+export async function downloadSalesContract(form) {
+  // Keep the original controls and signed selection in place on any failure.
+  const response = await fetch(form.action, {
+    method: "POST", body: new URLSearchParams(new FormData(form)), headers: { Accept: "application/json" },
+  });
+  const filename = attachmentFilename(response);
+  if (!filename || !/\.pdf$/i.test(filename) || !response.headers.get("Content-Type")?.startsWith("application/pdf")) {
+    const result = await response.json().catch(() => null);
+    throw new Error(result?.error || "未取得销售合同，请检查登录状态和合同记录。");
+  }
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(await response.blob());
+  link.download = filename;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+}
+
 const bindContractForm = (form) => {
   const body = form.querySelector("[data-purchase-rows]");
   const addButton = form.querySelector("[data-add-purchase-row]");
@@ -238,6 +257,7 @@ const bindContractForm = (form) => {
   const confirmSubmitButton = confirmModal?.querySelector("[data-purchase-confirm-submit]");
   const confirmCancelButtons = confirmModal?.querySelectorAll("[data-purchase-confirm-cancel]");
   let confirmedSubmit = false;
+  let generating = false;
 
   const setFeedback = (text) => {
     if (!(feedback instanceof HTMLElement)) return;
@@ -385,7 +405,11 @@ const bindContractForm = (form) => {
     }
   });
 
-  form.addEventListener("submit", (event) => {
+  form.addEventListener("submit", async (event) => {
+    if (generating) {
+      event.preventDefault();
+      return;
+    }
     if (!confirmedSubmit) {
       event.preventDefault();
       if (form.reportValidity()) {
@@ -397,14 +421,30 @@ const bindContractForm = (form) => {
       submitButton.disabled = true;
       submitButton.textContent = "正在生成...";
     }
-    setFeedback("已确认生成 PDF，浏览器会开始下载；生成记录可在页面底部「最近合同」查看。");
-    window.setTimeout(() => {
+    const reset = () => {
+      generating = false;
       confirmedSubmit = false;
       if (submitButton instanceof HTMLButtonElement) {
         submitButton.disabled = false;
         submitButton.textContent = submitButtonText || "生成 PDF";
       }
-    }, 6000);
+    };
+    if (!isSalesContract) {
+      setFeedback("已确认生成 PDF，浏览器会开始下载。");
+      window.setTimeout(reset, 6000);
+      return;
+    }
+    event.preventDefault();
+    generating = true;
+    setFeedback("正在生成销售合同…");
+    try {
+      await downloadSalesContract(form);
+      setFeedback("销售合同已生成，可在最近合同中查看。");
+    } catch (error) {
+      setFeedback(error instanceof TypeError ? "下载中断，请先核对最近合同。当前草稿已保留。" : error.message);
+    } finally {
+      reset();
+    }
   });
 
   syncRows();

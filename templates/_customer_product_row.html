@@ -32,8 +32,8 @@
         {% if can("delete_customers") %}
         <form method="post" action="{{ url_for('delete_customer_product', customer_id=customer.id, product_id=product.id) }}">
           {{ csrf_field() }}
-          <input type="hidden" name="version" value="{{ product.edit_version }}">
-          <button class="linear-button danger compact" type="submit" data-confirm="确认删除客户产品“{{ product.customer_product_code or product.bld_no }}”（BLD {{ product.bld_no }}）？该客户产品的 BLD 图纸、客户图纸和全部历史版本将永久删除，报价记录中的图纸关联也会一并清除；报价记录本身保留。此操作无法恢复。">删除</button>
+          <input type="hidden" name="version" value="{{ product.delete_version }}">
+          <button class="linear-button danger compact" type="submit" data-confirm="确认删除客户产品“{{ product.customer_product_code or product.bld_no }}”（BLD {{ product.bld_no }}）？该客户产品的 BLD 图纸、客户图纸和全部历史版本将永久删除，报价记录中的图纸关联也会一并清除（共 {{ product.quote_links|length }} 条）。报价记录本身保留。此操作无法恢复。">删除</button>
         </form>
         {% endif %}
       </div>

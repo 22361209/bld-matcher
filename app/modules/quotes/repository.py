@@ -11,6 +11,7 @@ from types import TracebackType
 from app.database import connect
 from app.platform.audit_store import log_event
 from app.platform.clock import now_text
+from app.platform.runtime_factory import get_runtime_settings
 
 from .domain import (
     CustomerQuoteHistoryRow,
@@ -127,6 +128,50 @@ class SQLiteQuoteRepository:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self.connection = connection
         connection.create_function("QUOTE_PRICE_TEXT", 1, quote_price_text, deterministic=True)
+
+    def import_targets(self, customer: str, codes: set[str]) -> tuple[list, dict[str, list]]:
+        if not self.connection.in_transaction:
+            self.connection.execute("BEGIN")
+        client = self.connection.execute(
+            "SELECT id, sync_id FROM customers WHERE name=? COLLATE NOCASE AND status='active'", (customer,),
+        ).fetchone()
+        products = {}
+        for batch in batched(codes, 400):
+            params = ",".join("?" for _ in batch)
+            for row in self.connection.execute(
+                f"SELECT id, bld_no, active, updated_at FROM products WHERE bld_no COLLATE NOCASE IN ({params})", batch,
+            ):
+                code = str(row["bld_no"]).upper()
+                # Do not choose arbitrarily between historical case duplicates.
+                identity = list(row)
+                if products.setdefault(code, identity) != identity:
+                    products[code] = []
+        return list(client or ()), products
+
+    def begin_import(self, key: str) -> tuple[str, int, int] | None:
+        self.connection.execute("BEGIN IMMEDIATE")
+        row = self.connection.execute(
+            """SELECT response_body FROM api_idempotency_keys WHERE principal_id='web:quote-import'
+               AND method='POST' AND endpoint='quote_web.quote_import_apply'
+               AND idempotency_key=? AND state='completed'""", (key,),
+        ).fetchone()
+        if row is None:
+            return None
+        number, imported, skipped = json.loads(row[0])
+        return number, imported, skipped
+
+    def finish_import(self, key: str, quote_no: str, imported: int, skipped: int) -> None:
+        # The retention floor outlives the one-hour preview even across timestamp rounding.
+        hours = max(2, get_runtime_settings().idempotency_retention_hours)
+        now = now_text()
+        self.connection.execute(
+            """INSERT INTO api_idempotency_keys
+               (principal_id, method, endpoint, idempotency_key, request_hash, state, response_status,
+                response_body, created_at, updated_at, expires_at)
+               VALUES ('web:quote-import','POST','quote_web.quote_import_apply',?,?,'completed',302,
+                       ?,?,?,datetime(?,?))""",
+            (key, key, json.dumps([quote_no, imported, skipped]), now, now, now, f"+{hours} hours"),
+        )
 
     def add(self, draft: QuoteDraft) -> QuoteRecord:
         values = draft.storage_values()

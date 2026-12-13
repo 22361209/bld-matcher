@@ -10,6 +10,7 @@ from app.drawings import build_drawings_zip
 from app.matcher import compact_text, normalize_code
 from app.platform.audit_store import log_event
 from app.platform.clock import now_text
+from app.platform.record_revision import revision_time
 
 
 class SQLiteInquiryRepository:
@@ -26,6 +27,10 @@ class SQLiteInquiryRepository:
         actor: str,
     ) -> None:
         log_event(self.connection, action, target_type, target_key, detail, actor=actor)
+
+    def begin_mapping(self) -> object:
+        self.connection.execute("BEGIN IMMEDIATE")
+        return self.connection
 
     def save_alias(self, source_code: str, bld_no: str, note: str, *, actor: str) -> None:
         timestamp = now_text()
@@ -63,7 +68,7 @@ class SQLiteInquiryRepository:
             return False
         self.connection.execute(
             f"UPDATE products SET {field} = ?, updated_at = ? WHERE id = ?",
-            ("\n".join(existing + [value]), now_text(), product["id"]),
+            ("\n".join(existing + [value]), revision_time(product["updated_at"]), product["id"]),
         )
         self.audit(f"追加{label}", "product", product["bld_no"], f"{label}新增: {value}", actor=actor)
         return True

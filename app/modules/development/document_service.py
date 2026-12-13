@@ -144,10 +144,7 @@ class DevelopmentDocumentService:
         return False
 
     def _verified_payload(self, revision: Mapping[str, object]) -> DevelopmentFilePayload:
-        expected_path = f"{revision['project_id']}/{revision['id']}/{revision['sha256']}{revision['extension']}"
-        if revision["storage_path"] != expected_path:
-            raise DevelopmentDocumentError("development.file_identity", "修订文件引用与归属不一致。")
-        path = self.storage.resolve(str(revision["storage_path"]))
+        path = self.storage.resolve_revision(revision)
         if not self.storage.verify(path, size_bytes=int(str(revision["size_bytes"])), sha256=str(revision["sha256"])):
             raise DevelopmentDocumentError("development.file_integrity", "修订文件校验失败，请联系管理员。")
         return DevelopmentFilePayload(path, str(revision["original_name"]), str(revision["content_type"]),

@@ -6,6 +6,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 from uuid import uuid4
 
 from app.migrations import MIGRATIONS
@@ -38,6 +39,35 @@ class DevelopmentWorksheetTest(unittest.TestCase):
             ("主体", ""), ("小衬套", "NR"), ("大衬套", "NR"), ("球头", ""),
             ("球壳", "45号钢"), ("球销", "40Cr"), ("球座", ""), ("防尘罩", "CR"),
         ])
+
+    def test_worksheet_search_does_not_fetch_each_unrelated_project(self):
+        def count_search():
+            statements = []
+            def traced(path):
+                conn = sqlite3.connect(path)
+                conn.set_trace_callback(statements.append)
+                return conn
+            service = DevelopmentService(lambda: SQLiteDevelopmentUnitOfWork(self.path, connection_factory=traced))
+            rows = service.list_projects(query="example", worksheet=True)
+            self.assertEqual([row["worksheet"]["core_code"] for row in rows], ["EXAMPLE"])
+            return [sql for sql in statements if sql.lstrip().lower().startswith("select")]
+
+        self.service.create_worksheet(self.sheet, actor="owner")
+        small = count_search()
+        for index in range(40):
+            self.service.create_worksheet({**self.sheet, "core_code": f"UNRELATED{index}"}, actor="owner")
+        large = count_search()
+        self.assertEqual(len(large), len(small))
+        self.assertLessEqual(len(large), 3)
+        self.assertFalse(any("development_components" in sql for sql in large))
+
+        # Count status facets across all matches but decode only the requested page.
+        with patch("app.modules.development.repository.json.loads", wraps=json.loads) as decode:
+            rows, total, counts = self.service.project_page(
+                query="unrelated", worksheet=True, page_size=30, page=2,
+            )
+        self.assertEqual((len(rows), total, dict(counts)), (10, 40, {"not_started": 40}))
+        self.assertEqual(decode.call_count, 10)
 
     def test_one_core_code_tracks_parts_in_one_version(self):
         first = self.sheet["rows"][0]

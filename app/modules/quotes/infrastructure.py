@@ -4,25 +4,28 @@ from collections.abc import Iterable
 from contextlib import contextmanager
 from pathlib import Path
 
+from app.config import UPLOAD_DIR
 from app.locks import ImportLockError, import_lock
-from app.quote_import import QuoteSheetError, decode_rows, encode_rows, parse_quote_import_file
+from app.quote_import import QuoteSheetError, parse_quote_import_file
 
 from .domain import DrawingFileReference, QuoteValidationError
+from .import_preview import PreviewStore, source_digest
 from .ports import ImportLockBusyError
 
 
-class ExcelQuoteImportAdapter:
+class ExcelQuoteImportAdapter(PreviewStore):
+    def __init__(self, directory: Path | None = None) -> None:
+        super().__init__(directory or UPLOAD_DIR / "quote-previews")
+
     def parse(self, path: Path, *, customer_name: str, currency: str) -> dict:
         try:
-            return parse_quote_import_file(path, customer_name=customer_name, currency=currency)
+            digest = source_digest(path)
+            preview = parse_quote_import_file(path, customer_name=customer_name, currency=currency)
+            if preview["rows"] and path.parent == self.directory:
+                preview["rows"][0]["_source"] = {"name": path.name, "sha256": digest}
+            return preview
         except QuoteSheetError as exc:
             raise QuoteValidationError("quote.invalid_worksheet", str(exc), field="quote_file") from exc
-
-    def encode(self, rows: list[dict]) -> str:
-        return encode_rows(rows)
-
-    def decode(self, payload: str) -> list[dict]:
-        return decode_rows(payload)
 
 
 class FileImportLockAdapter:

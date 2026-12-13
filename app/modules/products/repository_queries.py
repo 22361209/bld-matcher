@@ -315,12 +315,13 @@ class ProductQueryRepositoryMixin(ProductRepositoryContext):
             *file_signatures,
         )
 
-    def catalog_snapshot(self) -> tuple[tuple[object, ...], list[dict], dict[str, str]]:
+    def catalog_snapshot(self) -> tuple[tuple[object, ...], list[dict], dict[str, str], set[str]]:
         # Read version, products and aliases together. Release the snapshot before checking for newer commits.
         self.connection.execute("BEGIN")
         try:
             version = self.catalog_version()
             products, aliases = rows_for_catalog(self.connection)
-            return version, products, aliases
+            inactive = {str(row[0]) for row in self.connection.execute("SELECT bld_no FROM products WHERE active = 0")}
+            return version, products, aliases, inactive
         finally:
             self.connection.rollback()

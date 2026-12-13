@@ -6,6 +6,7 @@ import json
 import re
 import sqlite3
 from collections.abc import Callable
+from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import wraps
@@ -201,22 +202,44 @@ def _complete(
     conn.commit()
 
 
+def _completion_persisted(
+    *, principal_id: str, endpoint: str, method: str, key: str, request_hash: str, response: Response,
+) -> bool:
+    # A separate connection cannot see the writer's pending or rolled-back response.
+    with connect(DB_PATH) as reader:
+        return reader.execute(
+            """
+            SELECT 1 FROM api_idempotency_keys
+            WHERE principal_id = ? AND method = ? AND endpoint = ? AND idempotency_key = ?
+              AND request_hash = ? AND state = 'completed' AND expires_at > ?
+              AND response_status = ? AND response_body = ?
+            """,
+            (principal_id, method, endpoint, key, request_hash, _timestamp(datetime.now()),
+             response.status_code, response.get_data(as_text=True)),
+        ).fetchone() is not None
+
+
 @overload
 def idempotency_required(fn: Callable, *, atomic: bool = False,
+                         with_files: bool = False,
                          legacy_replay: LegacyReplayCheck | None = None) -> Callable[..., Response]: ...
 
 
 @overload
 def idempotency_required(*, atomic: bool,
+                         with_files: bool = False,
                          legacy_replay: LegacyReplayCheck | None = None) -> Callable[[Callable], Callable[..., Response]]: ...
 
 
 def idempotency_required(
-    fn: Callable | None = None, *, atomic: bool = False, legacy_replay: LegacyReplayCheck | None = None,
+    fn: Callable | None = None, *, atomic: bool = False, with_files: bool = False,
+    legacy_replay: LegacyReplayCheck | None = None,
 ) -> Callable[..., Response] | Callable[[Callable], Callable[..., Response]]:
     """Atomic handlers must join the supplied transaction and leave commit to this guard."""
+    if with_files and not atomic:
+        raise ValueError("File compensation requires an atomic API write.")
     if fn is None:
-        return lambda handler: idempotency_required(handler, atomic=atomic, legacy_replay=legacy_replay)
+        return lambda handler: idempotency_required(handler, atomic=atomic, with_files=with_files, legacy_replay=legacy_replay)
 
     @wraps(fn)
     def wrapper(*args, **kwargs):
@@ -242,11 +265,25 @@ def idempotency_required(
             legacy = (_request_hash(), legacy_replay) if legacy_replay else None
             claim = _claim(conn, **identity, request_hash=fingerprint, atomic=atomic, legacy=legacy)
             if atomic and claim.state == "claimed":
-                response = make_response(fn(*args, transaction=conn, **kwargs))
-                if response.status_code >= 500:
-                    conn.rollback()
-                else:
-                    _complete(conn, **identity, response=response)
+                # Keep file compensation inside the writer lock even if serialization,
+                # audit, response storage or the final database commit itself fails.
+                with ExitStack() as on_rollback:
+                    on_commit = ExitStack()
+                    if with_files:
+                        kwargs.update(on_rollback=on_rollback, on_commit=on_commit)
+                    response = make_response(fn(*args, transaction=conn, **kwargs))
+                    if response.status_code >= 500:
+                        on_rollback.close()
+                        conn.rollback()
+                        return response
+                    try:
+                        _complete(conn, **identity, response=response)
+                    except Exception:
+                        if not with_files or not _completion_persisted(**identity, request_hash=fingerprint, response=response):
+                            raise
+                        current_app.logger.exception("API commit confirmed after a lost acknowledgement")
+                    on_rollback.pop_all()
+                    on_commit.close()
                 return response
         if claim.state == "conflict":
             raise ApiError(

@@ -183,6 +183,18 @@ class LegacyQuotePackageTests(unittest.TestCase):
 
 
 class LegacyQuoteWebTest(WebAppTestBase):
+    def test_date_preview_warns_when_customer_master_and_identity_are_both_missing(self):
+        self.login()
+        day = "2026-12-01"
+        row = dict(_numbered(), customer_id="", change_at=f"{day} 10:00:00", change_kind="added")
+        for extra, warning in (({}, True), ({"quote_customer_ids": {"client": "client-id"}}, False)):
+            path = _write(self.root, 20, {"customers": [], "quotes": [row]},
+                          date_changes=dict(start=day, end=day, deletions=[]), **extra)
+            response = self.client.post("/business-data-sync/preview",
+                                        data={"package": (io.BytesIO(path.read_bytes()), path.name)})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual("只能按名称匹配" in response.get_data(as_text=True), warning)
+
     def test_only_old_date_package_warns_about_split_batches(self):
         self.login()
         for extra, expected in (({}, True), ({"quote_batch_peers": {}}, False)):

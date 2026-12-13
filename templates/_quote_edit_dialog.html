@@ -7,6 +7,7 @@
     <form action="{{ url_for('quote_web.quotes') }}" method="post" class="toolbar-popover-form quote-form" data-quote-edit-form>
       {{ csrf_field() }}
       <input type="hidden" name="version" data-versioned-edit>
+      <input type="hidden" name="drawing_version">
       <label>
         <span>客户</span>
         <span class="combobox" data-combobox="customer" data-lookup-url="{{ url_for('customer_lookup') }}" {% if can("add_customers") %}data-can-create="1" data-create-url="{{ url_for('save_customer') }}"{% endif %}>

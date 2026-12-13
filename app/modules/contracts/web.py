@@ -13,7 +13,7 @@ from app.helpers import (
     user_output_dirs,
     user_recent_outputs,
 )
-from app.security import actor_name, can, can_generate_contract_from_quote, permission_required
+from app.security import actor_name, can, can_generate_contract_from_quote, permission_required, wants_json_response
 
 from .factory import get_contract_service
 
@@ -130,10 +130,14 @@ def register(app) -> None:
                 actor=actor_name(),
             )
         except ValueError as exc:
+            if wants_json_response():
+                return jsonify(ok=False, error=f"生成失败：{exc}"), 400
             flash(f"生成失败：{exc}", "error")
             return redirect(url_for("sales_contracts"))
         except Exception:
             logger.exception("Sales contract generation failed")
+            if wants_json_response():
+                return jsonify(ok=False, error="生成失败，请稍后重试。"), 500
             flash("生成失败，请稍后重试。", "error")
             return redirect(url_for("sales_contracts"))
         return send_file(output_path, as_attachment=True, download_name=output_path.name)

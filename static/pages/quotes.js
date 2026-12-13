@@ -50,11 +50,15 @@ export const parseQuoteEditPayload = (raw) => {
     remark: quoteText(value.remark),
     edit_url: editUrl,
     delete_url: deleteUrl,
+    drawing_count: Number(value.drawing_count || 0),
+    drawing_version: quoteText(value.drawing_version),
   };
 };
 
 export const quoteDeleteConfirmation = (payload) => (
-  `确认删除这条报价记录（${payload.customer_name} / ${payload.bld_no} / ${payload.quote_date}）？删除后不能恢复。`
+  `确认删除这条报价记录（${payload.customer_name} / ${payload.bld_no} / ${payload.quote_date}）？` +
+  (payload.drawing_count ? `将解除 ${payload.drawing_count} 条图纸关联，保留图纸文件。` : "") +
+  "删除后不能恢复。"
 );
 
 export const parseQuoteFilterState = (raw) => {
@@ -143,6 +147,7 @@ if (typeof document !== "undefined" && document.body?.dataset.page === "quotes.l
     if (!payload) return;
     editForm.setAttribute("action", payload.edit_url);
     setQuoteEditValue("version", String(payload.version));
+    setQuoteEditValue("drawing_version", payload.drawing_version);
     setQuoteEditValue("customer_name", payload.customer_name);
     setQuoteEditValue("bld_no", payload.bld_no);
     setQuoteEditValue("customer_product_code", payload.customer_product_code);

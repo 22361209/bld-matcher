@@ -130,6 +130,9 @@ def create_app() -> Flask:
 
     @web_app.errorhandler(RequestEntityTooLarge)
     def upload_too_large(_error):
+        if request.endpoint == "quote_web.quote_import_apply":
+            flash("报价确认表单过大，请刷新后重新上传并预览。", "error")
+            return redirect(url_for("quote_web.quotes"))
         if request.endpoint in WORKSHEET_ENDPOINTS:
             message = "开发表内容过长，请缩减明细或备注后再保存。"
             if wants_json_response():

@@ -163,6 +163,7 @@ class CustomerDocumentService:
         files: Sequence[object],
         *,
         actor: str,
+        expected_version: str | None = None,
     ) -> CustomerDocumentGroup:
         prepared: PreparedCustomerFileBatch | None = None
         promoted = False
@@ -170,12 +171,17 @@ class CustomerDocumentService:
         committed = False
         try:
             with self.unit_of_work_factory() as unit_of_work:
+                unit_of_work.repository.begin_write()
                 customer = unit_of_work.repository.customer_identity(customer_id)
                 group = unit_of_work.repository.get_group(customer_id, group_id)
                 if customer is None or group is None:
                     raise CustomerDocumentValidationError("customer_document.not_found", "客户资料不存在。")
                 if group.archived:
                     raise CustomerDocumentValidationError("customer_document.archived", "已归档资料不能上传新版本。")
+                if expected_version is not None and group.edit_version != expected_version:
+                    raise CustomerDocumentValidationError(
+                        "customer_document.version_conflict", "资料说明或文件版本已变化，请核对最新资料后重新上传。"
+                    )
                 version_no = group.current_version + 1
                 prepared = self.storage.prepare(
                     files,

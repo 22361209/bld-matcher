@@ -15,6 +15,7 @@ from app.database import connect
 from app.matcher import compact_text
 from app.platform.audit_store import log_event
 from app.platform.clock import now_text
+from app.platform.excel_cells import identifier_value
 from app.platform.sync_identity import material_key, stable_sync_id
 
 from .bom_common import positive
@@ -73,6 +74,11 @@ def _material_inputs(raw, cached, row_number, net_index, *, require_details):
             raise ValueError(f"{cell} 没有有效结果，请核对，公式需用 Excel 重算并保存。")
         if index in required and not compact_text(value):
             raise ValueError(f"{cell} 缺少{required[index]}，请补齐材料明细。")
+        if index in (0, 1):
+            try:
+                values[index] = identifier_value(value, cached[index].number_format)
+            except ValueError as exc:
+                raise ValueError(f"{cell} {exc}") from exc
         if index in dimensions:
             positive(value, cell + " " + dimensions[index])
     return values

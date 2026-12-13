@@ -27,7 +27,7 @@ from .reader import (
     _customer_code_text,
     _find_inquiry_columns,
     _manual_match_columns,
-    _selected_match_row_is_header,
+    header_signature,
     _xls_cell_value,
     _xls_match_values,
 )
@@ -99,6 +99,7 @@ def generate_xls_with_bld(
                 target_sheet.write(output_header, status_col, status_header)
             target_sheet.write(output_header, note_col, "匹配说明")
 
+        repeated_header = header_signature(source_sheet.row_values(source_header)) if header_row is not None else None
         for row_index in range(source_header + 1, source_sheet.nrows):
             output_row = row_index + row_offset
             inquiry_name = _xls_cell_value(source_sheet, row_index, columns["name"], identifier=False) if "name" in columns else ""
@@ -112,7 +113,7 @@ def generate_xls_with_bld(
                 row_index,
                 selected_match_columns,
             )
-            if (header_rows or {}).get(sheet_index + 1) != 0 and _selected_match_row_is_header(match_values):
+            if repeated_header and header_signature(source_sheet.row_values(row_index)) == repeated_header:
                 continue
             inquiry_oe = _combined_match_text(match_values)
             inquiry_desc = (
@@ -149,7 +150,8 @@ def generate_xls_with_bld(
                         )
                 summary["matched"] += 1
                 row_summary = annotate_row_summary_with_match_columns(
-                    summary_row(row_index + 1, inquiry_oe, inquiry_name, match, customer_product_code),
+                    summary_row(row_index + 1, inquiry_oe, inquiry_name, match, customer_product_code,
+                                variant_option_rows=catalog.variant_options_for(match.bld_no)),
                     match_values,
                     match,
                 )
@@ -171,7 +173,7 @@ def generate_xls_with_bld(
                 summary["unmatched"] += 1
                 row_summary = summary_row(
                     row_index + 1, inquiry_oe, inquiry_name, None, customer_product_code,
-                    cleared=bool(adjustment and adjustment.clear_match),
+                    cleared=bool(adjustment and adjustment.clear_match), unavailable=catalog.unavailable_reason(inquiry_oe),
                 )
             row_summary["adjustment_key"] = adjustment_key
             if target_sheet:

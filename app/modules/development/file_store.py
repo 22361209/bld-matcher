@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO, cast
 from uuid import uuid4
@@ -143,6 +144,12 @@ class DevelopmentFileStore:
                 directory.rmdir()
             except OSError:
                 break
+
+    def resolve_revision(self, revision: Mapping[str, object]) -> Path:
+        expected = f"{revision['project_id']}/{revision['id']}/{revision['sha256']}{revision['extension']}"
+        if revision["storage_path"] != expected:
+            raise DevelopmentDocumentError("development.file_identity", "修订文件引用与归属不一致。")
+        return self.resolve(expected)
 
     def resolve(self, storage_path: str, *, require_exists: bool = True) -> Path:
         pure = PurePosixPath(storage_path)

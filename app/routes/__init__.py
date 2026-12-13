@@ -18,7 +18,7 @@ def register_routes(app) -> None:
     from app.modules.inquiry import register as register_inquiry_api
     from app.modules.materials import register as register_materials
     from app.modules.tubes import register as register_tubes
-    from app.modules.products import register as register_products_api
+    from app.modules.products import ProductCodeConverter, register as register_products_api
     from app.modules.quotes import register as register_quotes
     from app.platform.runtime_web import register as register_runtime
 
@@ -43,6 +43,7 @@ def register_routes(app) -> None:
     register_admin(app)
     register_business_sync(app)
     inquiry.register(app)
+    app.url_map.converters["bld"] = ProductCodeConverter
     products.register(app)
     register_products_api(app)
     register_api_v1(app)

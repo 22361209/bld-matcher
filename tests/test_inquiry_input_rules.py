@@ -47,6 +47,11 @@ class TestInquiryInputRules(WebAppTestBase):
         if not get_customer_service().find_by_name("号码核对"):
             get_customer_service().create("号码核对", actor="tester")
 
+    def selected_target(self, bld):
+        options = self.client.get("/products/lookup", query_string={"q": bld, "mapping": "1", "active_only": "1"}).json
+        record = next(row for row in options if row["bld_no"] == bld)
+        return {"bld_no": bld, "product_revision": record["revision"]}
+
     def product(self, bld, oe, price):
         return self.products.save({"bld_no": bld, "oe_no_1": oe, "price_cny": price, "active": "1"}, actor="tester")
 
@@ -156,7 +161,7 @@ class TestInquiryInputRules(WebAppTestBase):
         self.product("K7731RA", "DEF456", 90)
         self.product("K7731-A-SET", "THIRD", 180)
         for code, target in (("ABC123DEF456", "K7731-A-SET"), ("K7731LA", "K7731RA"), ("K7731ASET", "K7731RA")):
-            self.client.post("/manual-map", data={"source_code": code, "bld_no": target}, headers=JSON)
+            self.client.post("/manual-map", data={"source_code": code, **self.selected_target(target)}, headers=JSON)
         for row in [("ABC123", "DEF456"), ("ABC123;DEF456",), ("ABC123\nDEF456",), ("K7731LA;DEF456",)]:
             src = source_workbook(".xlsx", {"询价": [("OE号", "品牌号"), row]})
             form = self.select(src, columns=tuple(str(i) for i in range(len(row))))
@@ -207,7 +212,7 @@ class TestInquiryInputRules(WebAppTestBase):
         legacy.write_text(json.dumps({"XYZ78901": "K1131L", "OLDONLY": "K1131L"}))
         with patch.object(factory, "MANUAL_MAP_PATH", legacy):
             self.assertEqual(self.products.catalog().manual_map["XYZ78901"], "K1131L")
-            self.client.post("/manual-map", data={"source_code": "XYZ78901", "bld_no": right.bld_no}, headers=JSON)
+            self.client.post("/manual-map", data={"source_code": "XYZ78901", **self.selected_target(right.bld_no)}, headers=JSON)
             self.assertEqual(self.api(numbers=["XYZ78901"]), [("XYZ78901", right.bld_no, 180)])
             self.assertIn("旧映射 K1131L，当前映射 K1131R", self.client.get("/").text)
             self.products.rename_bld_no(right.bld_no, "K1131RA", actor="tester", backup_path=self.root / "backup.db")
@@ -242,3 +247,116 @@ class TestInquiryInputRules(WebAppTestBase):
         form = FormFields(response.text).forms["/match/write-quotes"]
         records, _ = self.written(form)
         self.assertCountEqual([(r.bld_no, r.tax_price) for r in records], [(kit, 123), ("K900L", 60)])
+
+    def test_xlsx_cell_error_is_rejected_only_for_selected_inputs(self):
+        self.product("K7041R", "REF", 38)
+        header = ("客户编码", "OE号", "说明")
+        for row, address in [(("C1", "#REF!", ""), "B2"), (("#N/A", "REF", ""), "A2")]:
+            self.select(source_workbook(".xlsx", {"询价": [header, row]}), ".xlsx", ("1",), "0",
+                        address + " 包含 Excel 错误值")
+        book = Workbook()
+        book.active.append(header)
+        book.active.append(["#N/A", "#REF!", "#REF!"])
+        for cell in ("A2", "B2"):
+            book.active[cell].data_type = "s"
+        buf = BytesIO()
+        book.save(buf)
+        form = self.select(buf.getvalue(), ".xlsx", ("1",), "0")
+        self.assertEqual(json.loads(form["preview_rows"])["sheet:1:row:2"], ["K7041R", 38, "#N/A"])
+
+    def test_legacy_api_requires_explicit_duplicate_columns(self):
+        self.product("K7042R", "ABC7042", 80)
+        self.product("K7042L", "DEF7042", 180)
+        token = self.create_internal_api_token(scopes=["inquiries:run"])
+        for suffix in (".xls", ".xlsx"):
+            path = self.root / "uploads" / ("multiple" + suffix)
+            path.parent.mkdir(exist_ok=True, parents=True)
+            path.write_bytes(source_workbook(suffix, {
+                "询价": [("OE号", "OE NO."), ("ABC7042", "DEF7042"), ("ABC7042", "")],
+            }))
+            for col, prices in [(None, None), ("A", [80, 80]), ("B", [180])]:
+                response = self.client.post("/api/internal/inquiry/file", headers={"Authorization": f"Bearer {token}"},
+                    json={"file_path": str(path), "match_column": col, "price_mode": "tax", "export": False})
+                if prices is None:
+                    self.assertEqual(response.status_code, 400)
+                    self.assertIn("A、B", response.json["error"])
+                else:
+                    self.assertEqual(response.status_code, 200, response.text)
+                    self.assertEqual([r["export_price"] for r in response.json["rows"]], prices)
+
+    def test_short_oe_number_survives_both_api_paths_and_repeated_header(self):
+        self.product("K7043R", "OE12", 180)
+        self.product("K7043L", "ABC7043", 80)
+        numbers = ["ABC7043", "OE12", "OE-12"]
+        for action in ("analyze", "export"):
+            self.assertEqual(self.api(action, numbers=numbers),
+                             [("ABC7043", "K7043L", 80), ("OE12", "K7043R", 180), ("OE-12", "K7043R", 180)])
+        for suffix in (".xls", ".xlsx"):
+            data = source_workbook(suffix, {"询价": [("OE号",), ("OE12",), ("OE号",), ("OE-12",)]})
+            form = self.select(data, suffix)
+            self.assertEqual(json.loads(form["preview_rows"]), {
+                "sheet:1:row:2": ["K7043R", 180, ""], "sheet:1:row:4": ["K7043R", 180, ""],
+            })
+
+    def test_variants_are_selectable_and_written_in_both_formats(self):
+        self.product("K7044LA", "SHARED7044", 80)
+        self.product("K7044LB", "SHARED7044", 180)
+        for suffix in (".xls", ".xlsx"):
+            data = source_workbook(suffix, {"询价": [("OE号",), ("SHARED7044",)]})
+            form = self.select(data, suffix)
+            page = self.client.post("/match/column", data=form)
+            self.assertIn("data-inquiry-variant-select", page.text)
+            form["inquiry_adjustments"] = json.dumps({
+                "sheet:1:row:2": {"expected_bld_no": "K7044LA", "target_bld_no": "K7044LB"},
+            })
+            form["preview_rows"] = json.dumps({"sheet:1:row:2": ["K7044LB", 180, ""]})
+            (quote,), content = self.written(form)
+            self.assertEqual((quote.bld_no, quote.tax_price), ("K7044LB", 180))
+            self.assertEqual(tuple(exported_rows(content, suffix)["询价"][1][1:3]), ("K7044LB", 180))
+
+    def test_inactive_mapping_does_not_select_similar_active_bld(self):
+        old = self.product("K8801-A", "OLDOE8801", 80)
+        self.product("K8801A", "OTHER8801", 180)
+        saved = self.client.post("/manual-map", headers=JSON,
+                                 data={"source_code": "XYZ555777", **self.selected_target("K8801-A")})
+        self.assertTrue(saved.json["ok"])
+        self.products.deactivate(old.id, actor="tester")
+        for query in ("K8801-A", "XYZ555777"):
+            self.assertEqual(self.api(numbers=[query]), [(query, "", None)])
+            self.assertIn("请核对", self.client.get("/", query_string={"quick_oe": query}).text)
+        self.assertEqual(self.api(numbers=["K8801A"]), [("K8801A", "K8801A", 180)])
+        for suffix in (".xls", ".xlsx"):
+            content = source_workbook(suffix, {"询价": [("OE号",), ("K8801-A",), ("XYZ555777",), ("K8801A",)]})
+            (quote,), data = self.written(self.select(content, suffix))
+            self.assertEqual((quote.bld_no, quote.tax_price), ("K8801A", 180))
+            for row in exported_rows(data, suffix)["询价"][1:3]:
+                self.assertFalse(row[1])
+                self.assertIsNone(row[2] or None)
+                self.assertIn("请核对", row[-1])
+        self.product("K8801-A", "OLDOE8801", 80)
+        self.assertEqual(self.api(numbers=["XYZ555777"]), [("XYZ555777", "K8801-A", 80)])
+
+    def test_old_mapping_cannot_append_to_reused_bld(self):
+        self.product("K6611L", "ORIGINAL1", 81)
+        target = self.selected_target("K6611L")
+        self.products.rename_bld_no("K6611L", "K6612L", actor="tester", backup_path=self.root / "alias-backup.db")
+        self.product("K6611L", "NEW1", 181)
+        for fields in (target, {"bld_no": "K6611L"}):
+            reply = self.client.post("/manual-map", data={"source_code": "ABC123456", **fields}, headers=JSON)
+            self.assertEqual(reply.status_code, 409)
+        self.assertEqual(self.products.find_by_bld("K6612L").oe_no_1, "ORIGINAL1")
+        self.assertEqual(self.products.find_by_bld("K6611L").oe_no_1, "NEW1")
+        self.assertNotIn("ABC123456", self.products.catalog().manual_map)
+
+    def test_retired_codes_never_join_separate_cells_or_split_a_retired_kit(self):
+        from app.matcher import ProductCatalog
+        from app.modules.inquiry.domain import pasted_inquiry_codes
+
+        catalog = ProductCatalog([
+            {"BLD NO.": "K8801A", "OE NO.1": "ABC123"},
+            {"BLD NO.": "K8802A", "OE NO.1": "DEF456"},
+        ], manual_map={"ORIGINAL": "k8801a"}, inactive_blds={"k8801a", "ABC123DEF456", "ABC123 / DEF456"})
+        self.assertIsNone(catalog.match("", "ORIGINAL"))
+        self.assertIsNone(catalog.match("", "ABC123 / DEF456"))
+        self.assertEqual(pasted_inquiry_codes("ABC123 / DEF456", catalog), ["ABC123 / DEF456"])
+        self.assertEqual(len(catalog.match("", "ABC123\nDEF456").candidate_rows), 2)

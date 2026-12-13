@@ -247,7 +247,10 @@ class CustomerProductService:
                 customer = unit_of_work.repository.customer_identity(customer_id)
                 if customer is None or product is None:
                     raise CustomerProductValidationError("customer_product.not_found", "客户商品不存在。")
-                product.require_version(expected_version)
+                if expected_version is not None and expected_version != product.delete_version:
+                    raise CustomerProductValidationError(
+                        "customer_product.conflict", "客户商品、图纸或报价关联已变化，请刷新后核对再删除。"
+                    )
                 if any(slot.customer_id != customer.id for slot in product.drawings):
                     raise CustomerProductValidationError(
                         "customer_drawing.ownership_mismatch",
@@ -346,6 +349,7 @@ class CustomerProductService:
         revision_label: object = "",
         note: object = "",
         actor: str,
+        expected_version: str | None = None,
     ) -> CustomerProduct:
         cleaned_kind = clean_kind(kind)
         cleaned_revision = clean_revision_label(revision_label)
@@ -358,6 +362,7 @@ class CustomerProductService:
             revision_label=cleaned_revision,
             note=cleaned_note,
             audit_action="上传客户图纸版本",
+            expected_version=expected_version,
             actor=actor,
         )
 
@@ -405,15 +410,13 @@ class CustomerProductService:
         committed = False
         try:
             with self.unit_of_work_factory() as unit_of_work, ExitStack() as cleanup:
-                if catalog_source is not None:
-                    unit_of_work.repository.begin_write()
+                unit_of_work.repository.begin_write()
                 customer = unit_of_work.repository.customer_identity(customer_id)
                 product = unit_of_work.repository.get_product(customer_id, product_id)
                 if customer is None or product is None:
                     raise CustomerProductValidationError("customer_product.not_found", "客户商品不存在。")
+                product.require_version(expected_version)
                 if catalog_source is not None:
-                    # The writer lock prevents rename, code reuse or PDF replacement until promotion.
-                    product.require_version(expected_version)
                     if self.catalog is None or self.catalog.drawing_source(product.bld_no) != catalog_source:
                         raise CustomerProductValidationError(
                             "customer_drawing.version_conflict", "产品目录图纸已变化，请重新打开核对。"

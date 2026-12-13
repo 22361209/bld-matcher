@@ -66,6 +66,41 @@ class SQLiteDevelopmentRepository:
         clauses = ",".join(f"{key}=?" for key in data)
         self.connection.execute(f"UPDATE {TABLES[kind]} SET {clauses} WHERE id=?", (*data.values(), identifier))
 
+    def project_headers(self, *, worksheet, include_archived, query):
+        where = ["1"] if include_archived else ["p.archived = 0"]
+        if worksheet is not None:
+            where.append("w.project_id IS NOT NULL" if worksheet else "w.project_id IS NULL")
+        # Search legacy branch codes in the same order as export_aggregate, without
+        # opening each component tree. Python casefold also covers non-ASCII names.
+        codes: dict[str, list[str]] = {}
+        if query and worksheet is not True:
+            for row in self.connection.execute("SELECT project_id,code FROM development_branches ORDER BY id"):
+                codes.setdefault(row["project_id"], []).append(row["code"])
+        result = []
+        for row in self.connection.execute(f"""
+            SELECT p.*, w.project_id IS NOT NULL AS has_sheet,
+                   json_extract(w.content, '$.started') AS started,
+                   json_extract(w.content, '$.completed') AS completed
+            FROM development_projects p LEFT JOIN development_worksheets w ON w.project_id = p.id
+            WHERE {' AND '.join(where)} ORDER BY p.updated_at DESC, p.id DESC"""):
+            if query:
+                fields = [row["core_number"], row["title"], row["owner_username"], *codes.get(row["id"], ())]
+                if query not in " ".join(fields).casefold():
+                    continue
+            result.append(dict(row))
+        return result
+
+    def worksheets(self, project_ids):
+        result = {}
+        for start in range(0, len(project_ids), 500):
+            batch = project_ids[start:start + 500]
+            placeholders = ",".join("?" for _ in batch)
+            for row in self.connection.execute(
+                f"SELECT project_id,content FROM development_worksheets WHERE project_id IN ({placeholders})", batch,
+            ):
+                result[row["project_id"]] = json.loads(row["content"])
+        return result
+
     def get_worksheet(self, project_id):
         row = self.connection.execute("SELECT content FROM development_worksheets WHERE project_id=?", (project_id,)).fetchone()
         return json.loads(row["content"]) if row else None

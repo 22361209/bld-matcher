@@ -110,7 +110,7 @@
       "methods": [
         "POST"
       ],
-      "rule": "/api/v1/products/<bld_no>/rename"
+      "rule": "/api/v1/products/<bld:bld_no>/rename"
     },
     {
       "endpoint": "product_v1_api.update_product_price_v1",
@@ -1125,14 +1125,14 @@
       "methods": [
         "GET"
       ],
-      "rule": "/products/<bld_no>/rename"
+      "rule": "/products/<bld:bld_no>/rename"
     },
     {
       "endpoint": "rename_product",
       "methods": [
         "POST"
       ],
-      "rule": "/products/<bld_no>/rename"
+      "rule": "/products/<bld:bld_no>/rename"
     },
     {
       "endpoint": "update_product_catalog_visibility",

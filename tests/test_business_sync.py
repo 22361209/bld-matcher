@@ -1117,7 +1117,8 @@ class BusinessSyncServiceTest(unittest.TestCase):
         with connect(self.source) as connection:
             self._seed(connection)
             connection.execute(
-                "UPDATE products SET image_path = ?, image_path_2 = ? WHERE bld_no = 'SYNC-PRODUCT'",
+                "UPDATE products SET image_path = ?, image_path_2 = ?, drawing_path = 'drawings/SYNC-PRODUCT.pdf' "
+                "WHERE bld_no = 'SYNC-PRODUCT'",
                 (
                     "data_product_images/SYNC-PRODUCT_1.webp",
                     "data_product_images/SYNC-PRODUCT_2.webp",

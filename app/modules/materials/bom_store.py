@@ -8,7 +8,7 @@ from .bom_common import (
     assembly_revision, link_id, part, plate_code, positive, revision_time,
 )
 from .bom_parts import PlateConflict, reserved_plate_code, save_part, stock
-from .bom_pending import check_pending, pending_rows
+from .bom_pending import check_pending, merge_revision, pending_rows
 from .bom_removal import delete_part, install_removals, remove_link, restore_link
 from .domain import material_grade_for_code
 from .specification import _parse_material_spec_text
@@ -116,6 +116,8 @@ def migrate_rows(conn):
 def resolve_duplicate(conn, data):
     model, code = data.get("parent"), data.get("code")
     matching = [r for r in pending_rows(conn) if r["model"] == model and r["code"] == code]
+    if data.get("revision") != merge_revision(matching):
+        raise ValueError("待合并的历史明细已变化或缺少版本，请重新核对所有行及装配用量。")
     fields = ("part", "thickness", "width", "length", "material_grade", "pieces")
     if (not code or len(matching) < 2 or not all(r["sync_id"] for r in matching)
             or len({tuple(r[k] for k in fields) for r in matching}) != 1
@@ -276,6 +278,9 @@ def update_bom(conn, data, actor="local"):
         raise ValueError("请选择有效的复制来源。")
     if source and data.get("copy_children") == "1":
         check_pending(conn, parent=source["code"])
+        links = conn.execute("SELECT * FROM bom_links WHERE parent=?", (source["code"],))
+        if source["kind"] != ASSEMBLY or data.get("structure_revision") != assembly_revision(source, links):
+            raise ValueError("复制来源或下级 BOM 已变化或缺少版本，请重新核对子件、用量及启停状态。")
     name = str(data.get("name", "")).strip()
     if kind not in KINDS or not name:
         raise ValueError("请填写物料类型和名称。")

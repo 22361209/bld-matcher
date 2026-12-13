@@ -80,6 +80,44 @@ class CostingImportTests(unittest.TestCase):
         write_fixture(self.path, book, cache)
         return parse_cost_workbook(self.path)
 
+    def test_cost_range_declaration_never_truncates_or_expands_actual_data(self):
+        book = arm_book()
+        add_arm(book, 8, "主板", 40)
+        add_arm(book, 9, "副板", "=5*2")
+        book.save(self.path)
+        name = "xl/worksheets/sheet1.xml"
+        with ZipFile(self.path) as archive:
+            files = {key: archive.read(key) for key in archive.namelist()}
+        dimension = files[name][files[name].index(b"<dimension "):files[name].index(b"<sheetViews")]
+        self.assertIn(b'A1:P9', dimension)
+        for declaration in (b'<dimension ref="A1:P8"/>', b'<dimension ref="A1:XFD1048576"/>', b""):
+            with self.subTest(declaration=declaration):
+                with ZipFile(self.path, "w") as archive:
+                    for key, data in files.items():
+                        archive.writestr(key, data.replace(dimension, declaration) if key == name else data)
+                record, = parse_cost_workbook(self.path)["records"]
+                self.assertEqual(len(record["items"]), 2)
+                self.assertEqual(calculate_cost(record)["minimum_tax_price"], "68.75")
+        for cell in ("AO8", "A100001"):
+            with self.subTest(cell=cell), self.assertRaisesRegex(WorkbookImportError, "范围过大"):
+                book.active[cell] = 42
+                self.parse(book)
+            del book.active[cell]
+
+    def test_model_and_part_codes_keep_fixed_width_even_for_formula_results(self):
+        book = arm_book()
+        book.active["A1"] = date(2026, 12, 1)  # The introductory area is not the identifier column yet.
+        add_arm(book, 8, "主板", 40, code="=100+23", G=432)
+        add_arm(book, 9, "副板", 10, code="123")
+        for cell in ("A8", "G8"):
+            book.active[cell].number_format = "00000"
+        cache = {"摆臂成本核算": {"A8": 123}}
+        first, second = self.parse(book, cache)["records"]
+        self.assertEqual((first["code"], first["items"][0]["part_code"], second["code"]), ("00123", "00432", "123"))
+        book.active["A8"].number_format = "00-000"
+        with self.assertRaisesRegex(WorkbookImportError, "A8"):
+            self.parse(book, cache)
+
     def test_cached_model_keys_keep_cost_items_and_pivot_together(self):
         book = arm_book()
         add_arm(book, 8, "主板", 40)

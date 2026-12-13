@@ -10,7 +10,7 @@ from uuid import uuid4
 from flask import g, url_for
 from werkzeug.utils import secure_filename
 
-from .product_media import product_image_storage_candidates
+from .product_media import product_image_fallback_names
 
 from .config import (
     BASE_DIR,
@@ -59,10 +59,9 @@ def _data_product_image_name(bld_no: str, slot: int) -> str:
     """Probe data/product_images for a synced/uploaded image named by BLD number."""
     if not bld_no:
         return ""
-    for suffix in (".webp", ".jpg", ".jpeg", ".png"):
-        for name in product_image_storage_candidates(bld_no, suffix, slot):
-            if (PRODUCT_IMAGE_DIR / name).is_file():
-                return name
+    for name in product_image_fallback_names(bld_no, slot):
+        if (PRODUCT_IMAGE_DIR / name).is_file():
+            return name
     return ""
 
 

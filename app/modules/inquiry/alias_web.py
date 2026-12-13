@@ -25,6 +25,7 @@ def register(app) -> None:
             bld_no,
             request.form.get("note", ""),
             sync_target,
+            product_revision=request.form.get("product_revision", ""),
             actor=actor_name(),
         )
         target_label = "OE 号" if sync_target == "oe" else "品牌号码"

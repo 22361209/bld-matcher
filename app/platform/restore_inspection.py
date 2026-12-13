@@ -12,7 +12,11 @@ from pathlib import Path
 
 from PIL import Image
 
-from app.media_names import IMAGE_SLOT_FIELDS, IMAGE_SUFFIXES, PRODUCT_IMAGE_DATA_PREFIX, drawing_storage_name
+from app.media_names import IMAGE_SLOT_FIELDS, IMAGE_SUFFIXES, PRODUCT_IMAGE_DATA_PREFIX, drawing_storage_name, media_name_key
+from app.modules.customer_documents.infrastructure import CustomerDocumentFileStore
+from app.modules.customer_products.infrastructure import CustomerDrawingFileStore
+from app.modules.development.file_store import DevelopmentFileStore
+from app.product_media import product_image_fallback_names
 
 
 def version_digest(rows: Iterable[tuple[int, str]]) -> str:
@@ -23,6 +27,18 @@ def version_digest(rows: Iterable[tuple[int, str]]) -> str:
 def _key(path: Path) -> str:
     # The backup may have travelled between macOS and Linux.
     return unicodedata.normalize("NFC", path.as_posix())
+
+
+def _fallback_matches(directory: Path, index: dict[str, list[str]], code: str, slot: int) -> list[str]:
+    # A restored volume may be case sensitive even when the source volume wasn't.
+    result = []
+    for candidate in product_image_fallback_names(code, slot):
+        names = index.get(media_name_key(candidate), ())
+        if candidate in names:
+            result.append(candidate)
+        elif names and (directory / candidate).is_file():
+            result.extend(name for name in names if (directory / name).samefile(directory / candidate))
+    return result
 
 
 def _validate_file(path: Path, kind: str, size: int | None, digest: str) -> str:
@@ -66,35 +82,49 @@ class _Inspection:
         entries.append({"kind": kind, "id": str(ref), "reason": reason})
 
     def check(self, kind: str, ref: object, base: Path, value: str, *,
-              size: int | None = None, digest: str = "") -> None:
+              size: int | None = None, digest: str = "") -> bool:
         self.counts[kind] += 1
         relative = Path(value)
         path = base / relative
         if (not value or relative.is_absolute() or ".." in relative.parts or "\\" in value or "\0" in value
                 or not path.resolve().is_relative_to(base.resolve()) or base.resolve() != base):
             self.issue(kind, ref, "invalid_reference")
-            return
+            return False
         self.files.add(_key(path))
         reason = _validate_file(path, kind, size, digest)
         if reason:
             self.issue(kind, ref, reason, warning=kind in ("thumbnail", "attachment") and reason == "missing")
+        return not reason
 
     def products(self, db: sqlite3.Connection) -> str:
         data = self.root / "data"
         images = data / "product_images"
         drawings = data / "drawings/pdf"
+        names: dict[str, list[str]] = {}
+        if images.is_dir():
+            for path in images.iterdir():
+                if path.suffix.lower() in IMAGE_SUFFIXES and path.is_file():
+                    names.setdefault(media_name_key(path.name), []).append(path.name)
         versions = []
         for row in db.execute(f"SELECT id,bld_no,updated_at,drawing_path,{','.join(IMAGE_SLOT_FIELDS)} FROM products"):
             versions.append((row["id"], row["updated_at"]))
             for slot, field_name in enumerate(IMAGE_SLOT_FIELDS, start=1):
                 stored = row[field_name]
-                if not stored:
-                    continue
                 ref = f"{row['id']}/{slot}"
-                name = stored.removeprefix(PRODUCT_IMAGE_DATA_PREFIX)
-                if not stored.startswith(PRODUCT_IMAGE_DATA_PREFIX) or not name or Path(name).name != name:
-                    self.issue("image", ref, "unrecognized_reference", warning=True)
-                    continue
+                if not stored:
+                    found = _fallback_matches(images, names, row["bld_no"], slot)
+                    if not found:
+                        continue
+                    if len(found) > 1:
+                        self.issue("image", ref, "ambiguous_fallback", warning=True)
+                        self.files.update(_key(images / item) for item in found)
+                    self.counts["image_by_name"] += 1
+                    name = found[0]
+                else:
+                    name = stored.removeprefix(PRODUCT_IMAGE_DATA_PREFIX)
+                    if not stored.startswith(PRODUCT_IMAGE_DATA_PREFIX) or not name or Path(name).name != name:
+                        self.issue("image", ref, "unrecognized_reference", warning=True)
+                        continue
                 self.check("image", ref, images, name)
                 self.check("thumbnail", ref, images / "thumbs", f"{Path(name).stem}.webp")
             if row["drawing_path"]:
@@ -113,15 +143,39 @@ class _Inspection:
                         self.issue(kind, path.name, "unreferenced", warning=True)
         return version_digest(versions)
 
+    def registered_files(self, db: sqlite3.Connection, data: Path) -> None:
+        # A checksum alone cannot prove that a restored file is downloadable by its owner.
+        root = data / "customer_files"
+        for prefix, store in (("customer_document", CustomerDocumentFileStore(root)),
+                              ("customer_drawing", CustomerDrawingFileStore(root))):
+            table = prefix + "_files"
+            for row in db.execute(f"""
+                SELECT f.id, f.storage_path, f.size_bytes, f.sha256, g.sync_id AS group_key, c.sync_id AS customer_key
+                FROM {table} f LEFT JOIN {prefix}_groups g ON g.id = f.group_id
+                LEFT JOIN customers c ON c.id = g.customer_id"""):
+                if not self.check(table, row["id"], root, row["storage_path"], size=row["size_bytes"], digest=row["sha256"]):
+                    continue
+                try:
+                    if not row["customer_key"] or not row["group_key"]:
+                        raise ValueError("missing owner")
+                    store.resolve(row["storage_path"], customer_sync_id=row["customer_key"], group_sync_id=row["group_key"])
+                except (OSError, ValueError):
+                    self.issue(table, row["id"], "ownership_mismatch")
+
+        revisions = DevelopmentFileStore(data / "development_files")
+        table = "development_document_revisions"
+        for row in db.execute(f"SELECT id,project_id,extension,storage_path,size_bytes,sha256 FROM {table}"):
+            if not self.check(table, row["id"], revisions.root, row["storage_path"], size=row["size_bytes"], digest=row["sha256"]):
+                continue
+            try:
+                revisions.resolve_revision(dict(row))
+            except (OSError, ValueError):
+                self.issue(table, row["id"], "ownership_mismatch")
+
     def documents(self, db: sqlite3.Connection) -> str:
         data = self.root / "data"
         outputs = self.root / "outputs"
-        for table, directory in (("customer_document_files", "customer_files"),
-                                 ("customer_drawing_files", "customer_files"),
-                                 ("development_document_revisions", "development_files")):
-            for row in db.execute(f"SELECT id,storage_path,size_bytes,sha256 FROM {table}"):
-                self.check(table, row["id"], data / directory, row["storage_path"],
-                           size=row["size_bytes"], digest=row["sha256"])
+        self.registered_files(db, data)
         for row in db.execute("SELECT id,file_path,source_snapshot_json,source_snapshot_sha256 FROM contract_documents"):
             self.check("contract", row["id"], outputs, row["file_path"])
             source = row["source_snapshot_json"]

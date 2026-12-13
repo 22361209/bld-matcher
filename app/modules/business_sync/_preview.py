@@ -22,8 +22,6 @@ from ._comparison import (
     package_digest,
     columns,
     comparison_fields,
-    customer_collisions,
-    customer_name_key,
     incoming_status,
     legacy_material_matches,
     local_media_state,
@@ -39,6 +37,7 @@ from ._package_archive import Manifest, PackageReader, Payload
 from ._package_snapshot import prepared_package
 from ._product_drawings import drawing_import_problem
 from ._product_image_transfer import product_image_entries
+from ._quote_customers import customer_collisions, customer_name_key
 from ._quote_numbers import plan_quote_numbers
 from ._schema import DATASETS
 from ._tube_weights import TUBE_WEIGHT_FIELDS
@@ -83,7 +82,8 @@ def _preview_package(
         connection.execute("BEGIN")
         check_product_identities(connection, payload, date_changes)
         check_bom_identities(connection, payload)
-        blocked_customers = customer_collisions(connection, payload)
+        customer_ids = cast(dict[str, str], manifest.get("quote_customer_ids", {}))
+        blocked_customers = customer_collisions(connection, payload, customer_ids)
         deletions = local_deletions(connection, payload) if date_changes else {}
         number_changes = plan_quote_numbers(
             connection, payload.get("quotes", []), cast(dict, manifest.get("quote_batch_peers", {})),
@@ -211,6 +211,12 @@ def _preview_package(
             summary[key] = {"label": label, "counts": counts, "rows": rows, "conflicts": conflicts}
             if key == "quotes":
                 summary[key]["number_changes"] = number_changes
+                if date_changes and "customers" in payload:
+                    known_names = set(customer_ids) | {customer_name_key(row["name"]) for row in payload["customers"]}
+                    summary[key]["name_only_customers"] = sorted({
+                        str(row["customer_name"]) for row in incoming_rows
+                        if customer_name_key(row["customer_name"]) not in known_names
+                    })
                 summary[key]["legacy_date_warning"] = bool(
                     date_changes and "quote_batch_peers" not in manifest and counts["new"]
                 )

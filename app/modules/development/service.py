@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import Counter
 from contextlib import contextmanager
 from datetime import date
 from uuid import uuid4
@@ -138,27 +139,40 @@ class DevelopmentService(DevelopmentCopyMixin, DevelopmentGridMixin):
         return data
 
     def list_projects(self, *, query="", status="", include_archived=False, worksheet=None):
+        rows, _, _ = self.project_page(query=query, statuses=(status,) if status else (),
+                                       include_archived=include_archived, worksheet=worksheet)
+        return rows
+
+    def project_page(self, *, query="", statuses=(), include_archived=False, worksheet=None, page=1, page_size=None):
         query = str(query).casefold().strip()[:200]
         result = []
+        counts = Counter()
         with self.unit_of_work_factory() as unit:
             unit.begin(write=False)
-            for row in unit.repository.rows("projects"):
-                if row["archived"] and not include_archived:
-                    continue
-                raw = unit.repository.export_aggregate(row["id"])
-                if worksheet is not None and ("worksheet" in raw) != worksheet:
-                    continue
-                aggregate = self._decorate(raw, unit.repository)
-                if query and query not in " ".join(str(value) for value in [row["core_number"], row["title"],
-                                                    row["owner_username"], *(b["code"] for b in aggregate["branches"])]).casefold():
-                    continue
-                if status and aggregate["project"]["status"] != status:
-                    continue
-                listing = {**aggregate["project"], "summary": aggregate["summary"]}
-                if "worksheet" in aggregate:
-                    listing["worksheet"] = aggregate["worksheet"]
-                result.append(listing)
-        return sorted(result, key=lambda row: (row["updated_at"], row["id"]), reverse=True)
+            repo = unit.repository
+            for row in repo.project_headers(worksheet=worksheet, include_archived=include_archived, query=query):
+                if row["has_sheet"]:
+                    row["status"] = worksheet_status(row)
+                    row["summary"] = {}
+                else:
+                    # Only legacy projects depend on component and drawing readiness.
+                    aggregate = self._decorate(repo.export_aggregate(row["id"]), repo)
+                    row["status"] = aggregate["project"]["status"]
+                    row["summary"] = aggregate["summary"]
+                counts[row["status"]] += 1
+                if not statuses or row["status"] in statuses:
+                    result.append(row)
+            total = len(result)
+            if page_size:
+                start = min(max(0, page - 1), max(0, total - 1) // page_size) * page_size
+                result = result[start:start + page_size]
+            sheets = repo.worksheets([row["id"] for row in result if row["has_sheet"]])
+            for row in result:
+                row.pop("started")
+                row.pop("completed")
+                if row.pop("has_sheet"):
+                    row["worksheet"] = worksheet_for_display(sheets[row["id"]])
+        return result, total, counts
 
     def update_project(self, project_id, data, *, expected_version, actor):
         with self._mutation(project_id, expected_version=expected_version, actor=actor, action="更新开发单") as repo:

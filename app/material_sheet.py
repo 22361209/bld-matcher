@@ -15,6 +15,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
 from app.output_files import publish_workbook, staged_workbook
+from app.platform.excel_cells import identifier_value
 
 
 PLAN_HEADERS = ["型号", "车型", "计划数/只", "L", "R", "冲压完成时间", "备注"]
@@ -62,6 +63,13 @@ def normalize_model(value: object) -> str:
     if isinstance(value, float) and value.is_integer():
         return str(int(value))
     return str(value).strip()
+
+
+def _sheet_code(cell) -> str:
+    try:
+        return normalize_model(identifier_value(cell.value, cell.number_format or ""))
+    except ValueError as exc:
+        raise ValueError(f"{cell.parent.title}!{cell.coordinate} {exc}") from exc
 
 
 def to_number(value: object, field_name: str, row_number: int, *, sheet: str = "生产计划") -> float:
@@ -189,7 +197,12 @@ def read_plan(path: Path) -> tuple[str, list[dict[str, Any]]]:
             values = [normalize_model(ws.cell(row, col).value) for col in range(1, ws.max_column + 1)]
             if "型号" in values and "计划数/只" in values:
                 header_row = row
-                header_map = {name: values.index(name) + 1 for name in PLAN_HEADERS if name in values}
+                for col, heading in enumerate(values, 1):
+                    if heading not in PLAN_HEADERS:
+                        continue
+                    if heading in header_map:
+                        raise ValueError(f"{ws.title}!{get_column_letter(col)}{row} 表头“{heading}”重复，请只保留一组计划列。")
+                    header_map[heading] = col
                 break
         if header_row is None:
             raise ValueError("生产计划里找不到表头，请包含：型号、车型、计划数/只、L、R、冲压完成时间、备注")
@@ -200,7 +213,7 @@ def read_plan(path: Path) -> tuple[str, list[dict[str, Any]]]:
         plans: list[dict[str, Any]] = []
         for row in _plan_data_rows(path, ws, header_row):
             identifier = ws.cell(row, header_map["型号"])
-            model = normalize_model(identifier.value)
+            model = _sheet_code(identifier)
             if not model or identifier.data_type == "e" or isinstance(identifier.value, bool):
                 raise ValueError(f"{ws.title}!{identifier.coordinate} 型号为空或结果无效，请核对，公式需重算并保存。")
             quantity = ws.cell(row, header_map["计划数/只"])
@@ -246,8 +259,9 @@ def read_materials(path: Path) -> dict[str, list[dict[str, Any]]]:
             raise ValueError("材料数据文件里找不到工作表：材料数据")
         ws = wb["材料数据"]
         rows_by_model: dict[str, list[dict[str, Any]]] = defaultdict(list)
-        for row_number, values in enumerate(ws.iter_rows(min_row=2, max_col=11, values_only=True), start=2):
-            model = normalize_model(values[0])
+        for row_number, cells in enumerate(ws.iter_rows(min_row=2, max_col=11), start=2):
+            values = tuple(c.value for c in cells)
+            model = _sheet_code(cells[0])
             if not model:
                 continue
             dimensions = _material_dimensions(values, row_number)
@@ -258,7 +272,7 @@ def read_materials(path: Path) -> dict[str, list[dict[str, Any]]]:
                 {
                     "source_row": row_number,
                     "model": model,
-                    "code": values[1],
+                    "code": _sheet_code(cells[1]),
                     "category": values[2],
                     "car": values[3],
                     "part": values[4],
@@ -330,6 +344,11 @@ def calculate(plans: list[dict[str, Any]], materials: dict[str, list[dict[str, A
             if material.get("kind"):
                 continue
             qty = plan["qty"] * material.get("assembly_qty", 1)
+            for field in ("thickness", "width", "length", "pieces"):
+                value = material.get(field)
+                if not isinstance(value, (int, float)) or not isfinite(value) or value <= 0:
+                    location = f"第 {material['source_row']} 行" if material.get("source_row") else material.get("code", "")
+                    raise ValueError(f"{model} 材料数据 {location} 的尺寸与下料只数必须为正数。")
             unit_weight = (
                 material["width"]
                 * material["length"]

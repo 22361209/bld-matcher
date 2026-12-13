@@ -21,7 +21,9 @@ export const setupInquiryManualMapping = (root) => {
 
   const clearSelection = () => {
     const bldField = field("[data-map-oe-bld]");
+    const revision = field("[data-map-oe-revision]");
     const selected = field("[data-map-oe-selected]");
+    if (revision instanceof HTMLInputElement) revision.value = "";
     if (bldField instanceof HTMLInputElement) bldField.value = "";
     if (selected instanceof HTMLElement) {
       selected.textContent = "";
@@ -39,8 +41,10 @@ export const setupInquiryManualMapping = (root) => {
 
   const selectProduct = (product) => {
     const bldField = field("[data-map-oe-bld]");
+    const revision = field("[data-map-oe-revision]");
     const selected = field("[data-map-oe-selected]");
     const search = field("[data-map-oe-search]");
+    if (revision instanceof HTMLInputElement) revision.value = product.revision || "";
     if (bldField instanceof HTMLInputElement) bldField.value = product.bld_no;
     if (selected instanceof HTMLElement) {
       const detail = [product.item, product.series].filter(Boolean).join(" / ");
@@ -86,6 +90,8 @@ export const setupInquiryManualMapping = (root) => {
     const sequence = requestGate.begin();
     const url = new URL(form.dataset.mapOeLookupUrl, win.location.origin);
     url.searchParams.set("q", query);
+    url.searchParams.set("active_only", "1");
+    url.searchParams.set("mapping", "1");
     try {
       const response = await fetch(url, {
         headers: { Accept: "application/json", "X-Requested-With": "fetch" },

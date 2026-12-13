@@ -15,13 +15,15 @@
       <section class="workspace-command">
         <div>
           <h2>导入预览</h2>
-          <p class="note">只会导入状态为可导入的行。</p>
+          <p class="note">只会导入状态为可导入的行。预览有效期为一小时，重复确认不会重复开单。</p>
         </div>
+        {% if payload %}
         <form action="{{ url_for('quote_web.quote_import_apply') }}" method="post" class="command-actions">
           {{ csrf_field() }}
           <input type="hidden" name="payload" value="{{ payload }}">
           <button class="linear-button primary" type="submit">确认导入报价记录</button>
         </form>
+        {% endif %}
       </section>
 
       <section class="data-section">

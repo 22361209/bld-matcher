@@ -134,7 +134,8 @@ class MaterialReferenceIntegrityTests(unittest.TestCase):
         for action in (
             dict(action="assembly_save", code="W2", name="新母件", child_code=["KE1001"], child_qty=["4"]),
             dict(action="assembly_save", code="W2", name="新母件", child_code=["W"], child_qty=["2"]),
-            dict(action="copy", source="W", code="W2", name="复制母件", kind="焊接件", copy_children="1"),
+            dict(action="copy", source="W", code="W2", name="复制母件", kind="焊接件", copy_children="1",
+                 structure_revision=self.materials.bom_page("", "active", 1, "tree", "W")["structure_revision"]),
         ):
             with self.subTest(action=action), self.assertRaisesRegex(ValueError, "KE1001"):
                 self.materials.change_bom(action, "test")

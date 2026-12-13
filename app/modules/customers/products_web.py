@@ -136,6 +136,7 @@ def register(app) -> None:
                 product_id,
                 kind,
                 request.files.getlist("files"),
+                expected_version=request.form.get("version", ""),
                 revision_label=request.form.get("revision_label", ""),
                 note=request.form.get("note", ""),
                 actor=actor_name(),

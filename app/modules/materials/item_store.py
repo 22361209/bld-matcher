@@ -11,7 +11,7 @@ from app.platform.sync_identity import MATERIAL_IDENTITY_FIELDS, material_key, s
 
 from .weights import validated_net_weight
 from .item_filter_sql import EMPTY_FILTER_VALUE, MATERIAL_COLUMN_EXPRESSIONS, UNIT_WEIGHT_SQL, material_filter_clauses
-from .specification import _material_values_from_data
+from .specification import _material_values_from_data, editable_spec
 
 
 def _material_changes(before: sqlite3.Row | None, after: Mapping[str, Any]) -> list[str]:
@@ -61,15 +61,19 @@ def upsert_material_item(
         original = connection.execute("SELECT * FROM material_items WHERE sync_id = ?", (data["copy_from"],)).fetchone()
         if original is None:
             raise ValueError("原材料明细已变更，请刷新列表后重新复制。")
-        if data.get("spec_text") == original["spec_text"]:
-            # The label can be rounded or a legacy description. Copy its actual dimensions.
-            original_spec = original["spec_text"]
-            data = {**data, "spec_text": "", **{k: original[k] for k in ("thickness", "width", "length")}}
     before = get_material_item(connection, int(cast(Any, item_id))) if item_id else None
     if item_id and before is None:
         raise ValueError("这条材料明细已变更，请在列表中重新打开。")
     if before and "original_sync_id" in data and data["original_sync_id"] != (before["sync_id"] or ""):
         raise ValueError("这条材料明细的身份已变更，请重新打开核对。")
+    prior = before or original
+    if prior:
+        # Edit pages show exact dimensions. Copy dialogs and legacy callers
+        # supply the stored label, which can be rounded or a custom description.
+        shown = editable_spec(prior) if before and data.get("revision") else prior["spec_text"]
+        if data.get("spec_text") == shown:
+            original_spec = prior["spec_text"]
+            data = {**data, "spec_text": "", **{k: prior[k] for k in ("thickness", "width", "length")}}
     values = _material_values_from_data(
         data,
         source=source,

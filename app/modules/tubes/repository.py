@@ -14,8 +14,16 @@ from app.platform.clock import now_text
 from app.platform.record_revision import EditConflict, record_revision, revision_time
 
 from .bom_catalog import normalize_imported_borrows, read_bom_catalog, resolve_tube_code
-from .domain import TUBE_TYPES, TubeCodeConflict, TubeImportRow, clean_text, normalize_spec_search, number_or_none
+from .domain import (
+    TUBE_TYPES, TubeCodeConflict, TubeImportRow, clean_text, normalize_spec_search, number_or_none, validate_unique_rows,
+)
 from .weights import WEIGHT_INPUTS, normalize_weight_values
+
+
+def _link_key(code: str) -> str:
+    # Short opaque labels let a form remember both endpoints without embedding
+    # other tubes' codes. The edit revision signs the complete snapshot.
+    return record_revision({"tube_code": code.casefold()})[:24]
 
 
 class TubeRepository:
@@ -158,7 +166,7 @@ class TubeRepository:
                 )
             )
         if for_edit:
-            links = record_revision(self._borrowing_links())
+            links = "v2:" + ".".join(sorted(self._borrowing_links()))
             item["revision"] = f"{self._edit_revision(item, links)}.{links}"
         return item
 
@@ -171,10 +179,13 @@ class TubeRepository:
         )
         return record_revision({"item": item, "related": [dict(row) for row in related], "links": links})
 
-    def _borrowing_links(self) -> dict[str, str]:
-        return dict(self.connection.execute(
-            "SELECT code, borrowed_from FROM tube_items WHERE borrowed_from != ''"
-        ))
+    def _borrowing_links(self) -> set[str]:
+        return {
+            f"{_link_key(code)}:{_link_key(source)}"
+            for code, source in self.connection.execute(
+                "SELECT code, borrowed_from FROM tube_items WHERE borrowed_from != ''"
+            )
+        }
 
     def _borrowed_codes(self, raw_codes: object, source_code: str) -> set[str]:
         return {
@@ -187,7 +198,7 @@ class TubeRepository:
         if not expected:
             raise EditConflict("此页面缺少管件版本，请重新打开编辑页后再保存。")
         revision, _, links = expected.partition(".")
-        if not item or not links or revision != self._edit_revision(item, links):
+        if not item or not links.startswith("v2:") or revision != self._edit_revision(item, links):
             raise EditConflict("管件或关联管件已变更，请重新打开编辑页核对后再保存。")
         # Only consult the wider relationship snapshot for newly claimed codes.
         # Two source editors may both have added the same alias to their forms.
@@ -199,9 +210,12 @@ class TubeRepository:
         if source and source != item["borrowed_from"]:
             additions.add(source)
         if additions:
-            current = self._borrowing_links()
-            involved = additions.intersection(current) or additions.intersection(current.values())
-            if involved and links != record_revision(current):
+            # Include removed links as well as transfers. Unrelated edits do
+            # not invalidate a claim for an independent alias.
+            original = set(filter(None, links[3:].split(".")))
+            changed = original.symmetric_difference(self._borrowing_links())
+            involved = {_link_key(code) for code in additions}
+            if any(involved.intersection(link.split(":")) for link in changed):
                 raise EditConflict("借用关系已变更，请重新打开编辑页核对借用编号后再保存。")
 
     def save(self, data: Mapping[str, object], *, actor: str, expected_revision: str | None = None) -> int:
@@ -360,10 +374,15 @@ class TubeRepository:
         removed_codes = current_codes - desired_codes
         for removed_code in removed_codes:
             detached_codes = {removed_code, *self._descendant_codes(removed_code)}
-            self.connection.execute(
-                f"UPDATE tube_items SET borrowed_from = '', weight_mode = 'manual', updated_at = ? WHERE code IN ({', '.join('?' for _ in detached_codes)})",
-                (revision_time(), *sorted(detached_codes)),
-            )
+            for code in sorted(detached_codes):
+                row = self.connection.execute("SELECT * FROM tube_items WHERE code=?", (code,)).fetchone()
+                weight = row["weight_kg"]
+                if row["weight_mode"] == "auto":
+                    weight = normalize_weight_values(dict(row, borrowed_from=""))["weight_kg"]
+                self.connection.execute(
+                    "UPDATE tube_items SET borrowed_from='', weight_kg=?, updated_at=? WHERE code=?",
+                    (weight, revision_time(row["updated_at"]), code),
+                )
         for borrowed_code in sorted(desired_codes):
             exists = self.connection.execute("SELECT 1 FROM tube_items WHERE code = ?", (borrowed_code,)).fetchone()
             if exists is not None:
@@ -386,6 +405,7 @@ class TubeRepository:
             )
 
     def import_rows(self, rows: list[TubeImportRow], *, actor: str) -> int:
+        validate_unique_rows(rows)
         now = now_text()
         if not self.connection.in_transaction:
             self.connection.execute("BEGIN IMMEDIATE")

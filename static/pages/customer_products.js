@@ -457,11 +457,15 @@ if (typeof document !== "undefined" && document.body?.dataset.page === "customer
         headers: { ...JSON_HEADERS, "X-CSRF-Token": csrfToken() },
       });
       const payload = await response.json();
+      if (response.status === 409 && body.has("files")) {
+        throw new Error(`${payload.error || "图纸已变化。"} 已保留所选文件 ${body.get("files").name}，请核对后重新打开上传。`);
+      }
       if (!response.ok || !payload.ok) throw new Error(payload.error || "保存失败，请稍后重试。");
       saved = true;
       await refreshDrawingVersions(state, payload.version_no);
       if (state !== drawingState) return;
       if (revisionInput) revisionInput.value = "";
+      if (fileInput) fileInput.value = "";
       const current = state.versions.find(version => version.is_current);
       setUploadStatus(current?.version_no === payload.version_no
         ? success(payload.version_no) : "图纸已变化，请核对当前版本。");
@@ -507,6 +511,7 @@ if (typeof document !== "undefined" && document.body?.dataset.page === "customer
       return;
     }
     const body = new FormData();
+    body.append("version", drawingState.version);
     body.append("files", file);
     const revision = revisionInput instanceof HTMLInputElement ? revisionInput.value.trim() : "";
     if (revision) body.append("revision_label", revision);
@@ -518,7 +523,6 @@ if (typeof document !== "undefined" && document.body?.dataset.page === "customer
     browseButton?.addEventListener("click", () => fileInput.click());
     fileInput.addEventListener("change", () => {
       const file = fileInput.files?.[0];
-      fileInput.value = "";
       if (file) uploadDrawingFile(file);
     });
     intake.addEventListener("dragenter", (event) => {
@@ -547,6 +551,11 @@ if (typeof document !== "undefined" && document.body?.dataset.page === "customer
       const dropError = customerDrawingDropError(droppedFiles);
       if (dropError) {
         setUploadStatus(dropError, true);
+        return;
+      }
+      if (!drawingState?.loaded || drawingState.writing) return;
+      if (!assignCustomerDrawingFile(fileInput, droppedFiles[0], droppedFiles)) {
+        setUploadStatus("拖入失败，请用选择文件按钮上传。", true);
         return;
       }
       uploadDrawingFile(droppedFiles[0]);

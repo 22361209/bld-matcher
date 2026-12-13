@@ -285,7 +285,7 @@ def attach_product_details(summary: dict, catalog: ProductCatalog) -> dict:
 
 def bld_fragment_matches(catalog: ProductCatalog, query: object) -> list[dict]:
     key = normalize_code(query)
-    if len(key) < BLD_FRAGMENT_MIN_LENGTH:
+    if len(key) < BLD_FRAGMENT_MIN_LENGTH or catalog.unavailable_reason(query):
         return []
     matches = []
     for row in catalog.rows:
@@ -339,7 +339,7 @@ def bld_fragment_summary(catalog: ProductCatalog, query: object) -> dict:
                     "name": "",
                     "bld_no": "",
                     "price_cny": None,
-                    "reason": "未找到",
+                    "reason": catalog.unavailable_reason(query) or "未找到",
                     "score": 0,
                     "match_note": "",
                     "matched_oe_codes": [],
@@ -438,11 +438,11 @@ def pasted_inquiry_codes(value: str, catalog: ProductCatalog) -> list[str]:
         return []
     codes: list[str] = []
     for line in re.split(r"[\n\r\t]+", text):
-        if catalog.literal_bld(line):
+        if catalog.known_bld(line):
             codes.append(line.strip())
             continue
         for group in re.split(r"[,，;；、]+", line):
-            if "/" in group and catalog.literal_bld(group):
+            if "/" in group and catalog.known_bld(group):
                 codes.append(group.strip())
             else:
                 for segment in group.split("/"):
@@ -503,7 +503,7 @@ def _add_quick_candidate(
 
 def quick_candidate_matches(catalog: ProductCatalog, query: str) -> list[QuickCandidate]:
     key = normalize_code(query)
-    if len(key) < QUICK_SEARCH_MIN_LENGTH:
+    if len(key) < QUICK_SEARCH_MIN_LENGTH or catalog.unavailable_reason(query):
         return []
     if catalog.literal_bld(query):
         row = catalog.bld_row(query)
@@ -563,7 +563,7 @@ def quick_candidate_matches(catalog: ProductCatalog, query: str) -> list[QuickCa
             elif key in code_key:
                 _add_quick_candidate(candidates, query=query, row=row, score=82, reason=partial_reason, match_type=match_type, hit_code=code, hit_label=hit_label)
     for source_key, manual_bld in catalog.manual_map.items():
-        row = catalog.bld_row(manual_bld)
+        row = catalog.bld_row(manual_bld) if catalog.literal_bld(manual_bld) else None
         if not row:
             continue
         if key == source_key:
@@ -599,7 +599,7 @@ def quick_candidate_matches(catalog: ProductCatalog, query: str) -> list[QuickCa
 def quick_search(catalog: ProductCatalog | None, query: str) -> list[dict]:
     if not catalog:
         return []
-    codes = [query.strip()] if catalog.literal_bld(query) else split_codes(query)
+    codes = [query.strip()] if catalog.known_bld(query) else split_codes(query)
     if not codes and query.strip():
         codes = [query.strip()]
     results = []
@@ -638,7 +638,7 @@ def quick_search(catalog: ProductCatalog | None, query: str) -> list[dict]:
                     }
                 )
         else:
-            results.append({"query": code, "product": None, "reason": "未找到", "score": 0})
+            results.append({"query": code, "product": None, "reason": catalog.unavailable_reason(code) or "未找到", "score": 0})
         if len(results) >= QUICK_SEARCH_LIMIT:
             break
     return results[:QUICK_SEARCH_LIMIT]

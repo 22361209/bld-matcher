@@ -186,15 +186,14 @@ get_development_document_service().delete_legacy_project(sys.argv[1], expected_v
     def test_listing_uses_one_snapshot_across_a_concurrent_delete(self):
         from app.modules.development.repository import SQLiteDevelopmentRepository
 
-        rows = SQLiteDevelopmentRepository.rows
-        def rows_then_delete(repository, kind, **params):
-            result = rows(repository, kind, **params)
-            if kind == "projects":
-                self.files.delete_legacy_project(self.project["id"], expected_version=1,
-                                                 confirmed_title=self.project["title"], actor="007")
+        headers = SQLiteDevelopmentRepository.project_headers
+        def headers_then_delete(repository, **params):
+            result = headers(repository, **params)
+            self.files.delete_legacy_project(self.project["id"], expected_version=1,
+                                             confirmed_title=self.project["title"], actor="007")
             return result
 
-        with patch.object(SQLiteDevelopmentRepository, "rows", rows_then_delete):
+        with patch.object(SQLiteDevelopmentRepository, "project_headers", headers_then_delete):
             response = self.client.get("/development?type=legacy")
         self.assertEqual(response.status_code, 200)
         link = f'/development/{self.project["id"]}'

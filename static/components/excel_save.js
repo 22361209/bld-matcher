@@ -1,4 +1,4 @@
-export function inquiryAttachmentFilename(response) {
+export function attachmentFilename(response) {
   if (!response?.ok || response.redirected) return null;
   const disposition = response.headers.get("Content-Disposition") || "";
   if (!/^attachment(?:\s*;|\s*$)/i.test(disposition)) return null;
@@ -14,6 +14,11 @@ export function inquiryAttachmentFilename(response) {
     const plain = /;\s*filename\s*=\s*(?:"([^"]+)"|([^;]+))/i.exec(disposition);
     name = (plain?.[1] || plain?.[2] || "").trim();
   }
+  return name;
+}
+
+export function inquiryAttachmentFilename(response) {
+  const name = attachmentFilename(response);
   return /\.xlsx?$/i.test(name) ? name : null;
 }
 

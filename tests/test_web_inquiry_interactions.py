@@ -177,6 +177,10 @@ class TestWebInquiryInteractions(WebAppTestBase):
         self.assertIn("QF-BRAND-HIT", html)
         self.assertIn("QF-OE-HIT", html)
 
+    def mapping_revision(self, bld):
+        options = self.client.get("/products/lookup", query_string={"q": bld, "mapping": "1", "active_only": "1"}).json
+        return next(row["revision"] for row in options if row["bld_no"] == bld)
+
     def test_manual_map_json_appends_code_to_product_oe_list(self):
         from app.modules.products.persistence import upsert_product
 
@@ -192,7 +196,7 @@ class TestWebInquiryInteractions(WebAppTestBase):
 
         response = self.client.post(
             "/manual-map",
-            data={"source_code": "MAP-OE-CODE-1", "bld_no": "K-MAP-OE-001", "sync_target": "oe", "note": ""},
+            data={"product_revision": self.mapping_revision("K-MAP-OE-001"), "source_code": "MAP-OE-CODE-1", "bld_no": "K-MAP-OE-001", "sync_target": "oe", "note": ""},
             headers={"X-Requested-With": "fetch", "Accept": "application/json"},
         )
 
@@ -226,6 +230,7 @@ class TestWebInquiryInteractions(WebAppTestBase):
         response = self.client.post(
             "/manual-map",
             data={
+                "product_revision": self.mapping_revision("K-MAP-BRAND-001"),
                 "source_code": "MAP-BRAND-CODE-1",
                 "bld_no": "K-MAP-BRAND-001",
                 "sync_target": "brand_code",
@@ -363,7 +368,7 @@ class TestWebInquiryInteractions(WebAppTestBase):
 
         saved = self.client.post(
             "/manual-map",
-            data={"source_code": "NEW-B-002", "bld_no": "K-MAP-PART-001", "sync_target": "brand_code"},
+            data={"product_revision": self.mapping_revision("K-MAP-PART-001"), "source_code": "NEW-B-002", "bld_no": "K-MAP-PART-001", "sync_target": "brand_code"},
             headers={"X-Requested-With": "fetch", "Accept": "application/json"},
         )
         self.assertTrue(saved.get_json()["ok"])

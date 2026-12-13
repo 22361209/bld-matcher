@@ -40,7 +40,7 @@ def product_image_storage_candidates(bld_no: object, suffix: str, slot: int = 1)
     return (canonical, *(f"{safe_bld}{slot_suffix}{normalized_suffix}" for slot_suffix in legacy_suffixes))
 
 
-def _fallback_names(code: object, slot: int):
+def product_image_fallback_names(code: object, slot: int):
     for suffix in (PRODUCT_IMAGE_OUTPUT_SUFFIX, ".jpg", ".jpeg", ".png"):
         yield from product_image_storage_candidates(code, suffix, slot)
 
@@ -66,7 +66,7 @@ def image_slot_owners(
             # On whole-product deletion, a future empty slot could rediscover
             # a legacy file even when this slot currently has an explicit image.
             if check_fallback and (not reference or (deleting and code in deleting)):
-                keys.update(media_name_key(name) for name in _fallback_names(code, slot))
+                keys.update(media_name_key(name) for name in product_image_fallback_names(code, slot))
             for key in keys:
                 if names is None or key in names:
                     owners.setdefault(key, set()).add((code, slot))
@@ -95,7 +95,7 @@ def check_discovered_image_ownership(
             identity = (code, slot)
             if (row and row[field]) or (filled and identity in filled):
                 continue
-            for name in _fallback_names(code, slot):
+            for name in product_image_fallback_names(code, slot):
                 if available is not None and media_name_key(name) not in available:
                     continue
                 if (image_dir / name).is_file():
@@ -260,7 +260,7 @@ def resolve_product_image_thumb_path(name: str) -> Path | None:
 
 
 def _fallback_product_image_path(bld_no: object, slot: int) -> Path | None:
-    for name in _fallback_names(bld_no, slot):
+    for name in product_image_fallback_names(bld_no, slot):
         candidate = resolve_product_image_path(name)
         if candidate is not None:
             return candidate
@@ -278,7 +278,7 @@ def unique_product_image_path(
         if path is None:
             raise ValueError(f"来源产品图片 {slot} 文件未找到，请先核对图片。")
     else:
-        matches = [path for name in _fallback_names(code, slot)
+        matches = [path for name in product_image_fallback_names(code, slot)
                    if (path := resolve_product_image_path(name)) is not None]
         if len(matches) > 1:
             raise EditConflict(f"产品 {code} 的图片位 {slot} 对应多张旧图片，请先核对图片归属。")

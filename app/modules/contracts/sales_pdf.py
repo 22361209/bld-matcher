@@ -100,7 +100,14 @@ def generate_sales_contract_pdf(contract: dict[str, Any], output_path: Path) -> 
             _p("交期", styles["table_center"]),
         ]
     ]
+    notes: list[Flowable] = []
     for index, item in enumerate(contract["items"], start=1):
+        note = _p(item["note"], styles["table"])
+        # ReportLab keeps a table row together. Allow long notes to flow between
+        # pages while leaving short rows in the original contract layout.
+        if note.wrap(14 * mm - 4, doc.height)[1] > doc.height / 3:
+            notes.extend([_p(f"第 {index} 行备注：{item['note']}", styles["body"]), Spacer(1, 2 * mm)])
+            note = _p("见附注", styles["table"])
         price = _unit_price(item["unit_price"])
         mixed = contract.get("price_basis") == "mixed"
         if mixed:
@@ -116,7 +123,7 @@ def generate_sales_contract_pdf(contract: dict[str, Any], output_path: Path) -> 
                 _p(_quantity(item["quantity"]), styles["table_right"]),
                 _p(price, styles["table_center" if mixed else "table_right"]),
                 _p(_money(item["amount"]), styles["table_right"]),
-                _p(item["note"], styles["table"]),
+                note,
                 _p(item["delivery_date"], styles["table"]),
             ]
         )
@@ -169,7 +176,7 @@ def generate_sales_contract_pdf(contract: dict[str, Any], output_path: Path) -> 
             ]
         )
     )
-    story.extend([items_table, Spacer(1, 6 * mm)])
+    story.extend([items_table, Spacer(1, 6 * mm), *notes])
 
     clauses = [
         f"注：{contract['price_note']}",

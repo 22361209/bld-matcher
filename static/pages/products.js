@@ -270,6 +270,8 @@ if (document.body.dataset.page === "products.list") {
   const resetProductModalCopy = () => {
     const sourceInput = productForm?.querySelector("input[name='copy_source_product_id']");
     if (sourceInput instanceof HTMLInputElement) sourceInput.value = "";
+    const revision = productForm?.querySelector("input[name='copy_source_revision']");
+    if (revision instanceof HTMLInputElement) revision.value = "";
     if (productModalTitle instanceof HTMLElement) productModalTitle.textContent = "新增产品";
     if (productModalNote instanceof HTMLElement) {
       productModalNote.textContent = "一个 BLD NO. 可以维护多个 OE、多个品牌和多个车型；也可同时上传最多 5 张图片和一份 PDF 图纸。";
@@ -284,7 +286,7 @@ if (document.body.dataset.page === "products.list") {
       setStatus("复制来源无效，请刷新目录后重试。", "error");
       return;
     }
-    if (!source?.id) {
+    if (!source?.id || !source.copy_revision) {
       setStatus("复制来源无效，请刷新目录后重试。", "error");
       return;
     }
@@ -302,7 +304,13 @@ if (document.body.dataset.page === "products.list") {
     const active = productForm.elements.namedItem("active");
     if (active instanceof HTMLInputElement) active.checked = Boolean(source.active);
     const sourceInput = productForm.elements.namedItem("copy_source_product_id");
-    if (sourceInput instanceof HTMLInputElement) sourceInput.value = String(source.id);
+    const revision = productForm.elements.namedItem("copy_source_revision");
+    if (!(sourceInput instanceof HTMLInputElement) || !(revision instanceof HTMLInputElement)) {
+      setStatus("复制表单已过期，请刷新目录后重试。", "error");
+      return;
+    }
+    sourceInput.value = String(source.id);
+    revision.value = source.copy_revision;
     if (productModalTitle instanceof HTMLElement) productModalTitle.textContent = `复制产品资料 · ${source.bld_no}`;
     if (productModalNote instanceof HTMLElement) {
       productModalNote.textContent = "请填写新的 BLD NO.。保存后会复制有权限的资料，所选文件会覆盖对应的复制文件。";

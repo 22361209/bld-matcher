@@ -113,6 +113,25 @@ class TubeCodeIdentityTest(unittest.TestCase):
         book.close()
         return path
 
+    def test_workbook_rejects_unclear_numeric_grouping_before_any_rows_are_written(self):
+        for amount in ("0,75", "1,2,3", "0,750", "1,23.40"):
+            path = self.tube_workbook(("OK", "0.50", "", 1), ("KE7001", amount, "", 1))
+            with self.subTest(amount=amount), self.assertRaisesRegex(ValueError, "第 4 行.*KE7001.*S 列"):
+                self.tubes.import_workbook(path, actor="test")
+            self.assertIsNone(self.tubes.bom_detail("OK"))
+        path = self.tube_workbook(("OK", "0.50", "", 1), ("KE7001", "1,234.50", "", 1))
+        self.assertEqual(self.tubes.import_workbook(path, actor="test"), 2)
+        self.assertEqual(self.detail("KE7001")["weight_kg"], 1234.5)
+        self.assertEqual(self.detail("OK")["weight_kg"], .5)
+
+    def test_workbook_rejects_direct_and_normalized_duplicates_before_writing(self):
+        for a, b, weight in (("KE6111", "KE6111", .2), ("KE6111", "KE6111", .9),
+                             ("KE6444(A)", "KE6444(B)", .8), ("KE6511", "ke6511", .4)):
+            path = self.tube_workbook(("NEW", .5, "", 1), (a, .2, "", 1), (b, weight, "", 1))
+            with self.subTest(a=a, b=b, weight=weight), self.assertRaisesRegex(ValueError, "第 4 行.*第 5 行"):
+                self.tubes.import_workbook(path, actor="test")
+            self.assertEqual(self.tubes.bom_catalog(), [])
+
     def test_workbook_fallback_is_per_tube_and_does_not_overwrite_special_manual_weight(self):
         path = self.tube_workbook(("KE3001", "=M3*N3", "一只产品用2个管", 2), ("KE3002", None, "", 1))
         self.tubes.import_workbook(path, actor="test")

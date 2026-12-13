@@ -262,6 +262,31 @@ class TubeWeightWebTest(WebAppTestBase):
         self.assertEqual(self.client.post("/tubes/save", data=alias_edit).status_code, 409)
         self.assertEqual(self.tubes.get_item(alias_id)["note"], "借用件已改")
 
+    def test_stale_source_cannot_claim_an_alias_after_detachment_or_transfer(self):
+        first_id = self.tubes.save(self.payload(weight_mode="manual", weight_kg=".2"), actor="qa")
+        other = self.code + "-SOURCE"
+        owner_id = self.tubes.save(self.payload(code=other, weight_mode="manual", weight_kg=".4"), actor="qa")
+        for index, mode in enumerate(("auto", "manual")):
+            alias = f"{self.code}-ALIAS-{index}"
+            alias_id = self.tubes.save(self.payload(code=alias, weight_mode=mode, weight_kg=".9"), actor="qa")
+            owner = self.tubes.get_item(owner_id)
+            self.tubes.save(dict(owner, borrowed_codes=alias), actor="qa")
+            stale = self.payload(id=str(first_id), borrowed_codes=alias)
+            alias_edit = self.payload(id=str(alias_id), code=alias, borrowed_from=other, weight_mode=mode,
+                                      weight_kg="", note="只改备注")
+            self.assertEqual(self.client.post("/tubes/save", data=alias_edit).status_code, 302)
+            self.assertEqual(Decimal(self.lookup(alias)[0]["gross_weight"]), Decimal(".4"))
+            self.tubes.save(dict(owner, borrowed_codes=""), actor="qa")
+            self.assertEqual(self.client.post("/tubes/save", data=stale).status_code, 409)
+            self.assertEqual(self.tubes.get_item(alias_id)["weight_mode"], mode)
+            expected = Decimal(".9" if mode == "manual" else ".1353899503125")
+            self.assertEqual(Decimal(self.lookup(alias)[0]["gross_weight"]), expected)
+            fresh = self.payload(id=str(first_id), borrowed_codes=alias)
+            self.assertEqual(self.client.post("/tubes/save", data=fresh).status_code, 302)
+            old = self.payload(id=str(owner_id), code=other, borrowed_codes=alias)
+            self.tubes.save(self.payload(code=f"{self.code}-THIRD-{index}", borrowed_codes=alias), actor="qa")
+            self.assertEqual(self.client.post("/tubes/save", data=old).status_code, 409)
+
     def test_two_sources_cannot_claim_the_same_alias_from_stale_forms(self):
         alias = self.code + "-SHARED"
         second_code = self.code + "-SECOND"
@@ -336,6 +361,8 @@ class TubeWeightWebTest(WebAppTestBase):
         self.tubes.save({**source, "borrowed_codes": ""}, actor="fixture")
         detached = self.lookup(self.code + "-MANUAL")
         self.assertEqual(Decimal(detached[0]["gross_weight"]), Decimal("0.123456789123"))
+        automatic, = self.lookup(self.code + "-AUTO")
+        self.assertEqual(Decimal(automatic["gross_weight"]), Decimal("0.1353899503125"))
 
     def test_borrowed_cost_lookup_refreshes_source_but_keeps_saved_cost_snapshot(self):
         alias = self.code + "-ALIAS"

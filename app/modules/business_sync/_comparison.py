@@ -20,6 +20,7 @@ from ._media_transaction import archive_media_state, media_digests
 from ._date_changes import DateScope
 from ._product_drawings import deletion_paths, previous_drawing_paths
 from ._product_image_transfer import product_image_state
+from ._quote_customers import customer_name_key
 from ._schema import COMPARISON_EXCLUDED_COLUMNS, DATASETS, FIELD_LABELS, LOCAL_MEDIA_COLUMNS, MEDIA_DIRECTORIES
 from ._tube_weights import normalize_synced_tube
 
@@ -85,28 +86,6 @@ def status(
 
 def changes_customer_identity(local: sqlite3.Row | None, incoming: dict[str, object]) -> bool:
     return local is not None and any(local[key] != incoming.get(key, local[key]) for key in ("name", "code"))
-
-
-def customer_name_key(value: object) -> str:
-    return " ".join(str(value or "").split()).casefold()
-
-
-def customer_collisions(connection: sqlite3.Connection, payload: dict) -> dict[str, str]:
-    """Map a disputed package name to its own local name, never to the homonym's ID."""
-    if not payload.get("customers"):
-        return {}
-    local = dict(connection.execute("SELECT sync_id, name FROM customers"))
-    by_name = {customer_name_key(name): identifier for identifier, name in local.items()}
-    blocked = {}
-    for customer in payload["customers"]:
-        if not customer.get("name") or not customer.get("sync_id"):
-            raise ValueError("数据包中的客户缺少名称或同步标识。")
-        key, identity = customer_name_key(customer["name"]), customer["sync_id"]
-        if key in by_name and by_name[key] != identity:
-            if identity not in local:
-                raise ValueError(f"包内客户「{customer['name']}」与本机同名客户标识不同，请先核对客户资料。")
-            blocked[key] = local[identity]
-    return blocked
 
 
 def unresolved_customers(
@@ -332,7 +311,11 @@ def incoming_status(
             effective = dict(incoming, customer_name=target)
             return status(key, local_row, effective, record_columns), local_row, False
     if local_row is None and key == "quotes" and not incoming.get("quote_no"):
-        match = quote_match_key(incoming)
+        # Do not adopt a name-only historical record belonging to a different customer.
+        effective = incoming
+        if blocked_customers and (target := blocked_customers.get(customer_name_key(incoming["customer_name"]))):
+            effective = dict(incoming, customer_name=target)
+        match = quote_match_key(effective)
         candidates = [row for row in local_rows if not row["quote_no"] and quote_match_key(dict(row)) == match]
         candidate = candidates[0] if len(candidates) == 1 else None
     if material_matches is not None:

@@ -5,7 +5,9 @@ from flask import url_for
 from .domain import QuoteRecord
 
 
-def quote_edit_payload(record: QuoteRecord, *, allow_delete: bool) -> dict[str, object]:
+def quote_edit_payload(
+    record: QuoteRecord, *, allow_delete: bool, drawing_links: tuple[int, str] | None = None,
+) -> dict[str, object]:
     payload: dict[str, object] = {
         "id": record.id,
         "version": record.version,
@@ -21,4 +23,6 @@ def quote_edit_payload(record: QuoteRecord, *, allow_delete: bool) -> dict[str, 
     }
     if allow_delete:
         payload["delete_url"] = url_for("quote_web.delete_quote", quote_id=record.id)
+        if drawing_links:
+            payload["drawing_count"], payload["drawing_version"] = drawing_links
     return payload

@@ -131,10 +131,7 @@ def write_action(project_id, action, *, success="已保存。", destination=None
     return redirect(str(target))
 
 
-def paginate(rows, *, page_size=30):
-    raw = request.args.get("page", "1")
-    page = max(1, int(raw)) if raw.isdigit() else 1
-    total = len(rows)
+def paginate(total, page, page_size):
     total_pages = max(1, ceil(total / page_size))
     page = min(page, total_pages)
     query = request.args.to_dict(flat=False)
@@ -143,7 +140,7 @@ def paginate(rows, *, page_size=30):
         return url_for("development_list", **{**query, "page": number})
 
     start = (page - 1) * page_size
-    return rows[start:start + page_size], {
+    return {
         "page": page, "total_pages": total_pages, "start": start + 1 if total else 0,
         "end": min(start + page_size, total), "has_prev": page > 1,
         "has_next": page < total_pages, "prev_url": page_url(page - 1),
