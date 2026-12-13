@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from decimal import Decimal, InvalidOperation, ROUND_CEILING, localcontext
+from fractions import Fraction
 
 from .quote_roles import QUOTE_ROLES
 from .values import FIELD_LABELS, MAX_VALUE, CostingValidationError, decimal_text, number, text
@@ -58,10 +59,8 @@ def with_pricing(record: Mapping[str, object]) -> dict:
             raise CostingValidationError("抵减后成本超出允许范围。", "net_cost")
         if net >= 0:
             with localcontext() as context:
-                # 11/8 is exact. Dividing the carton price and then adding it to the
-                # subtotal may each round a repeating fraction by half a unit in
-                # the last ledger digit. Check that bound only for a recurring 1/11
-                # boundary. A terminating boundary has no such representation error.
+                # A recurring 1/11 boundary may still be rounded in the stored net cost.
+                # Never use a tolerance at a terminating boundary.
                 context.prec = 140
                 cent = Decimal("0.01")
                 price = net * Decimal("1.375")
@@ -130,7 +129,13 @@ def reference_snapshot(value: object) -> dict:
         raise CostingValidationError("参考资料格式无效。", "references") from exc
 
 
-def _total(values: dict[str, Decimal | None], mode: str, issues: list[str]) -> Decimal | None:
+def _decimal(amount: Decimal | Fraction) -> Decimal:
+    if isinstance(amount, Decimal):
+        return amount
+    return Decimal(amount.numerator) / Decimal(amount.denominator)
+
+
+def _total(values: dict[str, Decimal | None], mode: str, issues: list[str]) -> Decimal | Fraction | None:
     def need(key: str) -> Decimal:
         value = values[key]
         if value is None:
@@ -156,12 +161,37 @@ def _total(values: dict[str, Decimal | None], mode: str, issues: list[str]) -> D
             strap_length = (length + height) * 4 + (width + height) * 4 + (length + width) * 2
         if values["quantity"] is not None and quantity <= 0:
             raise CostingValidationError("每箱装几只必须大于 0。", "quantity")
-        result = (price + strap_length * strap / 100) / quantity if quantity else Decimal(0)
+        carton = price + strap_length * strap / 100
+        result = Fraction(carton) / Fraction(quantity) if quantity else Decimal(0)
     if issues:
         return None
     if abs(result) > MAX_VALUE:
         raise CostingValidationError("计算金额超出允许范围。", "items")
     return result
+
+
+def _subtotal(amounts: list[Decimal | Fraction]) -> Decimal:
+    # Keep per-carton divisions exact until all contributions have been combined.
+    if any(isinstance(amount, Fraction) for amount in amounts):
+        return _decimal(sum((Fraction(amount) for amount in amounts), Fraction(0)))
+    return sum(map(_decimal, amounts), Decimal(0))
+
+
+def scope_subtotal(items: Iterable[dict], *, auto: bool) -> Decimal:
+    """Restore unrounded shares only for saved rows that match the current formula."""
+    amounts: list[Decimal | Fraction] = []
+    with localcontext() as context:
+        context.prec = SCRAP_PRECISION if auto else LEGACY_PRECISION
+        for item in items:
+            saved = Decimal(item["line_total"])
+            if item.get("mode") == "package":
+                values = {key: number(item.get(key), key) for key in MODE_INPUTS["package"]}
+                share = _total(values, "package", [])
+                if share is not None and _decimal(share) == saved:
+                    amounts.append(share)
+                    continue
+            amounts.append(saved)
+    return _subtotal(amounts)
 
 
 def _item_inputs(raw: object, index: int, previous_items: dict) -> tuple[dict, dict[str, Decimal | None]]:
@@ -302,11 +332,14 @@ def calculate_cost(data: Mapping[str, object], *, previous: dict | None = None) 
     with localcontext() as context:
         context.prec = SCRAP_PRECISION if scrap_header else LEGACY_PRECISION
         items = []
+        amounts: list[Decimal | Fraction] = []
         for row, values in row_inputs:
             row_issues: list[str] = []
             line_total = _total(values, row["mode"], row_issues)
             row.update({key: decimal_text(value) if value is not None else None for key, value in values.items()})
-            row["line_total"] = decimal_text(line_total) if line_total is not None else None
+            if line_total is not None:
+                amounts.append(line_total)
+            row["line_total"] = decimal_text(_decimal(line_total)) if line_total is not None else None
             row["issues"] = row_issues + _review_notes(row)
             if row.get("scrap_issue"):
                 row["issues"].append(row["scrap_issue"])
@@ -314,7 +347,7 @@ def calculate_cost(data: Mapping[str, object], *, previous: dict | None = None) 
         issues = [f"第 {index + 1} 项：{issue}" for index, row in enumerate(items) for issue in row["issues"]]
         if not items:
             issues.append("请添加成本明细")
-        subtotal = sum((Decimal(row["line_total"]) for row in items if row["line_total"] is not None), Decimal(0))
+        subtotal = _subtotal(amounts)
         if abs(subtotal) > MAX_VALUE:
             raise CostingValidationError("成本合计超出允许范围。", "items")
         approved, credit, theoretical = summary["approved_cost"], summary["scrap_credit"], summary["theoretical_scrap"]

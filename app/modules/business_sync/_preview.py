@@ -37,7 +37,7 @@ from ._package_archive import Manifest, PackageReader, Payload
 from ._package_snapshot import prepared_package
 from ._product_drawings import drawing_import_problem
 from ._product_image_transfer import product_image_entries
-from ._quote_customers import customer_collisions, customer_name_key
+from ._quote_customers import customer_name_key, customer_name_matches
 from ._quote_numbers import plan_quote_numbers
 from ._schema import DATASETS
 from ._tube_weights import TUBE_WEIGHT_FIELDS
@@ -83,7 +83,7 @@ def _preview_package(
         check_product_identities(connection, payload, date_changes)
         check_bom_identities(connection, payload)
         customer_ids = cast(dict[str, str], manifest.get("quote_customer_ids", {}))
-        blocked_customers = customer_collisions(connection, payload, customer_ids)
+        blocked_customers, quote_owners = customer_name_matches(connection, payload, customer_ids)
         deletions = local_deletions(connection, payload) if date_changes else {}
         number_changes = plan_quote_numbers(
             connection, payload.get("quotes", []), cast(dict, manifest.get("quote_batch_peers", {})),
@@ -141,7 +141,7 @@ def _preview_package(
                     material_matches,
                     bom_matches,
                     deleted_at,
-                    blocked_customers,
+                    quote_owners if key == "quotes" else blocked_customers,
                 )
                 counts[row_status] += 1
                 if key == "products" and row_status == "new":
@@ -170,7 +170,7 @@ def _preview_package(
                 if row_status == "conflict":
                     homonym = key == "customers" and customer_name_key(incoming["name"]) in blocked_customers
                     comparison = incoming
-                    if key == "quotes" and (target := blocked_customers.get(customer_name_key(incoming["customer_name"]))):
+                    if key == "quotes" and (target := quote_owners.get(customer_name_key(incoming["customer_name"]))):
                         comparison = dict(incoming, customer_name=target)
                     protected = material_matches is not None and str(incoming[identity]) in material_matches.protected
                     restore = [{"label": "记录状态", "before": "已删除", "after": "恢复包内记录", "changed": True}]
@@ -245,10 +245,10 @@ def _preview_package(
         )] if pending_names else []
         known = {name.upper() for name in local_names} - renamed_customers - conditional_customers
         known.update(added_customers)
-        disputed = {name: blocked_customers[customer_name_key(name)] for name in pending_names
-                    if customer_name_key(name) in blocked_customers}
+        disputed = {name: quote_owners[customer_name_key(name)] for name in pending_names
+                    if name.upper() not in added_customers and customer_name_key(name) in quote_owners}
         known.difference_update(name.upper() for name in disputed)
-        conditional_customers.difference_update(name.upper() for name in disputed)
+        conditional_customers.difference_update(name.upper() for name in disputed if customer_name_key(name) in blocked_customers)
         missing_customers = sorted(name for name in pending_names if name and name.upper() not in known)
         mandatory_mappings = sorted(name for name in mandatory_names.intersection(missing_customers)
                                     if name.upper() not in conditional_customers)

@@ -5,6 +5,7 @@ from decimal import Decimal
 import unittest
 
 from app.modules.costing.domain import CostingValidationError, calculate_cost, with_pricing
+from app.modules.costing.quote_scenarios import Scope, scope_quote
 
 
 class CostingPricingTest(unittest.TestCase):
@@ -46,6 +47,39 @@ class CostingPricingTest(unittest.TestCase):
                     self.assertEqual(result["minimum_tax_price"], expected)
                     summary = {"net_cost": result["net_cost"], "scrap_mode": mode}
                     self.assertEqual(with_pricing(summary)["suggested_tax_price"], expected)
+
+    def test_multiple_cartons_are_summed_before_rounding_in_both_cost_and_supply_scope(self):
+        for mode in ("legacy", "auto"):
+            for fixed, expected in (("80", "112.75"), ("80.000000000000000001", "112.76"),
+                                    ("79.999999999999999999", "112.75")):
+                items = [{"name": "主板", "amount": fixed}]
+                items.extend(dict(name=name, mode="package", unit_price=price, quantity=quantity,
+                                  strap_rate="0", quote_role=role)
+                             for name, price, quantity, role in (("内盒", "2", "3", "inner"),
+                                                                 ("中箱", "4", "6", "outer"),
+                                                                 ("外箱", "8", "12", "outer")))
+                for order in (items, items[::-1]):
+                    with self.subTest(mode=mode, fixed=fixed, first=order[0]["name"]):
+                        result = calculate_cost(self.sheet(items=order, scrap_mode=mode))
+                        scope = scope_quote(result, Scope(ecoat=False, freight=False), details=True)
+                        for record in (result, scope):
+                            self.assertEqual(record["minimum_tax_price"], expected)
+                            self.assertEqual(Decimal(record["net_cost"]), Decimal(fixed) + 2)
+                        self.assertEqual(result["suggested_tax_price"], expected)
+
+    def test_carton_strap_shares_preserve_overrides_and_historical_scope_amounts(self):
+        # The strap length is 20 cm. At 5 per metre, each carton costs 2 in total.
+        cartons = [dict(name="外箱", mode="package", quote_role="outer", unit_price="1", quantity="3",
+                        length="1", width="1", height="1", strap_rate="5") for _ in range(3)]
+        sheet = self.sheet("80", approved_cost="90", scrap_credit="10", suggested_tax_price_override="120")
+        sheet["items"].extend(cartons)
+        result = calculate_cost(sheet)
+        self.assertEqual((result["calculated_cost"], result["net_cost"], result["minimum_tax_price"],
+                          result["suggested_tax_price"]), ("82", "80", "110", "120"))
+        historical = calculate_cost(self.sheet(items=[sheet["items"][0], cartons[0]]))
+        historical["items"][1]["line_total"] = "2.5"
+        scope = scope_quote(historical, Scope(ecoat=False, inner=False, freight=False), details=True)
+        self.assertEqual(scope["net_cost"], "82.5")
 
     def test_manual_price_survives_cost_changes_and_blank_returns_to_automatic(self):
         original = calculate_cost(self.sheet(suggested_tax_price_override="130.1234"))

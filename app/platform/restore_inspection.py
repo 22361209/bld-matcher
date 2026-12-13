@@ -16,6 +16,7 @@ from app.media_names import IMAGE_SLOT_FIELDS, IMAGE_SUFFIXES, PRODUCT_IMAGE_DAT
 from app.modules.customer_documents.infrastructure import CustomerDocumentFileStore
 from app.modules.customer_products.infrastructure import CustomerDrawingFileStore
 from app.modules.development.file_store import DevelopmentFileStore
+from app.modules.quotes.attachments import resolve_quote_attachment
 from app.product_media import product_image_fallback_names
 
 
@@ -90,6 +91,8 @@ class _Inspection:
                 or not path.resolve().is_relative_to(base.resolve()) or base.resolve() != base):
             self.issue(kind, ref, "invalid_reference")
             return False
+        if kind == "attachment":
+            path = resolve_quote_attachment(base, value) or path
         self.files.add(_key(path))
         reason = _validate_file(path, kind, size, digest)
         if reason:

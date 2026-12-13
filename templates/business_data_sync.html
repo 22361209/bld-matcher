@@ -182,7 +182,8 @@
             {% for name in preview.unresolved_customers %}
               <tr>
                 <td><strong>{{ name }}</strong>
-                  {% if name in preview.disputed_customers %}<br><small>本机同名客户的同步标识不同或原客户名称已变，导入此报价须确认原客户。</small>
+                  {% if name in preview.disputed_customers and name in preview.conditional_customer_mappings %}<br><small>保留本机名称时，请映射到原客户「{{ preview.disputed_customers[name] }}」。采用包内名称时可留空。</small>
+                  {% elif name in preview.disputed_customers %}<br><small>本机同名客户的同步标识不同或原客户名称已变，导入此报价须确认原客户。</small>
                   {% elif name in preview.conditional_customer_mappings %}<br><small>仅在处理客户冲突后仍无同名客户时使用</small>
                   {% elif name not in preview.required_customer_mappings %}<br><small>仅采用冲突报价时需处理</small>{% endif %}
                 </td>

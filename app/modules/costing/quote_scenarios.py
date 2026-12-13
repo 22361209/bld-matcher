@@ -5,7 +5,7 @@ from collections import Counter
 from dataclasses import dataclass
 from decimal import Decimal, localcontext
 
-from .domain import with_pricing
+from .domain import scope_subtotal, with_pricing
 from .quote_roles import FREIGHT_WORDS, QUOTE_ROLES, line_quote_role
 from .values import MAX_VALUE, CostingValidationError, decimal_text
 from .weight_cost import automatic_scrap_credit
@@ -150,7 +150,7 @@ def _price(record, scope, rows, *, details):
         credit, problem = _credit(record, selected, removed)
         if problem:
             return {**detail, "problem": problem}
-        net = sum((Decimal(row["line_total"]) for row in selected), Decimal(0)) - credit
+        net = scope_subtotal((row["item"] for row in selected), auto=record.get("scrap_mode") == "auto") - credit
         if net < 0 or net > MAX_VALUE * 2:
             return {**detail, "problem": "所选明细抵减后成本超出核算范围，请核对。"}
         net_value = decimal_text(net)

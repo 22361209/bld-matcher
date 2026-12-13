@@ -372,7 +372,8 @@ def build_quote_draft(
         quoted_by=compact_text(_value(data, "quoted_by", existing, actor)),
         source_type=source_type,
         source_text=clean_multiline(_value(data, "source_text", existing)),
-        attachment_path=compact_text(_value(data, "attachment_path", existing)),
+        # The generated relative path must round-trip byte-for-byte, including repeated spaces.
+        attachment_path=str(_value(data, "attachment_path", existing) or ""),
         remark=clean_multiline(_value(data, "remark", existing)),
         quote_no=compact_text(_value(data, "quote_no", existing)),
         created_at=existing.created_at if existing else timestamp_text,

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from datetime import datetime
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, localcontext
 import hashlib
 import hmac
 import json
@@ -11,8 +11,8 @@ from pathlib import Path
 import re
 
 from .domain import (
-    MAX_VALUE, CostingConflict, CostingValidationError, calculate_cost, old_pending_scrap,
-    reference_snapshot, text, with_pricing,
+    MAX_VALUE, SCRAP_PRECISION, CostingConflict, CostingValidationError, calculate_cost,
+    decimal_text, old_pending_scrap, reference_snapshot, text, with_pricing,
 )
 from .transfer_pairs import format_version_for, validate_pair_histories
 from .transfer_repository import CostingTransferRepository
@@ -115,6 +115,21 @@ def _stored_amount(value: object) -> None:
         raise CostingValidationError("成本快照金额超出范围。")
 
 
+def _matches_previous_carton_sum(record: dict, calculated: dict) -> bool:
+    """Replay the old automatic ledger from validated inputs, without an epsilon."""
+    if (calculated.get("scrap_mode") != "auto" or calculated["approved_cost"] is not None
+            or calculated["calculated_cost"] is None
+            or not any(row["mode"] == "package" for row in calculated["items"])):
+        return False
+    with localcontext() as context:
+        context.prec = SCRAP_PRECISION
+        total = sum((Decimal(row["line_total"]) for row in calculated["items"]), Decimal(0))
+        net = total - Decimal(calculated["scrap_credit"] or "0")
+    return (all(record.get(field) == decimal_text(total)
+                for field in ("known_subtotal", "calculated_cost", "effective_cost"))
+            and record.get("net_cost") == decimal_text(net))
+
+
 def _validate_record(record: object) -> dict:
     if not isinstance(record, dict):
         raise CostingValidationError("迁移成本单格式无效。")
@@ -149,6 +164,8 @@ def _validate_record(record: object) -> dict:
         for key in (*SCRAP_HEADER_FIELDS, *amounts):
             if (key not in calculated or key not in record or type(record[key]) is not type(calculated[key])
                     or record[key] != calculated[key]):
+                if key == "net_cost" and _matches_previous_carton_sum(record, calculated):
+                    continue
                 raise CostingValidationError("废料核算快照的单价、抵减额或合计与明细不一致。")
         if not calculated["scrap_complete"] and record["status"] != "draft":
             raise CostingValidationError("缺少冲压件废料明细的成本单应保留待核对状态。")

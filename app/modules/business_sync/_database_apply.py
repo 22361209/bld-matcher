@@ -44,7 +44,7 @@ from ._product_drawings import (
     apply_drawing_references, archive_deleted_drawings, check_imported_drawings, deletion_paths, drawing_import_problem,
 )
 from ._product_image_transfer import PRODUCT_IMAGE_SLOTS_FIELD, product_image_entries
-from ._quote_customers import customer_collisions, customer_name_key
+from ._quote_customers import customer_name_key, customer_name_matches
 from ._quote_numbers import plan_quote_numbers, reserve_imported_numbers
 from ._schema import DATASETS, LOCAL_MEDIA_COLUMNS, MEDIA_DATASETS
 from ._development import apply_aggregates, verify_applied_files
@@ -257,7 +257,7 @@ def _apply_package(
         check_product_identities(connection, payload, date_changes)
         check_bom_identities(connection, payload)
         customer_ids = cast(dict[str, str], manifest.get("quote_customer_ids", {}))
-        blocked_customers = customer_collisions(connection, payload, customer_ids)
+        blocked_customers, quote_owners = customer_name_matches(connection, payload, customer_ids)
         plan_quote_numbers(
             connection, payload.get("quotes", []), cast(dict, manifest.get("quote_batch_peers", {})),
             legacy_v1=manifest["version"] == 1,
@@ -287,6 +287,7 @@ def _apply_package(
         media_copy_fn(package_path, manifest, legacy_media_requests, media_backup_root, media_changes)
         imported_quotes: dict[int, dict[str, object]] = {}
         renamed: dict[int, str] = {}
+        accepted_names: set[str] = set()
         new_names: set[str] = set()
         imported_numbers: set[str] = set()
         imported_tubes: set[str] = set()
@@ -339,7 +340,7 @@ def _apply_package(
                     material_matches,
                     bom_matches,
                     deletions.get(key, {}).get(str(incoming[identity])),
-                    blocked_customers,
+                    quote_owners if key == "quotes" else blocked_customers,
                 )
                 selected_conflict = (
                     row_status == "conflict"
@@ -368,6 +369,7 @@ def _apply_package(
                         new_names.add(str(incoming["name"]))
                     elif local_row["name"] != incoming["name"]:
                         renamed[int(local_row["id"])] = str(local_row["name"])
+                        accepted_names.add(customer_name_key(incoming["name"]))
                 if selected_conflict and str(incoming[identity]) in bom_matches:
                     previous_id = bom_matches[str(incoming[identity])]["sync_id"]
                     # Other historical sources may still own the previous relationship.
@@ -460,8 +462,9 @@ def _apply_package(
             written = {"quotes": list(imported_quotes.values())}
             for quote in written["quotes"]:
                 name = str(quote["customer_name"]).strip()
-                expected = blocked_customers.get(customer_name_key(name))
-                if expected is not None:
+                name_key = customer_name_key(name)
+                expected = quote_owners.get(name_key)
+                if expected is not None and name_key not in accepted_names:
                     if access is not None:
                         access.require("view_customers")
                     if customer_mappings.get(name) != expected:

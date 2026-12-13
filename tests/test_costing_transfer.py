@@ -75,6 +75,30 @@ class CostingTransferTest(unittest.TestCase):
             audit = conn.execute("SELECT action,target_type,target_key,actor FROM audit_logs").fetchone()
         self.assertEqual(audit, ("接入成本试用资料", "costing_transfer", snapshot["digest"], "当前管理员"))
 
+    def test_exact_carton_subtotal_roundtrips_and_accepts_only_reproducible_old_rounding(self):
+        items = [{"name": "主板", "amount": "80"}] + [
+            dict(name="纸箱", mode="package", unit_price="2", quantity="3", strap_rate="0")
+            for _ in range(3)
+        ]
+        sheet = self.sheet(items=items, scrap_mode="auto")
+        saved = self.source_service.create(sheet, actor="维护")
+        for row in (self.source_service.calculate(sheet), saved, self.source_service.get(saved["id"]),
+                    self.source_service.list(summary_only=True)["records"][0]):
+            self.assertEqual((row["minimum_tax_price"], row["suggested_tax_price"]), ("112.75", "112.75"))
+        current = self.exporter.export_snapshot()
+        self.assertEqual(self.receiver.preview(current)["records"], 1)
+        old = deepcopy(current)
+        for row in (old["records"][0], old["revisions"][0]["after"]):
+            for key in ("known_subtotal", "calculated_cost", "effective_cost", "net_cost"):
+                row[key] = "82." + "0" * 97 + "1"
+            row.update(minimum_tax_price="112.76", suggested_tax_price="112.76")
+        self.resign(old)
+        self.assertEqual(self.receiver.preview(old)["records"], 1)
+        for row in (old["records"][0], old["revisions"][0]["after"]):
+            row["net_cost"] = "82." + "0" * 97 + "2"
+        with self.assertRaisesRegex(CostingValidationError, "合计与明细不一致"):
+            self.receiver.preview(self.resign(old))
+
     def test_legacy_derived_prices_and_absent_fields_are_not_rewritten(self):
         snapshot = self.seed()
         for record in snapshot["records"]:

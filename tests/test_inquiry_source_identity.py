@@ -39,13 +39,13 @@ class TestInquirySourceIdentity(WebAppTestBase):
         self.login()
         self.enterContext(patch("app.helpers.datetime", FixedSecond))
 
-    def preview(self, case, *, pasted):
+    def preview(self, case, *, pasted, filename=None):
         customer, code, price = case
         if pasted:
             result = self.client.post("/match", data={"quick_oe": f"OE-{code}\n{code}"})
             filename = "粘贴号码询价.xlsx"
         else:
-            filename = f"{customer}.xlsx"
+            filename = filename or f"{customer}.xlsx"
             content = source_workbook(".xlsx", {"询价": [("OE号",), ("OE-" + code,)]})
             page = self.client.post("/match", data={"inquiry": (BytesIO(content), filename)})
             self.assertEqual(page.status_code, 200)
@@ -92,6 +92,67 @@ class TestInquirySourceIdentity(WebAppTestBase):
                     with self.client.get(receipt["download_url"]) as attachment:
                         self.assertEqual(attachment.status_code, 200)
                         self.assert_workbook(attachment.get_data(), case, pasted=pasted)
+
+    def test_attachment_keeps_source_filename_spacing_on_create_and_edit(self):
+        form = self.preview(FIRST, pasted=False, filename="报价  A.xlsx")
+        receipt = self.client.post("/match/write-quotes", data=form, headers=JSON).get_json()
+        number = receipt["quote_no"]
+        quote, = self.quotes.records_by_quote_no(number)
+        detail = f"/quotes/number/{number}"
+        link = f"{detail}/attachment/{quote.id}"
+        with self.client.get(receipt["download_url"]) as download:
+            self.assertEqual(download.status_code, 200)
+            original = download.get_data()
+        self.assertIn("报价  A-", receipt["download_filename"])
+        self.assertEqual(Path(quote.attachment_path).name, receipt["download_filename"])
+        self.assertIn(link, self.client.get(detail).text)
+        with self.client.get(link) as download:
+            self.assertEqual(download.get_data(), original)
+
+        edit = self.client.post(f"/quotes/{quote.id}/edit", headers=JSON,
+                                data={"version": str(quote.version), "remark": "重新确认"})
+        self.assertEqual(edit.status_code, 200, edit.text)
+        updated, = self.quotes.records_by_quote_no(number)
+        self.assertEqual(updated.attachment_path, quote.attachment_path)
+        with self.client.get(link) as download:
+            self.assertEqual(download.status_code, 200)
+            self.assertEqual(download.get_data(), original)
+
+    def test_legacy_attachment_only_resolves_unique_generated_name_in_same_directory(self):
+        form = self.preview(FIRST, pasted=False, filename="旧报价 A.xlsx")
+        receipt = self.client.post("/match/write-quotes", data=form, headers=JSON).get_json()
+        number = receipt["quote_no"]
+        quote, = self.quotes.records_by_quote_no(number)
+        detail = f"/quotes/number/{number}"
+        link = f"{detail}/attachment/{quote.id}"
+        stored = self.root / "outputs" / quote.attachment_path
+        original = stored.read_bytes()
+        # Model a pre-fix record whose on-disk name has two spaces but its stored path has one.
+        actual = stored.rename(stored.with_name(stored.name.replace("旧报价 A", "旧报价  A")))
+        self.assertIn(link, self.client.get(detail).text)
+        with self.client.get(link) as download:
+            self.assertEqual(download.status_code, 200)
+            self.assertEqual(download.get_data(), original)
+        self.assertFalse(stored.exists())
+
+        duplicate = stored.with_name(stored.name.replace("旧报价 A", "旧报价   A"))
+        duplicate.write_bytes(b"another workbook")
+        self.assertNotIn(link, self.client.get(detail).text)
+        self.assertEqual(self.client.get(link).status_code, 302)
+        duplicate.unlink()
+        moved = actual.rename(self.root / "outputs" / actual.name)
+        self.assertEqual(self.client.get(link).status_code, 302)
+        actual.symlink_to(moved)
+        self.assertEqual(self.client.get(link).status_code, 302)
+
+    def test_legacy_attachment_never_guesses_a_path_without_the_request_id(self):
+        from app.modules.quotes.attachments import resolve_quote_attachment
+
+        directory = self.root / "outputs" / "u19-legacy"
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / "re261212-legacy-报价  A.xlsx"
+        path.write_bytes(b"unrelated")
+        self.assertIsNone(resolve_quote_attachment(directory.parent, "u19-legacy/re261212-legacy-报价 A.xlsx"))
 
     def test_same_display_name_cannot_change_an_open_download(self):
         # Exceed the first buffered chunk so the second export runs while the

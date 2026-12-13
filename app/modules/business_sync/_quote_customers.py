@@ -1,4 +1,4 @@
-"""Carry customer identities for date-scoped quotes without exporting unrelated customer records."""
+"""Resolve quote owners from package customer rows and date-scoped identity links."""
 from __future__ import annotations
 
 import sqlite3
@@ -44,28 +44,33 @@ def validate_quote_customer_ids(links: object, payload: dict) -> None:
             raise ValueError("日期包中的报价客户标识无效或与客户资料不符，请重新导出。")
 
 
-def customer_collisions(connection: sqlite3.Connection, payload: dict, links: dict[str, str]) -> dict[str, str]:
-    """Map a disputed package name to its own local name, never to the homonym's ID."""
+def customer_name_matches(
+    connection: sqlite3.Connection, payload: dict, links: dict[str, str],
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Return blocked customer renames and the existing names of matching quote owners.
+
+    A free incoming name can be adopted on the customer row. Until it is adopted,
+    quotes for that identity still belong to the customer under its local name.
+    """
     if not payload.get("customers") and not links:
-        return {}
+        return {}, {}
     local = dict(connection.execute("SELECT sync_id, name FROM customers"))
     by_name = {customer_name_key(name): identifier for identifier, name in local.items()}
     blocked = {}
-    included = set()
+    identities = dict(links)
     for customer in payload.get("customers", []):
         if not customer.get("name") or not customer.get("sync_id"):
             raise ValueError("数据包中的客户缺少名称或同步标识。")
         key, identity = customer_name_key(customer["name"]), customer["sync_id"]
-        included.add(key)
+        identities[key] = identity
         if key in by_name and by_name[key] != identity:
             if identity not in local:
                 raise ValueError(f"包内客户「{customer['name']}」与本机同名客户标识不同，请先核对客户资料。")
             blocked[key] = local[identity]
-    for key, identity in links.items():
-        if key in included:
-            continue  # The customer row controls whether the name will change in this import.
+    owners = {}
+    for key, identity in identities.items():
         if identity in local and customer_name_key(local[identity]) != key:
-            blocked[key] = local[identity]
+            owners[key] = local[identity]
         elif key in by_name and by_name[key] != identity:
             raise ValueError(f"报价客户「{key}」与本机同名客户标识不同，请先同步客户资料。")
-    return blocked
+    return blocked, owners

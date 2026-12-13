@@ -137,6 +137,52 @@ class SyncMergeIntegrityTest(TestCase):
                       VALUES (1,1,'file',1,'a.pdf','a/a.pdf','application/pdf',CURRENT_TIMESTAMP)""")
         SQLiteQuoteRepository(db).link_drawing(quote, 1, actor="tester")
 
+    def test_combined_package_kept_rename_cannot_split_one_customer(self):
+        identity = customer_sync_id("远航")
+        with connect(self.source) as db:
+            owner = db.execute("""INSERT INTO customers(name,sync_id,updated_at)
+                                VALUES ('东风',?,'2026-11-11')""", (identity,)).lastrowid
+            self.quote(db, owner, "东风")
+        with connect(self.target) as db:
+            db.executemany("INSERT INTO customers(name,sync_id,updated_at) VALUES (?,?,?)",
+                           [("远航", identity, "2026-11-12"), ("无关客户", "other", "2026-11-13")])
+        package = self.export("customers", "quotes")
+        preview = self.receiver.preview(package)
+        for mapping in ({"东风": None}, {"东风": "无关客户"}, {}):
+            with self.subTest(mapping=mapping), self.assertRaisesRegex(ValueError, "远航"):
+                self.apply(package, preview, customer_mappings=mapping)
+            with connect(self.target) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM customers").fetchone()[0], 2)
+                self.assertEqual(db.execute("SELECT count(*) FROM quote_records").fetchone()[0], 0)
+        self.assertEqual(preview["disputed_customers"], {"东风": "远航"})
+        self.assertIn("东风", preview["conditional_customer_mappings"])
+        self.assertNotIn("东风", preview["required_customer_mappings"])
+        self.apply(package, preview, customer_mappings={"东风": "远航"})
+        with connect(self.target) as db:
+            row, = db.execute("""SELECT q.customer_name, c.sync_id FROM quote_records q
+                                 JOIN customers c ON c.id=q.customer_id""")
+            self.assertEqual(tuple(row), ("远航", identity))
+        again = self.receiver.preview(package)
+        self.assertEqual(again["summary"]["quotes"]["counts"]["unchanged"], 1)
+        self.assertEqual(again["unresolved_customers"], [])
+
+    def test_combined_package_accepted_rename_needs_no_customer_mapping(self):
+        with connect(self.source) as db:
+            owner = db.execute("""INSERT INTO customers(name,sync_id,updated_at)
+                                VALUES ('东风','same','2026-11-11')""").lastrowid
+            self.quote(db, owner, "东风")
+        with connect(self.target) as db:
+            original = db.execute("""INSERT INTO customers(name,sync_id,updated_at)
+                                    VALUES ('远航','same','2026-11-12')""").lastrowid
+        package = self.export("customers", "quotes")
+        preview = self.receiver.preview(package)
+        result = self.apply(package, preview, {"customers": {"same"}}, customer_mappings={"东风": None})
+        self.assertEqual(result["customers"]["updated"], 1)
+        with connect(self.target) as db:
+            row, = db.execute("SELECT customer_id,customer_name FROM quote_records")
+            self.assertEqual(tuple(row), (original, "东风"))
+            self.assertEqual(db.execute("SELECT count(*) FROM customers").fetchone()[0], 1)
+
     def test_kept_rename_and_unrelated_homonym_must_resolve_to_expected_identity(self):
         identity, other = customer_sync_id("远航"), customer_sync_id("东风")
         with connect(self.source) as db:

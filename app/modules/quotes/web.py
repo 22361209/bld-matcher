@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-from pathlib import Path, PurePosixPath
 
 from flask import Blueprint, flash, jsonify, make_response, redirect, render_template, request, send_file, url_for
 
@@ -10,6 +9,7 @@ from app.security import (
     actor_name, can, can_generate_contract_from_quote, permission_required, safe_referrer, wants_json_response,
 )
 
+from .attachments import resolve_quote_attachment
 from .domain import QuoteValidationError, quote_price_text
 from .factory import get_quote_service
 from .list_query import filters_from_request, page_url, pagination as build_pagination, requested_page
@@ -32,17 +32,6 @@ WEB_EDITABLE_QUOTE_FIELDS = (
     "quote_date",
     "remark",
 )
-
-
-def _quote_attachment_path(reference: str) -> Path | None:
-    candidate = PurePosixPath(reference)
-    if not reference or candidate.is_absolute() or ".." in candidate.parts:
-        return None
-    path = (OUTPUT_DIR / candidate.as_posix()).resolve()
-    output_root = OUTPUT_DIR.resolve()
-    if output_root not in path.parents or not path.is_file():
-        return None
-    return path
 
 
 def _web_quote_data() -> dict[str, str]:
@@ -155,12 +144,15 @@ def quote_number_detail(quote_no: str):
     attachments = []
     seen_paths: set[str] = set()
     for record in records:
-        if record.attachment_path in seen_paths or not _quote_attachment_path(record.attachment_path):
+        if record.attachment_path in seen_paths:
             continue
         seen_paths.add(record.attachment_path)
+        path = resolve_quote_attachment(OUTPUT_DIR, record.attachment_path)
+        if not path:
+            continue
         attachments.append(
             {
-                "name": Path(record.attachment_path).name,
+                "name": path.name,
                 "url": url_for("quote_web.download_quote_attachment", quote_no=quote_no, quote_id=record.id),
             }
         )
@@ -187,7 +179,7 @@ def download_quote_attachment(quote_no: str, quote_id: int):
         (item for item in get_quote_service().records_by_quote_no(quote_no) if item.id == quote_id),
         None,
     )
-    path = _quote_attachment_path(record.attachment_path) if record else None
+    path = resolve_quote_attachment(OUTPUT_DIR, record.attachment_path) if record else None
     if path is None:
         flash("报价文件不存在或无权访问。", "error")
         return redirect(url_for("quote_web.quotes", quote_no=quote_no) + "#quote-results")

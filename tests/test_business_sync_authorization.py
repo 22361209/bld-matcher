@@ -281,17 +281,25 @@ class BusinessSyncAuthorizationTests(WebAppTestBase):
     def test_quote_can_map_to_local_customer_when_package_rename_is_not_selected(self):
         with connect(self.web.DB_PATH) as db:
             self.customer(db, "Local Identity", "same-sync-id")
+            self.customer(db, "Unrelated Identity", "unrelated-identity")
         with connect(self.source) as db:
             self.customer(db, "Other Identity", "same-sync-id")
             db.execute("UPDATE customers SET updated_at='2000-01-01' WHERE sync_id='same-sync-id'")
             self.quote(db, "Other Identity", "for-conflicting-customer")
         package = self.package("customers", "quotes")
-        self.authorize("view_customers", "edit_customers", "change_customer_identity",
-                       "view_customer_prices", "add_customer_prices")
+        rights = ("view_customers", "view_customer_prices", "add_customer_prices")
+        self.authorize(*rights, "add_customers", deny=("change_customer_identity",))
         html = self.preview(package)
-        self.assertIn("仅在处理客户冲突后仍无同名客户时使用", html)
-        self.assertIn("映射到：Local Identity", html)
-        self.assertNotIn('name="customer_mapping_target" required', html)
+        self.assertIn('name="customer_mapping_target" required', html)
+        self.assertNotIn("新建客户「Other Identity」", html)
+        for extra in (("add_customers",), ()):
+            self.authorize(*rights, "edit_customers", "change_customer_identity", *extra)
+            html = self.preview(package)
+            self.assertIn("保留本机名称时，请映射到原客户「Local Identity」", html)
+            self.assertIn("映射到：Local Identity", html)
+            self.assertNotIn("新建客户「Other Identity」", html)
+            self.assertNotIn("映射到：Unrelated Identity", html)
+            self.assertNotIn('name="customer_mapping_target" required', html)
         self.apply(html, customer_mapping_name="Other Identity", customer_mapping_target="Local Identity")
         with connect(self.web.DB_PATH) as db:
             row = db.execute("""SELECT c.name, q.customer_name FROM customers c

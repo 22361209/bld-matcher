@@ -40,6 +40,31 @@ class RestoredFilesTests(unittest.TestCase):
         self.assertEqual(report["counts"]["drawing_by_name"], 1)
         self.assertEqual(report["product_versions"], version_digest([(1, "2026-01-01")]))
 
+    def test_legacy_quote_attachment_uses_the_same_unique_file_as_history(self):
+        saved = f"u1-admin/re261212-admin-报价 A-{uuid4().hex}.xlsx"
+        stored = self.root / "outputs" / saved
+        stored.parent.mkdir()
+        actual = stored.with_name(stored.name.replace("报价 A", "报价  A"))
+        actual.write_bytes(b"workbook")
+        with connect(self.db) as db:
+            db.execute("""INSERT INTO quote_records(sync_id,customer_name,product_model,bld_no,quote_no,
+                          tax_price,currency,quote_date,created_at,updated_at,attachment_path)
+                          VALUES ('q1','customer','X1','X1','Q261212001',96,'CNY','2026-12-12',
+                                  CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,?)""", (saved,))
+        report = self.health.inspect_restored_files(self.root)
+        self.assertEqual((report["failures"], report["review"]), ([], []))
+        self.assertFalse(stored.exists())
+        actual.write_bytes(b"")
+        report = self.health.inspect_restored_files(self.root)
+        self.assertEqual(report["failures"], [{"id": "1", "kind": "attachment", "reason": "empty"}])
+        actual.unlink()
+        actual.symlink_to(self.db)
+        report = self.health.inspect_restored_files(self.root)
+        self.assertEqual(report["review"], [{"id": "1", "kind": "attachment", "reason": "missing"}])
+        stored.symlink_to(self.db)
+        report = self.health.inspect_restored_files(self.root)
+        self.assertEqual(report["failures"], [{"id": "1", "kind": "attachment", "reason": "invalid_reference"}])
+
     def test_reports_missing_invalid_unreadable_and_unreferenced_files_without_repairs(self):
         (self.images / "X1.webp").write_bytes(b"broken")
         (self.images / "thumbs/X1.webp").unlink()
