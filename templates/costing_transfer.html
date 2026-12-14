@@ -15,6 +15,7 @@
 {% if preview %}
 <section class="data-section">
   <div class="workspace-command"><strong>本次核对：{{ preview.records }} 个型号 · {{ preview['items'] }} 项明细 · {{ preview.revisions }} 条修改记录</strong></div>
+  {% if preview.migration_pending %}<p class="costing-note"><strong>迁入待核 {{ preview.migration_pending }} 单</strong>。核准前无最低价和建议报价，不能供组件取价。</p>{% endif %}
   <p class="costing-note">{% if preview.already_imported %}正式成本中已有完全相同的资料，可确认完成核对。{% else %}请核对下方成本及文件摘要。确认后写入新账本，归档资料保持原样。{% endif %}</p>
   <p>文件摘要 <code>{{ preview.digest }}</code></p>
   <div class="data-table-scroll">

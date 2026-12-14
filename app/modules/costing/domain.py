@@ -9,6 +9,7 @@ from app.modules.exact_money import fraction, quantize
 
 from .cost_basis import parse_source
 from .estimate_inputs import park_inputs
+from .migration_review import is_pending
 from .historical_categories import convert_to_bushing
 from .line_categories import CATEGORY_ROLES, CATEGORY_SHORTCUTS, CategoryCatalog, apply_categories, compact, role_of
 from .values import CostingConflict as CostingConflict
@@ -78,12 +79,15 @@ def displayed_cost(record: Mapping[str, object]) -> dict:
     body = has_body(items) if isinstance(items, list) else record.get("_has_body") is True
     result = with_pricing(record, eligible=body)
     result.pop("_has_body", None)
+    if result.pop("approved_cost", None) is not None:
+        raise CostingConflict("请先完成成本明细升级。")
+    if is_pending(record):
+        result.update(status="draft", minimum_tax_price=None, suggested_tax_price=None)
+        return result
     if not body:
         result["status"] = "draft"
         if result.get("items") and MISSING_BODY_ISSUE not in result["issues"]:
             result["issues"] = [*result["issues"], MISSING_BODY_ISSUE]
-    if result.pop("approved_cost", None) is not None:
-        raise CostingConflict("请先完成成本明细升级。")
     return result
 
 
@@ -258,7 +262,7 @@ def calculate_cost(data: Mapping[str, object], *, previous: dict | None = None,
         field: text(data.get(field), field, 4000 if field == "remark" else 240)
         for field in ("code", "name", "brand", "models", "remark")
     }
-    result["code"] = result["code"].upper()
+    result["code"] = text(result["code"].upper(), "code")
     if not result["code"] or any(char.isspace() for char in result["code"]):
         raise CostingValidationError("请填写完整型号，型号中不能含空格。", "code")
     kind = text(data.get("kind", "arm"), "kind")

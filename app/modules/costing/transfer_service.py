@@ -12,6 +12,7 @@ import re
 
 from .component_usage import component_origin
 from .ledger_history import replay_snapshot
+from .migration_review import check_revision, fingerprint, is_pending, verify_batch
 from .cost_basis import component_group, manufacturing_cost
 from .component_prices import check_component_prices
 from .stamping_identity import stamping_price_issue
@@ -128,7 +129,7 @@ def _validate_record(record: object, *, historical: bool = False) -> dict:
     for field in ("created_by", "updated_by"):
         if not text(record.get(field), field):
             raise CostingValidationError("成本记录缺少原操作人。")
-    if (not isinstance(record["source"], str) or record["source"] not in {"manual", "normalized", "api", "copy"}
+    if (not isinstance(record["source"], str) or record["source"] not in {"manual", "normalized", "api", "copy", "migrated"}
             or not isinstance(record["status"], str) or record["status"] not in {"ready", "draft"}):
         raise CostingValidationError("成本记录的来源或状态无效。")
     if not isinstance(record["issues"], list) or any(not isinstance(issue, str) for issue in record["issues"]):
@@ -193,6 +194,7 @@ def _validated_snapshot(snapshot: object, *, allow_empty: bool = False, detach: 
         codes.add(record["code"].casefold())
     identities = set()
     baseline = {}
+    migrated = []
     revision_ids = set()
     for revision in revisions:
         if not isinstance(revision, dict) or set(revision) != REVISION_FIELDS:
@@ -210,10 +212,13 @@ def _validated_snapshot(snapshot: object, *, allow_empty: bool = False, detach: 
         if (after["id"] != record_id or after["version"] != revision["version"]
                 or after["updated_at"] != revision["created_at"] or after["updated_by"] != revision["actor"]):
             raise CostingValidationError("成本修订与其记录快照不一致。")
-        if component_group(after):
+        if "migration" in after and after["version"] == 1:
+            migrated.append(fingerprint(after))
+        if component_group(after) and not is_pending(after):
             identities.add((record_id, after["code"], component_origin(after["kind"], record_id)))
-        if after["source"] == "normalized" and after["version"] == 1:
+        if after["source"] in {"normalized", "migrated"} and after["version"] == 1:
             baseline[record_id] = dependencies(after)
+    migration_identity = verify_batch(migrated)
     check_component_graph(records)
     grouped = histories(revisions)
     for record in records:
@@ -230,7 +235,8 @@ def _validated_snapshot(snapshot: object, *, allow_empty: bool = False, detach: 
                 raise CostingValidationError("成本修订改变了原始创建信息。")
             if previous is not None and _timestamp(after["updated_at"]) < _timestamp(previous["updated_at"]):
                 raise CostingValidationError("成本修订时间顺序不一致。")
-            initial_action = "import" if origin["source"] == "normalized" else "create"
+            check_revision(previous, after, migration_identity)
+            initial_action = "import" if origin["source"] in {"normalized", "migrated"} else "create"
             if revision["action"] != (initial_action if version == 1 else "update"):
                 raise CostingValidationError("成本修订操作无效。")
             previous = revision["after"]
@@ -271,6 +277,7 @@ class CostingTransferService:
         totals = [dict(code=row["code"], net_cost=row["net_cost"], manufacturing_cost=manufacturing_cost(row),
                        minimum_tax_price=displayed_cost(row)["minimum_tax_price"]) for row in snapshot["records"]]
         return {"digest": snapshot["digest"], "records": len(snapshot["records"]),
+                "migration_pending": sum(is_pending(row) for row in snapshot["records"]),
                 "revisions": len(snapshot["revisions"]), "items": sum(len(row["items"]) for row in snapshot["records"]),
                 "totals": sorted(totals, key=lambda row: str(row["code"])),
                 "already_imported": already, "can_apply": True}

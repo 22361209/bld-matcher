@@ -10,6 +10,7 @@ from .stamping_identity import stamping_price_issue
 from .cost_basis import manufacturing_cost
 from .component_prices import refresh_basis, retain_projections
 from .domain import CostingNotFound, calculate_cost, displayed_cost
+from .migration_review import is_pending
 from .price_sources import PriceSources, dependencies
 from .service import CostingService, _timestamp
 from .values import CostingConflict, CostingValidationError, decimal_text, number, text
@@ -27,6 +28,8 @@ class _ResolvedPrice(NamedTuple):
 def _reprice(before, changes, resolved):
     if not changes:
         return before
+    # Audit evidence belongs to the original import or approval revision.
+    before = {k: v for k, v in before.items() if k not in {"migration", "migration_review"}}
     rows = []
     for row in before["items"]:
         edit = changes.get(row["id"])
@@ -204,6 +207,8 @@ class _Plan:
             for key in sorted(sorter.get_ready()):
                 sheet = self.sheets[key]
                 try:
+                    if is_pending(sheet):
+                        raise CostingValidationError("迁入成本单待核对，请先补齐依据并核准后再更新。")
                     edits, resolved = self._changes(sheet)
                     after = _reprice(sheet, edits, resolved)
                     if edits and key in self.targets:

@@ -6,6 +6,7 @@ import hashlib
 from .component_usage import component_origin
 from .cost_basis import component_group, manufacturing_fraction
 from .domain import calculate_cost, source_snapshot
+from .migration_review import is_pending
 from .transfer_codec import encoded
 from .values import CostingValidationError, read_amount
 
@@ -95,7 +96,7 @@ def check_component_prices(parent: dict, history: dict, identities: set) -> set[
     """Collect the actual child revisions used by each price, including nested projections."""
     referenced: set[tuple[str, int | None]] = set()
     first = parent["version"] == 1
-    normalized = first and parent["source"] == "normalized"
+    normalized = first and parent["source"] in {"normalized", "migrated"}
     table = parent["source_info"].get("projections", {})
     if not isinstance(table, dict) or (not table and parent["source_info"]):
         raise CostingValidationError("子单调价依据格式无效。")
@@ -112,6 +113,8 @@ def check_component_prices(parent: dict, history: dict, identities: set) -> set[
             raise CostingValidationError(f"型号 {parent['code']} 的首次整理记录须按件引用同批子单。")
         if not normalized and line["mode"] == "estimate" and line.get("unit_price") is None:
             # The binding needs a child but cannot prove a particular revision.
+            if is_pending(history[key][-1]["after"]):
+                raise CostingValidationError("待核对的迁入成本单不能作为暂估的组件来源。")
             referenced.add((key, None))
             continue
         if (not isinstance(proof, dict) or set(proof) - {"version", "projection"}
@@ -126,10 +129,12 @@ def check_component_prices(parent: dict, history: dict, identities: set) -> set[
         ref = (key, source["code"], source["origin"], proof["version"], token)
         if ref not in checked:
             child = history[key][proof["version"] - 1]["after"]
+            if is_pending(child):
+                raise CostingValidationError("不能引用迁入成本单的待核版本。")
             if (not component_group(child) or child["code"] != source["code"]
                     or component_origin(child["kind"], key) != source["origin"]):
                 raise CostingValidationError(f"型号 {parent['code']} 记录的子单取价版本与来源不符。")
-            if normalized and (child["source"] != "normalized" or proof["version"] != 1):
+            if normalized and (child["source"] != parent["source"] or proof["version"] != 1):
                 raise CostingValidationError(f"型号 {parent['code']} 的首次整理记录须按件引用同批子单。")
             if token:
                 changes = table.get(token)

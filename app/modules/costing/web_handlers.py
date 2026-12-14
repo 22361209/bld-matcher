@@ -21,7 +21,7 @@ from .web_support import costing_endpoint, service, weights
 
 
 EDIT_FIELDS = {"code", "kind", "name", "brand", "models", "remark",
-               "items", "suggested_tax_price_override",
+               "items", "suggested_tax_price_override", "migration_review",
                "scrap_mode", "scrap_unit_price", "scrap_credit_override"}
 ITEM_FIELDS = {"id", "category", "category_key", "category_version", "name", "estimate_mode", "estimate_amount",
                "estimate_scrap_expected", "grade_choice", "product_code", "material_attribute", "spec", "units_per_box",
@@ -35,6 +35,8 @@ def _body() -> tuple[dict, dict]:
     raw = money_json(request)
     if not isinstance(raw, dict):
         raise CostingValidationError("请提交有效的成本单。")
+    if "migration" in raw:
+        raise CostingValidationError("迁入状态和原始依据不能由表单修改。", "migration")
     if "approved_cost" in raw:
         raise CostingConflict("成本已改为按明细计算，请保留输入并刷新页面后重新提交。")
     # A cached old page must not promise changes to another document.

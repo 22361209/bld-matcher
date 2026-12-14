@@ -114,6 +114,14 @@ class SQLiteCostingRepository:
         row = self.connection.execute("SELECT payload_json FROM costing_records WHERE code=?", (code,)).fetchone()
         return json.loads(row[0]) if row else None
 
+    def check_new_code(self, code: str, record_id: str) -> None:
+        # Match the transfer/sync uniqueness rule on interactive creation or rename.
+        # SQLite NOCASE alone treats some Unicode case equivalents as distinct.
+        key = code.casefold()
+        rows = self.connection.execute("SELECT code FROM costing_records WHERE id != ?", (record_id,))
+        if any(row[0].casefold() == key for row in rows):
+            raise CostingConflict(f"型号 {code} 已有成本单，不能重复新建或覆盖。")
+
     def count(self, *, q: str, kind: str, status: str) -> int:
         clause, parameters = _filters(q, kind, status)
         return self.connection.execute("SELECT COUNT(*) FROM costing_records" + clause, parameters).fetchone()[0]
@@ -131,6 +139,7 @@ class SQLiteCostingRepository:
         """Read list values only; large detail and import snapshots stay out of filter scans."""
         clause, parameters = _filters(q, kind, status)
         expressions = [*SUMMARY_COLUMNS, *(f"json_extract(payload_json, '$.{field}')" for field in SUMMARY_FIELDS)]
+        expressions.append("json_extract(payload_json, '$.migration.pending')")
         # Project only the two inputs to has_body, including the stable group of renamed categories.
         expressions.append("""(SELECT json_group_array(json_object(
             'category', COALESCE(json_extract(value, '$.category_group'), json_extract(value, '$.category')),
@@ -140,7 +149,13 @@ class SQLiteCostingRepository:
             parameters,
         )
         fields = (*SUMMARY_COLUMNS, *SUMMARY_FIELDS)
-        return [dict(zip(fields, row[:-1], strict=True), _has_body=has_body(json.loads(row[-1]))) for row in rows]
+        result = []
+        for row in rows:
+            summary = dict(zip(fields, row[:-2], strict=True), _has_body=has_body(json.loads(row[-1])))
+            if row[-2]:
+                summary["migration"] = {"pending": True}
+            result.append(summary)
+        return result
 
     def get_many(self, record_ids: list[str]) -> list[dict]:
         if not record_ids:

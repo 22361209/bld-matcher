@@ -49,17 +49,18 @@
           {% if details %}<th scope="col" data-col="actions" data-column-label="操作"><div class="data-grid-column-heading">{{ draggable_label('操作') }}</div></th>{% endif %}
         </tr></thead>
         <tbody>{% for cost in result.records %}
+          {% set pending = cost.migration and cost.migration.pending %}
           <tr>
             <td data-col="code">{% if details %}<a href="{{ url_for(costing_endpoint ~ '.edit', record_id=cost.id) }}"><strong>{{ cost.code }}</strong></a>{% else %}<strong>{{ cost.code }}</strong>{% endif %}</td>
             <td data-col="name">{% set vehicle = costing_vehicle_parts(cost) %}<span>{{ vehicle[0] if vehicle else '—' }}</span>{% if vehicle|length > 1 %}<small class="costing-secondary">{{ vehicle[1] }}</small>{% endif %}</td>
             <td data-col="kind">{{ costing_kind_labels.get(cost.kind, '—') }}</td>
             {% if full_list %}<td data-col="calculated" class="costing-number">{{ cost.calculated_cost|cost_money }}</td>
-            <td data-col="scrap" class="costing-number">{{ (cost.scrap_credit or 0)|cost_money }}</td>
+            <td data-col="scrap" class="costing-number">{{ cost.scrap_credit|cost_money }}</td>
             <td data-col="net" class="costing-number">{{ cost.net_cost|cost_money }}</td>{% endif %}
             <td data-col="minimum_price" class="costing-number">{{ cost.minimum_tax_price|cost_money }}</td>
             <td data-col="suggested_price" class="costing-number">{{ cost.suggested_tax_price|cost_money }}</td>
-            {% if full_list %}<td data-col="status">{{ '资料完整' if cost.status == 'ready' else '待补充 / 核对' }}</td>{% endif %}
-            {% if details %}<td data-col="actions"><div class="costing-row-actions"><a href="{{ url_for(costing_endpoint ~ '.edit', record_id=cost.id) }}">{{ '查看 / 修改' if can('manage_costs') else '查看' }}</a>{% if can('manage_costs') %}<a href="{{ url_for(costing_endpoint ~ '.new', copy=cost.id) }}">复制新建</a>{% endif %}</div></td>{% endif %}
+            {% if full_list %}<td data-col="status">{{ '资料完整' if cost.status == 'ready' else '待补充 / 核对' }}{% if pending %}<small class="costing-secondary">迁入待核</small>{% endif %}</td>{% endif %}
+            {% if details %}<td data-col="actions"><div class="costing-row-actions"><a href="{{ url_for(costing_endpoint ~ '.edit', record_id=cost.id) }}">{{ '查看 / 修改' if can('manage_costs') else '查看' }}</a>{% if can('manage_costs') and not pending %}<a href="{{ url_for(costing_endpoint ~ '.new', copy=cost.id) }}">复制新建</a>{% endif %}</div></td>{% endif %}
           </tr>
         {% else %}<tr><td colspan="{{ columns|length + (1 if details else 0) }}"><div class="empty-state">没有找到成本记录。{% if can('manage_costs') %}可以新建型号，或导入现有成本表。{% endif %}</div></td></tr>{% endfor %}</tbody>
       </table>

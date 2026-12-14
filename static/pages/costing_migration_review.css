@@ -1,0 +1,13 @@
+.costing-page .costing-migration { grid-column: 1 / -1; min-width: 0; margin-bottom: 6px; font-size: 13px; }
+.costing-migration summary { padding: 9px 12px; cursor: pointer; }
+.costing-migration summary strong { color: var(--precision-danger); }
+.costing-migration .costing-note { padding: 5px 12px; overflow-wrap: anywhere; }
+.costing-migration .data-table-scroll { max-height: 40dvh; }
+.costing-migration .data-table { width: 100%; table-layout: fixed; min-width: 940px; }
+.costing-migration .data-table :is(th, td) { white-space: normal; overflow-wrap: anywhere; vertical-align: top; }
+.costing-migration th:first-child { width: 50px; }
+.costing-migration th:last-child { width: 28%; }
+.costing-migration small { display: block; color: var(--linear-muted); font-size: 12px; }
+.costing-migration textarea { width: 100%; resize: vertical; }
+.costing-migration .form-actions { padding: 0 12px 12px; flex-wrap: wrap; }
+[data-migration-review] ~ .data-section [data-costing-row]:is(:hover, :focus-within) .costing-row-number:only-child { opacity: 1; }

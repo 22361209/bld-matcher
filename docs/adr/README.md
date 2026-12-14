@@ -67,3 +67,4 @@ ADR 用于记录难以撤销或会影响多个领域的决定。新增框架、�
 - [ADR 0066 金额计算全程保留精确分数](0066-exact-money.md)
 - [ADR 0067 整单成本只取明细](0067-costing-detail-only.md)
 - [ADR 0068 只提供整件成本和最低含税售价](0068-costing-single-sheet.md)
+- [ADR 0069 一次性成本首版接入和待核保护](0069-costing-migration-review.md)

@@ -143,6 +143,12 @@ def _plan(connection: sqlite3.Connection, snapshot: dict):
             prior_version = local["version"] if local else 0
             writes.append((prior_version, incoming_history[key][prior_version:]))
 
+    # A first adoption is indivisible. A code/identity collision must not import
+    # a subset which could never be re-exported as a verified ledger.
+    if any(prior == 0 and group[0]["after"]["source"] == "migrated" for prior, group in writes):
+        if any(group[0]["after"]["source"] == "migrated" and decisions[key][0] == "conflict"
+               for key, group in incoming_history.items()):
+            raise CostingValidationError("迁入首版含冲突，不能只写入部分型号。")
     if writes:
         check_component_graph(chain(local_records, (group[-1]["after"] for _, group in writes)))
     refs = snapshot["references"]
