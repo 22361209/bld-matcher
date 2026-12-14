@@ -87,7 +87,9 @@ def component_lines(record):
             yield line, source
 
 
-def check_component_prices(parent: dict, history: dict, identities: set) -> None:
+def check_component_prices(parent: dict, history: dict, identities: set) -> set[str]:
+    """Return every referenced identity, including inputs of a projected price."""
+    referenced = set()
     first = parent["version"] == 1
     normalized = first and parent["source"] == "normalized"
     table = parent["source_info"].get("projections", {})
@@ -100,6 +102,7 @@ def check_component_prices(parent: dict, history: dict, identities: set) -> None
     while pending:
         line, source, proof, direct = pending.pop()
         key = source["id"]
+        referenced.add(key)
         if (key, source["code"], source["origin"]) not in identities:
             raise CostingValidationError(f"型号 {parent['code']} 引用的子单编号、型号或类型与修订历史不符。")
         if normalized and line["mode"] != "unit":
@@ -134,3 +137,4 @@ def check_component_prices(parent: dict, history: dict, identities: set) -> None
             raise CostingValidationError(f"型号 {parent['code']} 引用单价与子单 {source['code']} 的{label}不一致。")
     if used != set(table):
         raise CostingValidationError("包含未引用的子单调价依据。")
+    return referenced

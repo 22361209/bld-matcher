@@ -9,7 +9,6 @@ import sqlite3
 from app.platform.stamping_references import current_stamping_source_ids as current_stamping_source_ids
 
 from .domain import CostingValidationError
-from .component_prices import component_lines
 from .transfer_rows import histories
 from .repository import SQLiteCostingRepository
 from .transfer_repository import read_category_groups, read_content
@@ -21,13 +20,15 @@ from .transfer_service import (
 class _ValidatedSnapshot(dict):
     """Reuse expensive history validation for the same request-owned archive tree."""
 
-    def __init__(self, content: dict) -> None:
+    def __init__(self, snapshot: object) -> None:
+        self.revision_sources: dict[int, set[str]] = {}
+        content = _validated_snapshot(snapshot, allow_empty=True, detach=False, revision_sources=self.revision_sources)
         super().__init__(content)
         self.verified_digest = content["digest"]
 
 
-def validate_costing(snapshot: object) -> dict:
-    return _ValidatedSnapshot(_validated_snapshot(snapshot, allow_empty=True, detach=False))
+def validate_costing(snapshot: object) -> _ValidatedSnapshot:
+    return _ValidatedSnapshot(snapshot)
 
 
 def export_costing(connection: sqlite3.Connection) -> dict:
@@ -112,8 +113,10 @@ def _plan(connection: sqlite3.Connection, snapshot: dict):
         decisions[key] = (status, reason, {k: local[k] for k in ("version", "updated_at")} if local else None)
         if status in {"new", "updated"}:
             for revision in revisions[local["version"] if local else 0:]:
-                for _, source in component_lines(revision["after"]):
-                    parents[source["id"]].add(key)
+                # A projected descendant can change even when the intervening
+                # sheet has no new revision. Reuse the actual pricing dependencies.
+                for child_id in snapshot.revision_sources.get(revision["id"], ()):
+                    parents[child_id].add(key)
 
     # A skipped child must not leave an orphan, even in an intermediate revision.
     # Propagate only through pending references. Independent sheets can still merge.

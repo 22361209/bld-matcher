@@ -157,7 +157,8 @@ def _validate_record(record: object) -> dict:
     return record
 
 
-def _validated_snapshot(snapshot: object, *, allow_empty: bool = False, detach: bool = True) -> dict:
+def _validated_snapshot(snapshot: object, *, allow_empty: bool = False, detach: bool = True,
+                        revision_sources: dict[int, set[str]] | None = None) -> dict:
     if not isinstance(snapshot, dict) or set(snapshot) != SNAPSHOT_FIELDS:
         raise CostingValidationError("成本迁移包字段不完整或含有未知字段。")
     version = snapshot["format_version"]
@@ -237,7 +238,9 @@ def _validated_snapshot(snapshot: object, *, allow_empty: bool = False, detach: 
             raise CostingValidationError("成本单与最后一版修订不一致。")
     _check_graph(baseline)
     for revision in revisions:
-        check_component_prices(revision["after"], grouped, identities)
+        dependencies_used = check_component_prices(revision["after"], grouped, identities)
+        if revision_sources is not None and dependencies_used:
+            revision_sources[revision["id"]] = dependencies_used
     check_category_groups(content)
     digest = content["digest"]
     if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest) or not hmac.compare_digest(digest, snapshot_digest(content)):
