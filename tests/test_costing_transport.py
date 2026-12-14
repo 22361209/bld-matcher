@@ -273,3 +273,14 @@ class CostTransportTest(TestCase):
         self.assertEqual(len(data["revisions"]), 100001)
         self.assertEqual(data["revisions"][-1]["before"], {"version": 100000})
         self.assertEqual(data["records"][0], {"version": 100001})
+
+    def test_oversized_revision_never_strands_a_previously_exportable_sheet(self):
+        saved = self.service.create({"code": "保留记录", "items": [
+            dict(category="球头组件", name="球销", amount=10)]}, actor="qa")
+        original = self.transfer.export_snapshot()
+        largest = max(map(len, transfer_chunks(original)))
+        with patch.object(transfer_codec, "MAX_ROW_BYTES", largest + 100):
+            with self.assertRaisesRegex(CostingValidationError, "单版成本资料过大"):
+                self.service.update(saved["id"], {"remark": "核对" * 100}, actor="qa", expected_version=1)
+            self.assertEqual(self.transfer.export_snapshot(), original)
+            self.assertEqual(self.service.get(saved["id"]), saved)

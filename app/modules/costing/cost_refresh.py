@@ -8,7 +8,7 @@ from typing import NamedTuple
 
 from .stamping_identity import stamping_price_issue
 from .cost_basis import manufacturing_cost
-from .component_prices import refresh_basis
+from .component_prices import refresh_basis, retain_projections
 from .domain import CostingNotFound, calculate_cost, displayed_cost
 from .price_sources import PriceSources, dependencies
 from .service import CostingService, _timestamp
@@ -92,6 +92,8 @@ class _Plan:
         self.resolved = {}
         self.updates = []
         self.prices = {}
+        self.bases = {}
+        self.projections = {}
         self.blocked = []
         self.details = []
         self.reviews = []
@@ -155,7 +157,10 @@ class _Plan:
             proof = None
             if kind == "component":
                 key = identity["id"]
-                proof = refresh_basis(self.sheets[key], self.projected[key], writing_child=key in self.targets)
+                if key not in self.bases:
+                    self.bases[key] = refresh_basis(self.sheets[key], self.projected[key],
+                                                    writing_child=key in self.targets, projections=self.projections)
+                proof = self.bases[key]
             resolved[row["id"]] = _ResolvedPrice(price, source, identity, master, ratio, proof)
             changed_type = kind == "tube" and attribute != row.get("material_attribute")
             bind_grade = kind == "stamping" and not row.get("weight_source") and not row.get("grade_source")
@@ -202,6 +207,8 @@ class _Plan:
                 try:
                     edits, resolved = self._changes(sheet)
                     after = _reprice(sheet, edits, resolved)
+                    if edits and key in self.targets:
+                        retain_projections(after, self.projections)
                 except (CostingValidationError, CostingConflict) as exc:
                     # No projection means every parent referencing this sheet
                     # will also fail its own price lookup.

@@ -8,6 +8,7 @@ from pathlib import Path
 
 from .category_repository import CategoryRepository
 from .domain import CostingConflict
+from .transfer_codec import check_revision_size
 from .line_categories import CategoryCatalog
 from .schema import COSTING_TABLES, install_current_schema
 
@@ -166,11 +167,13 @@ class SQLiteCostingRepository:
 
     def add_revision(self, before: dict | None, after: dict, *, actor: str, action: str) -> None:
         _check_time(before["updated_at"] if before else after["created_at"], after["updated_at"])
+        payload = _json(after)
+        check_revision_size(after, payload, actor, action)
         self.connection.execute(
             """INSERT INTO costing_revisions
             (record_id,version,action,actor,created_at,before_json,after_json) VALUES (?,?,?,?,?,?,?)""",
             (after["id"], after["version"], action, actor, after["updated_at"],
-             _json(before) if before is not None else None, _json(after)),
+             _json(before) if before is not None else None, payload),
         )
 
     def revisions(self, record_id: str) -> list[dict]:

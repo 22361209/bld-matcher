@@ -36,6 +36,7 @@ class PriceSources:
         self.connection = repository.connection
         self.parts = PartsRepository(self.connection)
         self._copy = None
+        self.copied_projections = {}
 
     def copied_price(self, reference, src):
         """Only a parked estimate may reuse the original sheet's read-only price."""
@@ -47,6 +48,7 @@ class PriceSources:
             if not original:
                 raise CostingConflict("复制的原单不存在，请核对来源。")
             self._copy = original["id"], original["version"], {r["id"]: r for r in original["items"]}
+            self.copied_projections = original["source_info"].get("projections", {})
         key, version, rows = self._copy
         item = rows.get(reference["item_id"])
         if (key != reference["id"] or version != reference["version"]
@@ -264,11 +266,16 @@ def validate_sources(repo, sheet, before=None, *, raw_items=None, preview=False)
                 row["unit_price_fraction"] = prior["unit_price_fraction"]
             continue
         catalog = catalog or PriceSources(repo)
-        candidate = catalog.resolve(src)
-        if row["supplier"] != candidate["supplier"]:
-            raise CostingConflict("引用资料已变化，请重新选择并核对。")
+        # A copied estimate parks the verified original, even after a catalogue rename.
+        # Reactivation and fresh selections always resolve the live source.
         if mode == "estimate" and not before and src["kind"] != "part" and "copy_price_from" in raw:
             candidate = catalog.copied_price(raw["copy_price_from"], src)
+            if catalog.copied_projections:
+                sheet["source_info"] = {"projections": catalog.copied_projections}
+        else:
+            candidate = catalog.resolve(src)
+        if row["supplier"] != candidate["supplier"]:
+            raise CostingConflict("引用资料已变化，请重新选择并核对。")
         row["material_attribute"] = candidate["material_attribute"]
         price = number(candidate["unit_price"], "unit_price")
         if src["kind"] == "part":

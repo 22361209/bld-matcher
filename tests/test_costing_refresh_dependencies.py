@@ -1,5 +1,7 @@
 """Only actual component references affect cost refresh order and failure propagation."""
 from contextlib import closing
+from fractions import Fraction
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -7,19 +9,23 @@ from unittest.mock import patch
 
 from app.database import connect
 from app.modules.costing.business_sync import apply_costing, preview_costing
+from app.modules.costing.component_prices import projection_id
 from app.modules.costing.cost_refresh import CostRefreshService
-from app.modules.costing.domain import CostingConflict, CostingValidationError
+from app.modules.costing.domain import CostingConflict, CostingValidationError, calculate_cost
 from app.modules.costing.material_prices import MaterialPriceService
 from app.modules.costing.parts_service import PartsService
 from app.modules.costing.repository import SQLiteCostingRepository
 from app.modules.costing.service import CostingService
+from app.modules.costing.transfer_codec import read_transfer, transfer_chunks
 from app.modules.costing.transfer_service import CostingTransferService, snapshot_digest
+from app.modules.costing.values import read_amount
 from app.modules.costing.weight_lookup import CostWeightLookup
 from app.modules.materials.item_store import upsert_material_item
 from app.modules.materials.repository import SQLiteMaterialRepository
 from app.modules.tubes.cost_service import TubeCostService
 from app.modules.tubes.repository import TubeUnitOfWork
 from app.modules.tubes.service import TubeService
+from scripts.prepare_costing_baseline import build_baseline
 
 
 def fee(name, amount, category="球头组件"):
@@ -113,10 +119,103 @@ class RefreshDependenciesTest(TestCase):
             if row["code"] == "ARM" and row["version"] == 2:
                 proof = row["items"][0]["source_info"]["component_price"]
                 self.assertEqual(proof["version"], 1)
-                self.assertEqual(proof.pop("projection"), {child["items"][0]["id"]: {"unit_price": "3"}})
+                changes = {child["items"][0]["id"]: {"unit_price": "3"}}
+                self.assertEqual(proof.pop("projection"), projection_id(changes))
+                self.assertEqual(row["source_info"].pop("projections"), {projection_id(changes): changes})
         snapshot["digest"] = snapshot_digest(snapshot)
         with self.assertRaisesRegex(CostingValidationError, "制造成本"):
             transfer.preview(snapshot)
+
+    def _refresh_three_levels(self, *, count, quantity):
+        leaf = self.make("BALL", fee("球座", "7.2"), dict(
+            category="球头组件", name="微调", mode="unit", quantity=quantity, unit_price="8.000000000000000001"))
+        inner = reference(self.costs, "BALL", "component")
+        middle = self.make("MID", *(dict(inner) for _ in range(count)))
+        outer = reference(self.costs, "MID", "component")
+        arm = self.make("ARM", *(dict(outer) for _ in range(count)), kind="arm")
+        revised = self.costs.update(leaf["id"], {"items": [
+            leaf["items"][0], dict(leaf["items"][1], unit_price="8.000000000000000002")
+        ]}, expected_version=1, actor="核算")
+        result = self.confirm(arm)
+        self.assertEqual((result["blocked"], result["updated_models"], result["updated_rows"]), ([], 1, count))
+        self.assertEqual(self.current(leaf, middle), [revised, middle])
+        saved, = self.current(arm)
+        expected = (Fraction("7.2") + Fraction("8.000000000000000002") * Fraction(quantity)) * count * count
+        self.assertEqual(read_amount(saved, "net_cost"), expected)
+        return middle, saved
+
+    def test_rebuilt_projection_must_match_the_exact_grandchild_revision(self):
+        middle, saved = self._refresh_three_levels(count=1, quantity="0.1")
+        self.assertEqual(saved["minimum_tax_price"], "11.01")
+        snapshot = CostingTransferService(self.path).export_snapshot()
+        recipient = self.path.with_name("target.sqlite3")
+        connect(recipient).close()
+        transfer = CostingTransferService(recipient)
+        self.assertTrue(transfer.preview(snapshot)["can_apply"])
+        # Simulate a rewriter truncating both prices and rebuilding every checksum.
+        # The projected middle sheet must still agree with BALL v2.
+        revision, = [r for r in snapshot["revisions"] if r["record_id"] == saved["id"] and r["version"] == 2]
+        parent = revision["after"]
+        line, = parent["items"]
+        proof = line["source_info"]["component_price"]
+        projections = parent["source_info"]["projections"]
+        changes = projections.pop(proof["projection"])
+        price = changes[middle["items"][0]["id"]]
+        self.assertEqual(price["component_price"], {"version": 2})
+        self.assertEqual(price.pop("unit_price_fraction"), line.pop("unit_price_fraction"))
+        proof["projection"] = projection_id(changes)
+        projections[proof["projection"]] = changes
+        parent.update(calculate_cost(parent))
+        self.assertEqual(parent["minimum_tax_price"], "11")
+        damaged = read_transfer(BytesIO(b"".join(transfer_chunks(snapshot))))
+        damaged["digest"] = snapshot_digest(damaged)
+        with self.assertRaisesRegex(CostingValidationError, "制造成本"):
+            transfer.preview(damaged)
+        with self.assertRaisesRegex(CostingValidationError, "制造成本"):
+            transfer.apply(damaged, expected_digest=damaged["digest"], actor="核算")
+        with closing(connect(recipient)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            with self.assertRaisesRegex(CostingValidationError, "制造成本"):
+                preview_costing(db, damaged)
+            with self.assertRaisesRegex(CostingValidationError, "制造成本"):
+                apply_costing(db, damaged, set())
+            self.assertEqual(db.total_changes, 0)
+        self.assertEqual(CostingService(recipient).list()["total"], 0)
+
+    def test_repeated_500_by_500_component_prices_share_one_transferable_projection(self):
+        middle, saved = self._refresh_three_levels(count=500, quantity="0.100000000000000001")
+        self.assertEqual(saved["minimum_tax_price"], "2750000.01")
+        (key, changes), = saved["source_info"]["projections"].items()
+        self.assertEqual(key, projection_id(changes))
+        self.assertEqual(set(changes), {row["id"] for row in middle["items"]})
+        for line in saved["items"]:
+            self.assertEqual(line["source_info"]["component_price"], {"version": 1, "projection": key})
+        snapshot = CostingTransferService(self.path).export_snapshot()
+        incoming = read_transfer(BytesIO(b"".join(transfer_chunks(snapshot))))
+        recipient = self.path.with_name("large.sqlite3")
+        connect(recipient).close()
+        transfer = CostingTransferService(recipient)
+        result = transfer.apply(incoming, actor="核算", expected_digest=snapshot["digest"])
+        self.assertEqual((result["records"], result["revisions"]), (3, 5))
+        self.assertEqual(CostingService(recipient).get(saved["id"]), saved)
+        self.assertEqual(transfer.export_snapshot()["digest"], snapshot["digest"])
+
+    def test_normalized_duplicate_child_checks_each_line_mode_even_when_the_price_is_cached(self):
+        ref = dict(category="球头组件", name="球头", component=True, mode="unit", product_code="BALL", quantity="1")
+        snapshot = build_baseline(dict(batch="核对", actor="核算", date="2026-12-14T08:00:00+08:00", sheets=[
+            dict(code="BALL", kind="ball", items=[fee("球销", "10")], expected_net=10, expected_manufacturing=10),
+            dict(code="ARM", kind="arm", items=[ref, dict(ref)], expected_net=20, expected_manufacturing=20),
+        ]))
+        transfer = CostingTransferService(self.path)
+        self.assertTrue(transfer.preview(snapshot)["can_apply"])
+        for index in (0, 1):
+            damaged = read_transfer(BytesIO(b"".join(transfer_chunks(snapshot))))
+            arm, = [r for r in damaged["records"] if r["code"] == "ARM"]
+            arm["items"][index].update(mode="estimate", estimate_mode="unit", amount="1")
+            arm.update(calculate_cost(arm))
+            damaged["digest"] = snapshot_digest(damaged)
+            with self.subTest(index=index), self.assertRaises(CostingValidationError):
+                transfer.preview(damaged)
 
     def test_one_way_reference_uses_the_childs_projected_price(self):
         self.quote("2")
@@ -334,3 +433,21 @@ class RefreshDependenciesTest(TestCase):
         self.assertEqual(len(self.confirm()["blocked"]), 1)
         self.assertEqual(self.current(sheet)[0], current)
         self.assertEqual(CostingTransferService(self.path).export_snapshot()["format_version"], 8)
+
+    def test_copied_estimate_keeps_projected_history_only_while_bound(self):
+        _, arm = self._refresh_three_levels(count=1, quantity="0.1")
+        line = arm["items"][0]
+        parked = dict(line, mode="estimate", estimate_mode="unit", amount="7",
+                      copy_price_from={"id": arm["id"], "version": arm["version"], "item_id": line["id"]},
+                      picked_price_fraction=line["unit_price_fraction"], part_price_mode="selected")
+        for field in ("id", "source_info", "unit_price_fraction"):
+            parked.pop(field)
+        copied = self.make("COPY", parked, kind="arm")
+        self.assertEqual(copied["net_cost"], "7")
+        self.assertEqual(copied["source_info"], arm["source_info"])
+        copy = self.costs.update(copied["id"], {"remark": "保留"}, expected_version=1, actor="核算")
+        self.assertEqual(copy["source_info"], arm["source_info"])
+        changed = self.costs.update(copy["id"], {"items": [fee("手工", "3")]}, expected_version=2, actor="核算")
+        self.assertEqual(changed["source_info"], {})
+        transfer = CostingTransferService(self.path)
+        self.assertTrue(transfer.preview(transfer.export_snapshot())["already_imported"])

@@ -133,7 +133,7 @@ def _validate_record(record: object) -> dict:
         raise CostingValidationError("成本核对提示格式无效。")
     # Canonical v8 rows and derived amounts must reproduce exactly. Never execute
     # a historical formula or resolve a saved price against the receiver's live catalog.
-    if record["source_info"] != {}:
+    if not isinstance(record["source_info"], dict) or set(record["source_info"]) - {"projections"}:
         raise CostingValidationError("成本单含非规范来源资料。")
     calculated = calculate_cost(record)
     seen = set()

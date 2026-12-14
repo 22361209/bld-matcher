@@ -32,6 +32,15 @@ def checked_row(data: bytes) -> bytes:
     return data
 
 
+def check_revision_size(after: dict, payload: str, actor: str, action: str) -> None:
+    """Allow for the longest SQLite row id and a separator on any later export."""
+    size = len(payload.encode("utf-8"))
+    meta = dict(id=2**63 - 1, record_id=after["id"], version=after["version"], created_at=after["updated_at"],
+                actor=actor, action=action, after=None)
+    if size + len(encoded(meta)) - len(b"null") + 2 > MAX_ROW_BYTES:
+        raise CostingValidationError("单版成本资料过大，无法完整传输，本次修改未写入。")
+
+
 def transfer_chunks(snapshot: dict) -> Iterator[bytes]:
     """A single JSON object. A newline separates revisions so readers can bound each read."""
     header = {key: snapshot[key] for key in ("format_version", "references", "digest")}

@@ -200,6 +200,41 @@ class PartPriceGuardTest(_EditorCase):
                 self.post(NEW, second, 409)
                 self.assertEqual(self.service.get(original["id"]), original)
 
+    def test_copy_can_park_renamed_component_but_requires_a_fresh_pick_to_reactivate(self):
+        from app.modules.costing.transfer_service import CostingTransferService
+
+        code, _ = self.readonly_prices()[1]
+        original = self.post(NEW, self.readonly_pick(code), 201)["record"]
+        source = original["items"][0]["cost_source"]
+        copy = NEW + "?copy=" + original["id"]
+        mode = 'import {changeCostMode} from "./static/pages/costing_part_picker.js";'
+        park = 'changeCostMode(items[0],"estimate"); items[0].amount="8";'
+        stale_pick = self.readonly_pick(code, copy, park)
+        self.service.update(source["id"], {"code": code + "-R"}, expected_version=1, actor="核算")
+        body = self.editor(copy, mode + park)
+        body["code"] = original["code"] + "-COPY"
+        forged = deepcopy(body)
+        forged["items"][0]["supplier"] = "其他供应商"
+        for invalid in (forged, stale_pick):
+            self.post(PREVIEW, invalid, 409)
+            self.post(NEW, invalid, 409)
+        self.assertEqual(self.post(PREVIEW, body)["record"]["net_cost"], "8")
+        saved = self.post(NEW, body, 201)["record"]
+        row, = saved["items"]
+        self.assertEqual((saved["net_cost"], row["unit_price"], row["cost_source"]), ("8", "2", source))
+        self.assertEqual(row["source_info"]["component_price"], {"version": 1})
+        snapshot = CostingTransferService(self.service.db_path).export_snapshot()
+        self.assertIn(saved["id"], {record["id"] for record in snapshot["records"]})
+        url = "/costs/" + saved["id"]
+        restore = self.editor(url, mode + 'changeCostMode(items[0],"unit");')
+        self.post(PREVIEW, restore, 409)
+        self.post(url, restore, 409)
+        self.assertEqual(self.service.get(saved["id"]), saved)
+        latest = self.save(url, self.readonly_pick(code + "-R", url))
+        self.assertEqual((latest["net_cost"], latest["items"][0]["product_code"]), ("10", code + "-R"))
+        self.assertEqual(latest["items"][0]["source_info"]["component_price"], {"version": 2})
+        self.assertEqual(self.service.get(original["id"]), original)
+
     def test_stale_pick_and_cached_payload_cannot_create_a_sheet(self):
         from app.modules.costing.values import CostingConflict
 

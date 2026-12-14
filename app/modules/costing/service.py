@@ -6,6 +6,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from .stamping_identity import stamping_price_issue
+from .component_prices import retain_projections
 from .component_usage import record_component_uses
 from .formatters import editor_manufacturing
 from .historical_categories import suggested_line_category
@@ -57,6 +58,7 @@ def evaluate(repo, data, *, before=None, preview=False):
             row["source_info"] = prior[key].get("source_info", {}) if key else {}
             row.setdefault("material_attribute", DEFAULT_MATERIAL_ATTRIBUTE)
         validate_sources(repo, record, before, raw_items=raw, preview=preview)
+        retain_projections(record)
 
     record = calculate_cost(inputs, previous=before, catalog=repo.category_catalog(), preview=preview,
                             resolve_sources=resolve)

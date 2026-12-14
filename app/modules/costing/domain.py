@@ -69,14 +69,16 @@ def with_pricing(record: Mapping[str, object]) -> dict:
 displayed_cost = with_pricing
 
 
-def source_snapshot(value: object) -> dict:
+def source_snapshot(value: object, *, header: bool = False) -> dict:
     if value is None:
         return {}
     if not isinstance(value, dict):
         raise CostingValidationError("来源资料格式无效。", "source_info")
     try:
         encoded = json.dumps(value, ensure_ascii=False, allow_nan=False)
-        if len(encoded) > 128_000:
+        # Per-line metadata stays bounded. Shared projections are budgeted once
+        # as part of the complete revision at the persistence/transfer boundary.
+        if len(encoded) > 128_000 and not (header and set(value) == {"projections"}):
             raise CostingValidationError("来源资料过大。", "source_info")
         return json.loads(encoded)
     except (TypeError, ValueError, RecursionError) as exc:
@@ -246,7 +248,7 @@ def calculate_cost(data: Mapping[str, object], *, previous: dict | None = None,
     kind = text(data.get("kind", "arm"), "kind")
     if kind not in COST_KIND_LABELS:
         raise CostingValidationError(f"产品类型只支持{'或'.join(COST_KIND_LABELS.values())}。", "kind")
-    result.update(kind=kind, source_info=source_snapshot(data.get("source_info")))
+    result.update(kind=kind, source_info=source_snapshot(data.get("source_info"), header=True))
     raw_items = data.get("items", [])
     if not isinstance(raw_items, list) or len(raw_items) > MAX_ITEMS:
         raise CostingValidationError(f"每张成本单最多允许 {MAX_ITEMS} 项明细。", "items")
