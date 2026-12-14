@@ -1,6 +1,6 @@
 # ADR 0067　整单成本只取明细
 
-2026-12-14 · accepted · 补充 [0065](0065-costing-history-retirement.md) 和 [0066](0066-exact-money.md)，取代此前允许整单人工核定的条款。
+2026-12-14 · accepted · 补充 [0065](0065-costing-history-retirement.md) 和 [0066](0066-exact-money.md)，取代此前允许整单人工核定的条款。 供货范围试算已由 [ADR 0068](0068-costing-single-sheet.md) 取消。
 
 ## 决定
 

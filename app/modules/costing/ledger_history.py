@@ -2,7 +2,7 @@
 from app.modules.exact_money import fraction
 
 from .component_usage import record_component_uses
-from .domain import NEGATIVE_NET_ISSUE, calculate_cost, with_pricing
+from .domain import MISSING_BODY_ISSUE, NEGATIVE_NET_ISSUE, calculate_cost, with_pricing
 from .values import decimal_text, number, read_amount, set_amount
 
 
@@ -20,6 +20,12 @@ def detail_snapshot(record: dict) -> dict:
 def replay_snapshot(record: dict) -> dict:
     """Only an archived revision may have a historical whole-sheet override."""
     calculated = detail_snapshot(record)
+    # Reproduce immutable v8 revisions written before the body requirement.
+    # Live reads always apply displayed_cost, including after transfer.
+    if MISSING_BODY_ISSUE in calculated["issues"] and MISSING_BODY_ISSUE not in record.get("issues", []):
+        calculated["issues"].remove(MISSING_BODY_ISSUE)
+        calculated["status"] = "draft" if calculated["issues"] else "ready"
+        calculated = with_pricing(calculated)
     if "approved_cost" not in record:
         return calculated
     # Early v8 also stored an explicit null when no override was entered.

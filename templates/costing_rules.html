@@ -24,19 +24,20 @@
   <div class="data-table-scroll"><table class="data-table">
     <thead><tr><th scope="col">项目</th><th scope="col">核算方法</th></tr></thead>
     <tbody>
-      <tr><th scope="row">计算成本</th><td>各项成本之和，默认包含内外包装、包装工费和成品运费。明细缺少必填金额、单价或用量时，编辑页列出已知项目小计，待补齐后得出完整计算成本。</td></tr>
+      <tr><th scope="row">计算成本</th><td>整单各项明细之和，已列的内外包装、包装工费和成品运费全部计入。明细缺少必填金额、单价或用量时，编辑页列出已知项目小计，待补齐后得出完整计算成本。</td></tr>
       <tr><th scope="row">计算精度</th><td>下料重量、管件件价、包装分摊、废料抵减和组件引用都用精确分数计算。页面显示的小数位数不影响后续核算，只有最终售价按规则进位。</td></tr>
-      <tr><th scope="row">抵减后成本</th><td>明细合计 − 实际废料抵减额。缺少明细或金额不全时，不计算最低含税售价。</td></tr>
+      <tr><th scope="row">抵减后成本</th><td>明细合计 − 实际废料抵减额。每张成本单只扣一次废料抵减。</td></tr>
       <tr><th scope="row">制造成本</th><td>制造明细合计 − 实际废料抵减额。计入材料、冲压、焊接、表面处理和装配等费用，排除内外包装、包装工费和运费。制造明细缺项或归属不清时显示「—」。</td></tr>
-      <tr><th scope="row">最低含税售价</th><td>抵减后成本 ÷ 0.80 × 1.10，最后向上取到分。抵减后成本为负时，最低售价留空。例如抵减后成本 20.00 元，最低含税售价为 27.50 元。</td></tr>
+      <tr><th scope="row">最低含税售价</th><td>抵减后成本 ÷ 0.80 × 1.10，最后向上取到分。例如抵减后成本 20.00 元，最低含税售价为 27.50 元。缺少本体明细、必填金额不全或抵减后成本为负时，最低售价留空。</td></tr>
+      <tr><th scope="row">本体明细</th><td>至少一行归入焊接组件、成品总装、球头组件或衬套组件，可暂估。调整行不算本体明细。只有表面处理、包装或运费时，可保存为待补充。</td></tr>
       <tr><th scope="row">建议含税单价</th><td>默认跟随最低含税售价。可手动调整，清空后恢复自动。手动建议价不改变成本和最低含税售价。</td></tr>
     </tbody>
   </table></div>
 </section>
 {% if can('view_cost_details') %}
-<section class="data-section" aria-label="成本类别与组合报价">
+<section class="data-section" aria-label="成本类别与归属">
   <div class="workspace-command">
-    <strong>成本类别与组合报价</strong>
+    <strong>成本类别与归属</strong>
     {% if not costing_trial_mode and can('manage_users') and can('manage_costs') %}
     <div class="command-actions">
       <a class="linear-button subtle" href="{{ url_for('costing.categories') }}">成本类别管理</a>
@@ -44,7 +45,7 @@
     {% endif %}
   </div>
   <p class="costing-note">每行只选一个类别，最多填写一个编码，规格单独填写。新行请在类别栏输入关键词，匹配唯一时按 Tab 或回车补全。系统不会根据上一行、项目名称或产品类型代选类别。使用模板或选择自制组件时可带入默认类别。</p>
-  <p class="costing-note">只有类别决定费用计入哪些报价。项目名称用于描述零件或工序，修改项目名称不会改变类别，也不会因文字与类别不同而拦截。例如先选外包装，再选外购球座，费用仍归外包装。管件和自制组件按件引用时须归入制造明细。</p>
+  <p class="costing-note">只有类别决定费用归属。项目名称用于描述零件或工序，修改项目名称不会改变类别，也不会因文字与类别不同而拦截。例如先选外包装，再选外购球座，费用仍归外包装。管件和自制组件按件引用时须归入制造明细。</p>
   <p class="costing-note">实际费用跨类别时请手动拆行，暂估也一样。系统不按名称拆价。例如纸箱和运费合计 3 元，分项不详时，可人工暂估外包装 1.20 元、成品运费 1.80 元。两行合计须与原金额核对，不再另计 3 元。</p>
   <div class="data-table-scroll"><table class="data-table">
     <thead><tr><th scope="col">成本类别</th><th scope="col">可输入的关键词示例</th></tr></thead>
@@ -54,11 +55,9 @@
       <tr><td colspan="2">暂无启用的成本类别</td></tr>
     {% endfor %}</tbody>
   </table></div>
-  <p class="costing-note">控制臂按不带球头或不带衬套试算时，扣除对应组件及其专用工费，保留成品总装。按焊接件报价时，两种组件和成品总装都不计。随衬套交付的冲压支架、管件、焊接工费和电泳都归入衬套组件。取消本体表面处理时，仍计入衬套自身的电泳。</p>
-  <p class="costing-note">共用装箱费请选择包装公共工费，专用装箱费归入对应的内包装或外包装。只选一种包装或两种都选，公共工费均只计一次。两种都不选时不计公共工费。</p>
-  <p class="costing-note">单独核算球头、衬套时，制造明细请选择对应组件，只按整件试算。包装和运费可以不列，也可以明确填 0。已列费用的金额留空时，勾选该项须先补齐金额。控制臂勾选的项目必须有对应明细。</p>
+  <p class="costing-note">共用装箱费请选择包装公共工费，专用装箱费归入对应的内包装或外包装。</p>
+  <p class="costing-note">单独核算球头、衬套时，制造明细请选择对应组件。随衬套交付的冲压支架、管件、焊接工费和电泳都归入衬套组件。包装和运费可以不列，也可以明确填 0。已列费用须补齐金额才能计算最低含税售价。</p>
   <p class="costing-note">将已有控制臂单转为衬套时，原制造明细转入衬套组件，包装、运费、调整行和本次手动指定的类别保持不变。</p>
-  <p class="costing-note">整件和各供货组合都按所选明细计算成本，扣一次适用的废料抵减。去掉零元项目时也要重算废料抵减。去掉产生废料的项目后，如果手工抵减无法分摊，须先核对才能报价。</p>
 </section>
 {% endif %}
 <section class="data-section" aria-label="明细计价方式">

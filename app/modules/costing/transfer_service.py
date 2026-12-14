@@ -18,7 +18,7 @@ from .stamping_identity import stamping_price_issue
 from .price_sources import dependencies
 from .domain import (
     CostingConflict, CostingValidationError,
-    reference_snapshot, text,
+    displayed_cost, reference_snapshot, text,
 )
 from .transfer_codec import RebuiltLedger, encoded as _encoded, transfer_chunks
 from .transfer_rows import DiskRows, by_id, histories
@@ -269,7 +269,7 @@ class CostingTransferService:
         if not empty and not already:
             raise CostingConflict("正式成本资料已存在且与迁移包不完全一致，不能覆盖或部分合并。")
         totals = [dict(code=row["code"], net_cost=row["net_cost"], manufacturing_cost=manufacturing_cost(row),
-                       minimum_tax_price=row["minimum_tax_price"]) for row in snapshot["records"]]
+                       minimum_tax_price=displayed_cost(row)["minimum_tax_price"]) for row in snapshot["records"]]
         return {"digest": snapshot["digest"], "records": len(snapshot["records"]),
                 "revisions": len(snapshot["revisions"]), "items": sum(len(row["items"]) for row in snapshot["records"]),
                 "totals": sorted(totals, key=lambda row: str(row["code"])),

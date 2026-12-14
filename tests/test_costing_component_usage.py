@@ -1,11 +1,11 @@
-"""The selected child and its use on an arm must agree before a component can be omitted."""
+"""Component selection and confirmed usage persist across edits, copies and transfers."""
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from app.database import connect
 from app.modules.costing.cost_basis import manufacturing_cost
-from app.modules.costing.quote_scenarios import Scope
+from app.modules.costing.line_categories import group_of
 from app.modules.costing.service import CostingService
 from app.modules.costing.transfer_service import CostingTransferService
 from tests.test_costing_editor_roundtrip import _EditorCase
@@ -43,30 +43,19 @@ applyCostPart(item, PART, {categoryGroup:choices.itemGroup(item), matchCategory:
   defaultCategory:choices.defaultName,onPicked:choices.partSelected,confirmReplace:()=>true});
 """.replace("PART", json.dumps(self.parts[kind])) + extra)
 
-    def assert_quotes(self, ball, bush, *, code=None, weld="10", service=None):
-        from decimal import Decimal, ROUND_CEILING
-
-        code = code or self.code
-        for stage, amount in (("finished", "23"), ("weld", weld), ("without_ball", ball), ("without_bushing", bush)):
-            scope = Scope(stage, False, False, False, False)
-            detail, summary = ((service or self.service).list(q=code, quote_scope=scope, summary_only=short)["quotes"][code]
-                               for short in (False, True))
-            self.assertEqual(detail["net_cost"], amount, (stage, detail))
-            price = (Decimal(amount) * Decimal("1.375")).quantize(Decimal(".01"), ROUND_CEILING) if amount else None
-            self.assertEqual(detail["minimum_tax_price"], str(price) if amount else None)
-            self.assertEqual(summary["minimum_tax_price"], detail["minimum_tax_price"])
-            if not amount:
-                self.assertIn("第2行", detail["problem"])
-                self.assertNotIn("球头总成", str(summary))
+    def assert_arm(self, group, *, code=None, service=None):
+        arm = self.check_price("23", "31.63", "23", code=code, service=service)
+        self.assertEqual([group_of(row) for row in arm["items"]], ["焊接组件", group, "衬套组件", "球头组件"])
+        self.assertEqual(arm["items"][1]["line_total"], "8")
 
     def test_cross_group_pick_follows_the_new_component_in_both_directions(self):
         url = self.arm()
         updated = self.save(url, self.pick(url, "ball"))
         self.assertEqual(updated["items"][1]["category"], "球头组件")
-        self.assert_quotes("14", "19")
+        self.assert_arm("球头组件")
         updated = self.save(url, self.pick(url, "bushing"))
         self.assertEqual(updated["items"][1]["category"], "衬套组件")
-        self.assert_quotes("22", "11")
+        self.assert_arm("衬套组件")
 
     def test_unconfirmed_mismatch_cannot_be_saved_or_previewed(self):
         url = self.arm("球头组件", reference="ball")
@@ -76,7 +65,7 @@ applyCostPart(item, PART, {categoryGroup:choices.itemGroup(item), matchCategory:
         for target in ("/costs/preview", url):
             self.post(target, body, 422)
         self.assertEqual(self.service.get(before["id"]), before)
-        self.assert_quotes("14", "19")
+        self.assert_arm("球头组件")
 
     def test_same_group_custom_category_is_preserved_but_copy_replacement_changes_group(self):
         self.admin.change("create", {"name": "客户胶芯", "group_key": "衬套组件"}, actor="qa")
@@ -84,34 +73,34 @@ applyCostPart(item, PART, {categoryGroup:choices.itemGroup(item), matchCategory:
         first = self.save(url, self.pick(url, "bushing"))
         self.assertEqual(first["items"][1]["category"], "客户胶芯")
         self.assertEqual(first["items"][1]["category_group"], "衬套组件")
-        self.assert_quotes("22", "11")
+        self.assert_arm("衬套组件")
         code = self.code + "-COPY"
         copy = self.pick("/costs/new?copy=" + first["id"], "ball", f'record.code="{code}";')
         saved = self.post("/costs/new", copy, 201)["record"]
         self.assertEqual(saved["items"][1]["category"], "球头组件")
-        self.assert_quotes("14", "19", code=code)
+        self.assert_arm("球头组件", code=code)
         self.assertEqual(self.service.get(first["id"]), first)
 
     def test_explicit_special_use_is_bound_to_this_source_and_category(self):
         url = self.arm("球头组件", reference="ball")
         chosen = self.save(url, self.editor(url, 'enter(1,"衬套组件");'))
-        self.assert_quotes("22", "11")
+        self.assert_arm("衬套组件")
         self.save(url, self.editor(url, 'items[1].remark="核实";'))
-        self.assert_quotes("22", "11")
+        self.assert_arm("衬套组件")
         snap = CostingTransferService(self.service.db_path).export_snapshot()
         self.assertNotIn("confirm_component_use", json.dumps(snap))
         self.assertEqual(self.service.get(chosen["id"])["items"][1]["category"], "衬套组件")
         self.save(url, self.pick(url, "bushing"))
-        self.assert_quotes("22", "11")
+        self.assert_arm("衬套组件")
         self.save(url, self.pick(url, "ball"))
-        self.assert_quotes("14", "19")
+        self.assert_arm("球头组件")
 
     def test_confirmed_weld_use_overrides_assembly_name_even_after_transfer(self):
         url = self.arm("球头组件", reference="ball")
         self.save(url, self.editor(url, 'enter(1,"焊接组件");'))
-        self.assert_quotes("22", "19", weld="18")
+        self.assert_arm("焊接组件")
         self.save(url, self.pick(url, "ball"))
-        self.assert_quotes("22", "19", weld="18")
+        self.assert_arm("焊接组件")
         snapshot = CostingTransferService(self.service.db_path).export_snapshot()
         with TemporaryDirectory() as directory:
             target = Path(directory) / "target.sqlite3"
@@ -119,14 +108,14 @@ applyCostPart(item, PART, {categoryGroup:choices.itemGroup(item), matchCategory:
             transfer = CostingTransferService(target)
             transfer.apply(snapshot, actor="qa", expected_digest=snapshot["digest"])
             self.assertEqual(transfer.export_snapshot(), snapshot)
-            self.assert_quotes("22", "19", weld="18", service=CostingService(target))
+            self.assert_arm("焊接组件", service=CostingService(target))
         self.save(url, self.pick(url, "bushing"))
-        self.assert_quotes("22", "11")
+        self.assert_arm("衬套组件")
 
     def test_copy_requires_new_confirmation_of_special_use_without_guessing_from_the_name(self):
         url = self.arm("球头组件", reference="ball")
         original = self.save(url, self.editor(url, 'enter(1,"焊接组件");'))
-        self.assert_quotes("22", "19", weld="18")
+        self.assert_arm("焊接组件")
         copy = "/costs/new?copy=" + original["id"]
         draft = self.editor(copy, f'record.code="{self.code}-COPY";')
         self.assertEqual(draft["items"][1]["category"], "")
@@ -136,12 +125,12 @@ applyCostPart(item, PART, {categoryGroup:choices.itemGroup(item), matchCategory:
         self.assertIsNone(preview["minimum_tax_price"])
         self.assertIsNone(preview["manufacturing_cost"])
         self.post("/costs/new", draft, 422)
-        for label, suffix, ball, weld in (("焊接组件", "-W", "22", "18"), ("球头组件", "-B", "14", "10")):
+        for label, suffix in (("焊接组件", "-W"), ("球头组件", "-B")):
             code = self.code + suffix
             confirmed = self.editor(copy, f'record.code="{code}"; enter(1,"{label}");')
             result = self.post("/costs/new", confirmed, 201)["record"]
             self.assertNotEqual(result["items"][1]["id"], original["items"][1]["id"])
-            self.assert_quotes(ball, "19", code=code, weld=weld)
+            self.assert_arm(label, code=code)
         self.assertEqual(self.service.get(original["id"]), original)
 
     def test_actual_component_is_never_a_delivery_cost_even_if_named_by_its_number(self):

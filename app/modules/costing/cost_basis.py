@@ -14,8 +14,8 @@ def component_group(sheet: dict) -> str:
     return COMPONENTS.get(sheet["kind"], "")
 
 
-def scope_credit(sheet: dict, included: list[dict], removed: list[dict]) -> Fraction | None:
-    """Recalculate once from retained stamping lines. Never prorate a manual deduction."""
+def _manufacturing_credit(sheet: dict, included: list[dict], removed: list[dict]) -> Fraction | None:
+    """Use the manufacturing lines only. Never prorate a manual deduction."""
     override = sheet.get("scrap_credit_override")
     price = sheet.get("scrap_unit_price")
     _, _, _, credit = scrap_amounts(included, "2" if price is None else price, override)
@@ -41,7 +41,7 @@ def manufacturing_fraction(sheet: dict) -> Fraction | None:
             return None
         included.append(row)
         subtotal += read_amount(row, "line_total")
-    credit = scope_credit(sheet, included, removed)
+    credit = _manufacturing_credit(sheet, included, removed)
     if not included or credit is None:
         return None
     amount = subtotal - credit

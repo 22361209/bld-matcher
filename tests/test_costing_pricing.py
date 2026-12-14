@@ -8,13 +8,11 @@ from math import ceil
 import unittest
 
 from app.modules.costing.domain import CostingValidationError, calculate_cost, with_pricing
-from app.modules.costing.quote_scenarios import Scope, scope_quote
 
 
 class CostingPricingTest(unittest.TestCase):
-    def test_exact_fraction_quotes_across_all_stages_package_counts_and_cent_boundaries(self):
-        # Keep this independent of the pricing, inclusion and rounding helpers.
-        stages = {"finished": {1, 2, 3, 4}, "weld": {1}, "without_bushing": {1, 3, 4}, "without_ball": {1, 2, 4}}
+    def test_exact_fraction_prices_across_package_counts_and_cent_boundaries(self):
+        # Compare the exact total and the final cent against an independent calculation.
         prices = ("0.01", "10.07", "80", "79.999999999999999999", "80.000000000000000001")
         counts = (1, 3, 6, 7, 11, 12, 16, 24, 33, 100)
         checked = 0
@@ -37,24 +35,14 @@ class CostingPricingTest(unittest.TestCase):
                 rows.reverse()
             record = calculate_cost({"code": "QA", "kind": "arm", "items": rows, "scrap_credit_override": override,
                                      "suggested_tax_price_override": "165"})
-            original = deepcopy(record)
-            for stage, flags in product(stages, product((False, True), repeat=4)):
-                indices = stages[stage] | {i for i, enabled in enumerate(flags, start=5) if enabled}
-                if flags[1] or flags[2]:
-                    indices.add(9)
-                total = sum(amounts[i - 1] for i in indices)
-                minimum = Fraction(ceil(total * Fraction(110, 80) * 100), 100)
-                quote = scope_quote(record, Scope(stage, *flags), details=True)
-                case = (price, count, reverse, override, stage, flags)
-                self.assertFalse(quote["problem"], case)
-                self.assertEqual([row["index"] for row in quote["included_lines"]],
-                                 sorted(10 - i if reverse else i for i in indices), case)
-                self.assertEqual(Fraction(quote["minimum_tax_price"]), minimum, case)
-                self.assertLess(abs(Fraction(quote["net_cost"]) - total), Fraction(1, 10**18), case)
-                checked += 1
-            self.assertEqual(record, original)
+            total = sum(amounts)
+            minimum = Fraction(ceil(total * Fraction(110, 80) * 100), 100)
+            case = (price, count, reverse, override)
+            self.assertEqual(Fraction(record["minimum_tax_price"]), minimum, case)
+            self.assertEqual(Fraction(record.get("net_cost_fraction") or record["net_cost"]), total, case)
+            checked += 1
             self.assertEqual(record["suggested_tax_price"], "165")
-        self.assertEqual(checked, 12_800)
+        self.assertEqual(checked, 200)
 
     @staticmethod
     def sheet(amount="100", **overrides):
@@ -97,7 +85,7 @@ class CostingPricingTest(unittest.TestCase):
                     summary = {"net_cost": result["net_cost"], "net_cost_fraction": result.get("net_cost_fraction")}
                     self.assertEqual(with_pricing(summary)["suggested_tax_price"], expected)
 
-    def test_multiple_cartons_are_summed_before_rounding_in_both_cost_and_supply_scope(self):
+    def test_multiple_cartons_are_summed_before_rounding(self):
         for override in (None, "0"):
             for fixed, expected in (("80", "112.75"), ("80.000000000000000001", "112.76"),
                                     ("79.999999999999999999", "112.75")):
@@ -108,10 +96,8 @@ class CostingPricingTest(unittest.TestCase):
                 for order in (items, items[::-1]):
                     with self.subTest(override=override, fixed=fixed, first=order[0]["name"]):
                         result = calculate_cost(self.sheet(items=order, scrap_credit_override=override))
-                        scope = scope_quote(result, Scope(ecoat=False, inner=False, freight=False), details=True)
-                        for record in (result, scope):
-                            self.assertEqual(record["minimum_tax_price"], expected)
-                            self.assertEqual(Decimal(record["net_cost"]), Decimal(fixed) + 2)
+                        self.assertEqual(result["minimum_tax_price"], expected)
+                        self.assertEqual(Decimal(result["net_cost"]), Decimal(fixed) + 2)
                         self.assertEqual(result["suggested_tax_price"], expected)
 
     def test_carton_strap_shares_preserve_overrides_and_reject_inconsistent_totals(self):
@@ -123,13 +109,10 @@ class CostingPricingTest(unittest.TestCase):
         result = calculate_cost(sheet)
         self.assertEqual((result["calculated_cost"], result["net_cost"], result["minimum_tax_price"],
                           result["suggested_tax_price"]), ("82", "72", "99", "120"))
-        scope = scope_quote(result, Scope(ecoat=False, inner=False, freight=False), details=True)
-        self.assertEqual((scope["net_cost"], scope["minimum_tax_price"]), ("72", "99"))
         for carton in cartons:
             carton["line_total"] = "2.5"
         recalculated = calculate_cost(self.sheet(items=[sheet["items"][0], *cartons]))
-        scope = scope_quote(recalculated, Scope(ecoat=False, inner=False, freight=False), details=True)
-        self.assertEqual((recalculated["net_cost"], scope["net_cost"]), ("82", "82"))
+        self.assertEqual((recalculated["net_cost"], recalculated["minimum_tax_price"]), ("82", "112.75"))
 
     def test_manual_price_survives_cost_changes_and_blank_returns_to_automatic(self):
         original = calculate_cost(self.sheet(suggested_tax_price_override="130.1234"))

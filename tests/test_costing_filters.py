@@ -241,9 +241,23 @@ class CostingFilterWebTest(unittest.TestCase):
         self.assertEqual([row["code"] for row in exact["records"]], ["K054"])
         self.assertNotIn("cf_approved", body)
         self.assertEqual(body.count("data-column-filter-trigger"), 9)
-        self.assertEqual(body.count("data-column-drag-handle"), 11)
+        self.assertEqual(body.count("data-column-drag-handle"), 10)
         self.assertIn('data-column-drag-handle data-column-label="操作"', body)
         self.assertIn('data-column-order-status', body)
+
+    def test_trial_list_ignores_obsolete_options(self):
+        self.service.create(CostingFiltersTest.sheet("A", items=[
+            {"category": "焊接组件", "name": "主板", "amount": "95"},
+            {"category": "成品运费", "name": "运费", "amount": "5"},
+        ]), actor="tester")
+        url = "/?stage=weld&freight=0"
+        body = self.client.get(url).get_data(as_text=True)
+        self.assertNotIn("组合含税价", body)
+        self.assertNotIn("data-quote-controls", body)
+        self.assertIn('data-col="minimum_price" class="costing-number">137.5000</td>', body)
+        result = self.client.get(url, headers={"Accept": "application/json"}).get_json()["result"]
+        self.assertNotIn("quotes", result)
+        self.assertEqual(result["records"][0]["minimum_tax_price"], "137.5")
 
     def test_only_manual_price_input_is_writable_and_clear_restores_default(self):
         headers = {"X-CSRF-Token": self.token, "Accept": "application/json"}

@@ -55,27 +55,32 @@ class CommercialImportTest(unittest.TestCase):
             workbook = Workbook()
             sheet = workbook.active
             sheet.append(["BLD NO.", "SERIES", "ITEM", "OE NO.1", "Models", "产品状态", "导入单价"])
-            for code, value in [("K1", "¥ 1,234.56"), ("K2", price)]:
+            for code, value in [("K1", 1234.56), ("K2", price)]:
                 sheet.append([code, "TOYOTA", "BALL JOINT", "43330", "CAMRY", "1 个球头", value])
+            sheet["G2"].number_format = "#,##0.00"
             workbook.save(path)
             workbook.close()
 
-        upload("2.675")
-        digest = service.preview_catalog_import(path).digest
-        for value in ("12,50", "1.234,56", "1,,2", "1,23,456", "1,234.5,6"):
+        upload("12.50")
+        preview = service.preview_catalog_import(path)
+        self.assertEqual([row.price_cny for row in preview.new_rows], [1234.56, 12.5])
+        for value in ("12,50", "￥0,125", "1,234.56", "¥ 1,234.56", "1.234,56", "1,,2", "1,23,456",
+                      "1,234.5,6", "1,234", "1，234", "￥1.00", "1_000", "1e2", "1 234", "+1", ".5", "5.",
+                      True, -1, 10000000.01):
             with self.subTest(value=value):
                 upload(value)
-                with self.assertRaisesRegex(ValueError, "第 3 行.*千分位"):
+                with self.assertRaisesRegex(ValueError, "第 3 行.*导入单价.*G3"):
                     service.preview_catalog_import(path)
-                with self.assertRaisesRegex(ValueError, "第 3 行.*千分位"):
-                    service.apply_catalog_import(path, expected_digest=digest, update_bld_nos=set(), actor="test")
+                with self.assertRaisesRegex(ValueError, "第 3 行.*导入单价.*G3"):
+                    service.apply_catalog_import(path, expected_digest=preview.digest, update_bld_nos=set(), actor="test")
+        self.assertFalse((self.root / "catalog.xlsx").exists())
         with connect(self.db) as db:
-            written = db.execute("SELECT count(*) FROM products").fetchone()[0]
-        upload("2.675")
-        service.apply_catalog_import(path, expected_digest=digest, update_bld_nos=set(), actor="test")
+            invalid_written_count = db.execute("SELECT count(*) FROM products").fetchone()[0]
+        upload("12.50")
+        service.apply_catalog_import(path, expected_digest=preview.digest, update_bld_nos=set(), actor="test")
         with connect(self.db) as db:
-            prices = [str(r[0]) for r in db.execute("SELECT price_cny FROM products ORDER BY bld_no")]
-        check_sample(self, "目录导入价格分隔符", *prices, written)
+            numeric, text_price = [str(r[0]) for r in db.execute("SELECT price_cny FROM products ORDER BY bld_no")]
+        check_sample(self, "目录数字格与纯文本价格", numeric, text_price, invalid_written_count)
 
     def test_business_package_rejects_invalid_prices_before_any_write(self):
         repo = BusinessSyncRepository(self.db)

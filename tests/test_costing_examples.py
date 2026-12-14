@@ -7,7 +7,6 @@ from app.database import connect
 from app.modules.costing.cost_basis import manufacturing_cost
 from app.modules.costing.cost_refresh import CostRefreshService
 from app.modules.costing.parts_service import PartsService
-from app.modules.costing.quote_scenarios import Scope, scope_quote
 from app.modules.costing.service import CostingService
 from app.modules.costing.values import CostingValidationError
 from app.modules.tubes.cost_service import TubeCostService
@@ -106,35 +105,27 @@ class CostingExamplesTest(TestCase):
         for record in (original, self.costs.get(renamed["id"])):
             self.assertEqual(record["items"][1]["cost_source"], row["cost_source"])
             self.assertEqual(record["items"][1]["category"], "外包装")
-            include = scope_quote(record, Scope(ecoat=False, inner=False, freight=False), details=True)
-            exclude = scope_quote(record, Scope(ecoat=False, inner=False, outer=False, freight=False), details=True)
-            self.assertEqual(include["net_cost"], record["net_cost"])
             self.check("主板10外包装外购球座2.30改名后仍按外包装",
-                       record["net_cost"], exclude["net_cost"], manufacturing_cost(record))
+                       record["net_cost"], manufacturing_cost(record), record["minimum_tax_price"])
 
-    def test_quoted_options_match_independent_allocations(self):
-        def options(sheet, first, second):
-            for a, b in ((True, True), (True, False), (False, True), (False, False)):
-                scope = Scope(**{first: a, second: b})
-                yield scope_quote(sheet, scope, details=True)["net_cost"]
-
+    def test_estimated_delivery_costs_are_included_once(self):
         body = line("球头组件", "球销", "10")
         estimates = self.create("EX1", "ball", body, line("外包装", "外箱", "1.20", mode="estimate"),
                                 line("成品运费", "运费", "1.80", mode="estimate"))
         plan = self.refresh.confirm(self.refresh.preview()["token"], actor="核算")
         self.assertEqual(plan["estimates"], 2)
         self.assertEqual(self.costs.get(estimates["id"]), estimates)
-        self.check("无编码暂估外箱1.20运费1.80搭配10元球销", *options(estimates, "outer", "freight"))
+        self.check("无编码暂估外箱1.20运费1.80搭配10元球销",
+                   estimates["net_cost"], manufacturing_cost(estimates), estimates["minimum_tax_price"])
 
         shared = self.create("EX2", "ball", body, line("包装公共工费", "装箱工费", "1"))
-        self.check("共用包装工费1搭配10元球销", *options(shared, "inner", "outer"))
+        self.check("共用包装工费1搭配10元球销",
+                   shared["net_cost"], manufacturing_cost(shared), shared["minimum_tax_price"])
 
-    def test_weld_scope_and_carton_precision(self):
+    def test_whole_sheet_and_carton_precision(self):
         sheet = self.create("ARM", "arm", line("焊接组件", "加强板", "10"), line("焊接组件", "主板", "5"),
                             line("成品总装", "总装工费", "2"), line("球头组件", "球头", "5"))
-        weld = scope_quote(sheet, Scope("weld", False, False, False, False), details=True)
-        self.check("加强板10主板5总装2球头5的整件与焊接件及焊接最低含税",
-                   sheet["net_cost"], weld["net_cost"], weld["minimum_tax_price"])
+        self.check("加强板10主板5总装2球头5的整件最低含税", sheet["net_cost"], sheet["minimum_tax_price"])
         box = dict(category="外包装", name="纸箱", mode="package", product_code="0012", spec="40×30×20 cm",
                    unit_price="8", units_per_box="11", strap_rate="0")
         saved = self.create("ARM02", "arm", line("焊接组件", "主板", "80"), box)

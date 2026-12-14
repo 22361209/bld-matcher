@@ -19,7 +19,6 @@ from .line_categories import CategoryCatalog
 from .estimate_inputs import restored_inputs
 from .ports import CostingRepository, CostingUnitOfWorkFactory
 from .price_sources import PriceSources, validate_sources
-from .quote_scenarios import Scope, scope_quote
 from .repository import SQLiteCostingUnitOfWork
 from .weight_cost import copy_weight
 
@@ -113,7 +112,8 @@ class CostingService:
             for i in missing:
                 record["items"][i]["issues"].insert(0, message)
                 record["issues"].append(f"第 {i + 1} 项：{message}")
-            record.update(manufacturing_cost=None, minimum_tax_price=None, suggested_tax_price=None, status="draft")
+            record.update(manufacturing_cost=None, minimum_tax_price=None, status="draft",
+                          suggested_tax_price=record["suggested_tax_price_override"])
         else:
             editor_manufacturing(record)
         return record
@@ -148,7 +148,8 @@ class CostingService:
         except (CostingConflict, CostingValidationError) as exc:
             # Keep the draft editable so an invalid reference can be reselected.
             record = {**draft, "status": "draft", "issues": [exc.message], "net_cost": None,
-                      "manufacturing_cost": None, "minimum_tax_price": None, "suggested_tax_price": None}
+                      "manufacturing_cost": None, "minimum_tax_price": None,
+                      "suggested_tax_price": draft["suggested_tax_price_override"]}
             for row in record["items"]:
                 row.update(line_total=None, issues=[])
         else:
@@ -161,13 +162,18 @@ class CostingService:
         record["code"] = ""
         return record, original["code"]
 
+    @staticmethod
+    def _summaries(repo: CostingRepository, q: str, kind: str, status: str, sort: str) -> list[dict]:
+        # An older ready sheet may now lack a body. Filter the current status before paging.
+        rows = (displayed_cost(row) for row in repo.summaries(q=q, kind=kind, status="", sort=sort))
+        return [row for row in rows if not status or row["status"] == status]
+
     def list(self, q: str = "", kind: str = "", status: str = "", page: int = 1,
              page_size: int = 50, sort: str = "code", column_filters: Mapping[str, object] | None = None,
-             *, summary_only: bool = False, quote_scope: Scope | None = None,
+             *, summary_only: bool = False,
              facet_fields: Sequence[str] | None = None) -> dict:
         q = self._list_query(q, kind, status)
         selected = normalize_column_filters(column_filters)
-        full_records: list[dict] = []
         if sort not in {"updated", "code", "code_desc"}:
             raise CostingValidationError("排序条件无效。", "sort")
         try:
@@ -175,11 +181,10 @@ class CostingService:
         except (ValueError, TypeError) as exc:
             raise CostingValidationError("分页参数无效。", "page") from exc
         with self._uow(False) as uow:
-            catalog = uow.repository.category_catalog() if quote_scope and not summary_only else None
             matching = None
             summaries = []
-            if selected or summary_only or facet_fields is not None:
-                summaries = [displayed_cost(row) for row in uow.repository.summaries(q=q, kind=kind, status=status, sort=sort)]
+            if status or selected or summary_only or facet_fields is not None:
+                summaries = self._summaries(uow.repository, q, kind, status, sort)
                 matching = [row for row in summaries if matches_columns(row, selected)] if selected else summaries
             total = len(matching) if matching is not None else uow.repository.count(q=q, kind=kind, status=status)
             pages = max(1, (total + page_size - 1) // page_size)
@@ -189,19 +194,13 @@ class CostingService:
                 records = uow.repository.list(q=q, kind=kind, status=status, sort=sort, limit=page_size, offset=offset)
             else:
                 records = matching[offset:offset + page_size]
-                if not summary_only or quote_scope is not None:
-                    full_records = uow.repository.get_many([row["id"] for row in records])
-                    if not summary_only:
-                        records = full_records
+                if not summary_only:
+                    records = uow.repository.get_many([row["id"] for row in records])
         if not summary_only:
             records = [displayed_cost(record) for record in records]
         result = {"records": records, "total": total, "page": page, "page_size": page_size, "pages": pages}
         if facet_fields is not None:
             result["column_filter_options"] = column_filter_options(summaries, selected, facet_fields)
-        if quote_scope is not None:
-            group = (displayed_cost(sheet) for sheet in full_records) if summary_only else records
-            result["quotes"] = {sheet["code"]: scope_quote(sheet, quote_scope, details=not summary_only, catalog=catalog)
-                                for sheet in group}
         return result
 
     @staticmethod
@@ -216,7 +215,7 @@ class CostingService:
         q = self._list_query(q, kind, status)
         selected = normalize_column_filters(column_filters)
         with self._uow(False) as uow:
-            records = [displayed_cost(row) for row in uow.repository.summaries(q=q, kind=kind, status=status, sort="code")]
+            records = self._summaries(uow.repository, q, kind, status, "code")
         return column_filter_options(records, selected, fields)
 
     def get(self, record_id: str) -> dict:

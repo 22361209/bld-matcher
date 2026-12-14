@@ -1,6 +1,6 @@
 # 成本核算架构审计
 
-2026-12-14 · 改造前快照，问题和文件路径均为改造前记录。当前口径见[明细结构](costing-detail-model.md) · [兼容退出决策](../adr/0065-costing-history-retirement.md) · [门禁精简方案](../governance/costing-gates-proposal.md)
+2026-12-14 · 改造前快照，问题和文件路径均为改造前记录。供货试算已按 [ADR 0068](../adr/0068-costing-single-sheet.md) 移除。当前口径见[明细结构](costing-detail-model.md) · [兼容退出决策](../adr/0065-costing-history-retirement.md) · [门禁精简方案](../governance/costing-gates-proposal.md)
 
 **结论**　优先统一每行的用途、取价动作和校验顺序，保留精确算术、按依赖更新和事务保护。新架构取消在线解释旧账本的责任。上轮九个反例中，三条路径会随旧格式退出，六条在新单上仍有风险。现阶段不具备发布条件。
 
@@ -18,7 +18,7 @@
 
 | 检查点 | 当前路径及证据 | 处理方向 |
 |---|---|---|
-| 一行究竟属于什么 | [九种归属](../../app/modules/costing/line_categories.py#L9)中球头、衬套、成品总装都投影为同一个 assembly。[组合试算](../../app/modules/costing/quote_scenarios.py#L208)叠加用途确认，[制造价](../../app/modules/costing/cost_basis.py#L95)和[复制](../../app/modules/costing/web_handlers.py#L163)各自读取不同信息 | 保留九组差异，类别决定归属，价格来源独立保存，各口径采用同一份确认结果 |
+| 一行究竟属于什么 | [九种归属](../../app/modules/costing/line_categories.py#L9)中球头、衬套、成品总装都投影为同一个 assembly。原组合试算叠加用途确认，[制造价](../../app/modules/costing/cost_basis.py#L95)和[复制](../../app/modules/costing/web_handlers.py#L163)各自读取不同信息 | 保留九组差异，类别决定归属，价格来源独立保存，各口径采用同一份确认结果 |
 | 名称如何影响金额 | [浏览器](../../static/pages/costing_weight_lookup.js#L5)和[后端](../../app/modules/costing/material_price_match.py#L45)分别用词表识别费用和冲压件。[报价归类](../../app/modules/costing/quote_roles.py#L184)又拆解项目名 | 关键词服务于录入和待核对检查。改显示文字不得自动让已经确认的制造费变成交付费 |
 | 用户到底做了什么 | [取重](../../static/pages/costing_weight_lookup.js#L164)可能顺带填价，[旧价判断](../../app/modules/costing/price_sources.py#L163)只看最终来源和数字。按件选件已有显式动作 | 共用沿用、重新取价、仅取重、明确手填、主动更新等动作。服务端核对原行、版本、来源与新价 |
 | 预览和保存是否同意 | [预览](../../app/modules/costing/service.py#L75)与[保存](../../app/modules/costing/service.py#L227)均调用来源校验，[循环检查](../../app/modules/costing/price_sources.py#L236)却在预览返回之后 | 同一组完整输入和同一资料版本下，两者的可用金额及拒绝原因一致。草稿允许缺项，但不得展示受影响的确定售价 |

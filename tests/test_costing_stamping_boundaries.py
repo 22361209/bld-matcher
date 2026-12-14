@@ -7,7 +7,6 @@ from app.database import connect
 from app.modules.costing.category_service import CategoryService
 from app.modules.costing.domain import CostingValidationError, calculate_cost
 from app.modules.costing.material_price_match import MaterialMatches
-from app.modules.costing.quote_scenarios import Scope, scope_quote
 from app.modules.costing.service import CostingService
 from tests.node_test_helper import run_node_test
 
@@ -163,6 +162,5 @@ class StampingBoundaryTest(TestCase):
         self.assertEqual(costs.get(saved["id"]), saved)
         with self.assertRaises(CostingValidationError):
             costs.create({"code": "B", "items": rows}, actor="qa")
-        for outer, cost, price in ((True, "14", "19.25"), (False, "11", "15.13")):
-            quote = scope_quote(saved, Scope("finished", False, True, outer, False), details=True)
-            self.assertEqual((quote["net_cost"], quote["minimum_tax_price"]), (cost, price))
+        listed, = costs.list(q="A", summary_only=True)["records"]
+        self.assertEqual((listed["net_cost"], listed["minimum_tax_price"]), ("14", "19.25"))

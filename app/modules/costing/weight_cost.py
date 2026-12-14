@@ -15,7 +15,7 @@ WEIGHT_SOURCE_FIELDS = {"kind", "product_code", "name", "model", "spec", "source
 
 
 def scrap_amounts(rows, price, override):
-    """The whole sheet, manufacturing and each selected scope use the same saved weights."""
+    """Whole-sheet and manufacturing costs use the same saved weights."""
     weight = Fraction()
     complete = True
     for row in rows:
@@ -105,7 +105,7 @@ def _prepare_weight(row, values, raw, prior):
     existing = prior.get("weight_source")
     supplied = raw.get("weight_source", existing)
     saved = prior.get("scrap_expected", False)
-    if prior.get("mode") == "estimate" and prior.get("estimate_mode") == "weight" and row["mode"] == "weight":
+    if prior.get("mode") == "estimate" and prior.get("estimate_mode") == "weight":
         saved = prior.get("estimate_scrap_expected", saved)
     expected = raw.get("scrap_expected", saved)
     if not isinstance(expected, bool):
@@ -122,11 +122,16 @@ def _prepare_weight(row, values, raw, prior):
             values["weight"] = number(source["gross_weight"], "weight")
     if source is None:
         _retain_rate_source(row, raw, prior)
-        # A manual weight cannot cancel scrap review while retaining the same
-        # confirmed stamping. An explicit move to a fee drops the grade binding.
-        if (row["mode"] == "weight" and existing and not expected
-                and row.get("grade_source", {}).get("source_id") == existing["source_id"]):
-            raise CostingValidationError("冲压件取重依据已清除，请重新取重或确认手填重量并核对废料。", "scrap_expected")
+        # A saved manual weight has only the grade identity left. Check the
+        # locked row even if a stale editor also dropped its grade token.
+        bound = existing or (saved and (prior.get("estimate_weight") or prior.get("grade_source")))
+        parked = row.get("estimate_mode") == "weight"
+        review = row.get("estimate_scrap_expected") if parked else expected
+        if (bound and not review and (row["mode"] == "weight" or parked)
+                and row.get("product_code", "").casefold() == prior.get("product_code", "").casefold()
+                and not is_stamping_charge_excluded({**row, "mode": "weight"})):
+            field = "estimate_scrap_expected" if parked else "scrap_expected"
+            raise CostingValidationError("冲压件取重依据已清除，请重新取重或确认手填重量并核对废料。", field)
     expected = row["mode"] == "weight" and (bool(source) or expected)
     if expected and is_stamping_charge_excluded({**row, "weight_source": source}):
         if source:

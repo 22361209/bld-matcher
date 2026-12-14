@@ -1,14 +1,13 @@
 """Feed rendered editor state through the real JS serializer and back to the authenticated routes."""
 from __future__ import annotations
 
-from decimal import Decimal, ROUND_CEILING
 from html import unescape
-from itertools import product
 import json
 import re
 import subprocess
 from uuid import uuid4
 
+from app.modules.costing.line_categories import group_of
 from tests.web_app_test_base import PROJECT_ROOT, WebAppTestBase
 
 
@@ -76,17 +75,24 @@ class _EditorCase(WebAppTestBase):
         self.assertEqual(self.service.revisions(body["id"])[0]["before"]["items"], prior["items"])
         return reopened
 
-    def check_price(self, stage, indices, net, minimum, outer=False):
-        from app.modules.costing.quote_scenarios import Scope
+    def check_price(self, net, minimum, manufacturing, *, code=None, service=None):
+        from app.modules.costing.cost_basis import manufacturing_cost
 
-        scope = Scope(stage, False, False, outer, False)
-        detail = self.service.list(q=self.code, quote_scope=scope)["quotes"][self.code]
-        self.assertEqual(detail["problem"], "")
-        self.assertEqual([line["index"] for line in detail["included_lines"]], indices)
-        self.assertEqual((detail["net_cost"], detail["minimum_tax_price"]), (net, minimum))
-        summary = self.service.list(q=self.code, quote_scope=scope, summary_only=True)["quotes"][self.code]
-        self.assertEqual(summary["minimum_tax_price"], minimum)
-        self.assertNotIn("included_lines", summary)
+        code = code or self.code
+        service = service or self.service
+
+        def listed(summary_only):
+            records = service.list(q=code, summary_only=summary_only)["records"]
+            record, = [entry for entry in records if entry["code"] == code]
+            self.assertEqual((record["net_cost"], record["minimum_tax_price"]), (net, minimum))
+            return record
+
+        detail = listed(False)
+        summary = listed(True)
+        self.assertEqual(summary["status"], detail["status"])
+        self.assertNotIn("items", summary)
+        self.assertEqual(manufacturing_cost(detail), manufacturing)
+        return detail
 
 
 class EditorRoundTripTest(_EditorCase):
@@ -133,7 +139,7 @@ items.push({...blankCostItem(),name:"装箱费",amount:"2"}, {...blankCostItem()
         self.assertEqual((old["scrap_credit"], old["net_cost"]), ("2", "9.95"))
         candidate, = self.service.lookup_prices(self.code)
         self.assertEqual(candidate["unit_price"], "7.76")
-        self.check_price("finished", [1], "7.76", "10.67")
+        self.check_price("9.95", "13.69", "7.76")
         parent = self.service.create({"code": "ARM-" + self.code, "scrap_mode": "auto", "items": [
             {"name": "衬套", "category": "衬套组件", "mode": "unit", "quantity": "2", "product_code": self.code,
              "picked_price_fraction": candidate.get("unit_price_fraction"),
@@ -190,9 +196,7 @@ const pick=()=>applyCostPart(item, PART, {categoryGroup:choices.itemGroup(item),
         saved = self.save(url, self.editor(url, choose + "pick();"))
         self.assertEqual(saved["items"][1]["category"], "衬套组件")
         self.assertEqual(saved["items"][1]["cost_source"], part["cost_source"])
-        self.check_price("finished", [1, 2, 3, 4], "21", "28.88")
-        self.check_price("weld", [1], "10", "13.75")
-        self.check_price("without_bushing", [1, 4], "15", "20.63")
+        self.check_price("21", "28.88", "21")
 
     def test_copy_keeps_billed_weight_and_rejects_a_fee_linked_to_a_part(self):
         from app.modules.costing.domain import CostingValidationError
@@ -241,10 +245,7 @@ const pick=()=>applyCostPart(item, PART, {categoryGroup:choices.itemGroup(item),
         self.assertEqual(saved["net_cost"], "12.19")
         self.assertEqual(self.service.get(original["id"]), original)
 
-    def test_all_64_scopes_for_saved_builtin_and_renamed_custom_categories(self):
-        from app.modules.costing.quote_scenarios import Scope
-
-        # Expected membership is independent of the application's keyword matching and price helpers.
+    def test_full_cost_and_manufacturing_keep_builtin_and_renamed_category_groups(self):
         rows = [
             ("焊接组件", "主板", "10.07"), ("衬套组件", "衬套冲压焊接件", "2.31"),
             ("衬套组件", "电泳", "0.17"), ("球头组件", "球头", "4.13"),
@@ -253,8 +254,6 @@ const pick=()=>applyCostPart(item, PART, {categoryGroup:choices.itemGroup(item),
             ("外包装", "纸箱", "0.23"), ("成品运费", "发货", "0.48"),
             ("包装公共工费", "内外包装工费", "0.09"),
         ]
-        bases = {"finished": [1, 2, 3, 4, 5, 6], "weld": [1], "without_ball": [1, 2, 3, 6],
-                 "without_bushing": [1, 4, 5, 6]}
         for custom in (False, True):
             entries = {}
             if custom:
@@ -269,23 +268,10 @@ const pick=()=>applyCostPart(item, PART, {categoryGroup:choices.itemGroup(item),
                 self.admin.change("update", {**entry, "name": "新版" + entry["name"], "keywords": ""}, actor="qa")
             url = "/costs/" + original["id"]
             saved = self.save(url, self.editor(url, 'items[0].remark="保留成本";'))
-            for stage, flags in product(bases, product((False, True), repeat=4)):
-                with self.subTest(custom=custom, stage=stage, options=flags):
-                    indices = bases[stage] + [i for i, flag in enumerate(flags, start=7) if flag]
-                    if flags[1] or flags[2]:
-                        indices.append(11)
-                    lines = [(i, rows[i-1][1], Decimal(rows[i-1][2])) for i in indices]
-                    net = sum((line[2] for line in lines), Decimal(0))
-                    minimum = (net * Decimal("1.375")).quantize(Decimal("0.01"), rounding=ROUND_CEILING)
-                    scope = Scope(stage, *flags)
-                    detail = self.service.list(q=code, quote_scope=scope)["quotes"][code]
-                    self.assertEqual(detail["problem"], "")
-                    self.assertEqual([(r["index"], r["name"], Decimal(r["line_total"])) for r in detail["included_lines"]],
-                                     lines)
-                    self.assertEqual((Decimal(detail["net_cost"]), Decimal(detail["minimum_tax_price"])), (net, minimum))
-                    public = self.service.list(q=code, quote_scope=scope, summary_only=True)["quotes"][code]
-                    self.assertEqual(public["minimum_tax_price"], detail["minimum_tax_price"])
-                    self.assertNotIn("included_lines", public)
+            listed = self.check_price("18.96", "26.07", "18.05", code=code)
+            self.assertEqual([(group_of(row), row["name"], row["line_total"]) for row in listed["items"]], rows)
+            self.assertEqual([row.get("category_id", row["category"]) for row in saved["items"]],
+                             [entries[group]["id"] if custom else group for group, _, _ in rows])
             self.assertEqual(self.service.get(original["id"]), saved)
 
     def test_removed_quote_override_is_rejected_even_after_reselecting_the_same_category(self):
@@ -299,13 +285,13 @@ const pick=()=>applyCostPart(item, PART, {categoryGroup:choices.itemGroup(item),
         del body["items"][1]["quote_role"]
         saved = self.save(url, body)
         self.assertNotIn("quote_role", saved["items"][1])
-        self.check_price("finished", [1, 2], "12", "16.5")
+        self.check_price("13", "17.88", "12")
 
     def test_carton_reference_preserves_box_count_and_saves_its_code_and_specification(self):
         url = self.create({"name": "旧箱", "category": "外包装", "mode": "package", "units_per_box": "2",
                            "product_code": "BOX-A", "spec": "20×20×15", "unit_price": "4",
                            "length": "20", "width": "20", "height": "15", "strap_rate": "0"})
-        self.check_price("finished", [1, 2, 3], "13", "17.88", outer=True)
+        self.check_price("13", "17.88", "10")
         body = self.editor(url, """
 applyCostReference(items[1],{code:"BOX-B",category:"外包装",name:"30×20×10",unit_price:"6",
                              length:"30",width:"20",height:"10"},()=>true,false,choices);
@@ -321,7 +307,7 @@ applyCostReference(items[1],{code:"BOX-B",category:"外包装",name:"30×20×10"
         self.assertEqual((saved["product_code"], saved["spec"], saved["units_per_box"]), ("BOX-B", "30×20×10", "2"))
         self.assertIsNone(saved.get("quantity"))
         self.assertEqual(saved["line_total"], "3")
-        self.check_price("finished", [1, 2, 3], "14", "19.25", outer=True)
+        self.check_price("14", "19.25", "10")
 
     def test_disabled_standard_category_cannot_silently_discard_a_manual_selection(self):
         url = self.create({"name": "支架", "category": "成品总装", "amount": "2"})
@@ -337,7 +323,7 @@ items[1].amount="3";
 """)
             saved = self.save(url, valid)
             self.assertEqual(saved["items"][1]["category"], "成品总装")
-            self.check_price("weld", [1], "10", "13.75")
+            self.check_price("14", "19.25", "13")
         finally:
             self.admin.change("enable", original, actor="qa")
 
@@ -370,7 +356,7 @@ for (const item of items) {
         self.assertEqual([row["category"] for row in saved["items"]], ["内包装", "内包装", "外包装", group["name"]])
         self.assertEqual(saved["items"][-1]["category_id"], group["id"])
         self.assertEqual(saved["net_cost"], "9.2")
-        self.check_price("finished", [4], "2.3", "3.17")
+        self.check_price("9.2", "12.65", "2.3")
 
     def test_part_selection_preserves_custom_packaging_and_component_usage(self):
         packing, component = [
@@ -399,7 +385,9 @@ for (const item of items) {
         changed = self.save(url, self.editor(url, 'items[0].name="球座";'))
         self.assertEqual(changed["items"][0]["category"], "外包装")
         self.assertEqual(changed["items"][0]["cost_source"], saved["items"][0]["cost_source"])
-        self.assertEqual(changed["net_cost"], "2.3")
+        self.assertEqual(changed["status"], "draft")
+        self.assertIsNone(changed["minimum_tax_price"])
+        self.check_price("2.3", None, None)
 
     def test_new_preview_validates_the_same_category_identity_and_version_as_save(self):
         entry = self.admin.change("create", {"name": self.code, "group_key": "衬套组件"}, actor="qa")
@@ -444,7 +432,5 @@ items.push({...blankCostItem(),name:"焊接工费",amount:"2"});enter(3,"衬");
         saved = self.save(url, body)
         self.assertEqual(saved["items"][2]["category_id"], remote)
         self.assertEqual(saved["items"][3]["category"], "衬套组件")
-        self.check_price("without_bushing", [1, 2], "15", "20.63")
-        self.check_price("without_ball", [1, 3, 4], "15", "20.63")
-        self.check_price("weld", [1], "10", "13.75")
-        self.check_price("finished", [1, 2, 3, 4], "20", "27.5")
+        self.assertEqual([group_of(row) for row in saved["items"]], ["焊接组件", "球头组件", "衬套组件", "衬套组件"])
+        self.check_price("20", "27.5", "20")

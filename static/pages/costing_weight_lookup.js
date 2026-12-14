@@ -42,9 +42,13 @@ export function createWeightLookup({items, lookup, notify, categoryGroup = item 
   const stamps = new WeakMap();
   const remember = item => {
     const source = item.weight_source || item.grade_source || item.estimate_weight;
+    const code = codeKey(item.product_code);
+    const review = Boolean(item.scrap_expected || item.estimate_scrap_expected || item.weight_source || item.estimate_weight);
+    // A template can flag an unverified stamping before any material is chosen.
+    if (!source && review && !stamps.get(item)?.source) stamps.set(item, {code, review});
     if (source?.kind !== "stamping" || !source.source_id || !source.product_code) return;
     const {kind, source_id, product_code} = source;
-    stamps.set(item, {source: {kind, source_id, product_code}, code: codeKey(item.product_code),
+    stamps.set(item, {source: {kind, source_id, product_code}, code, review,
       action: item.grade_price_action, token: item.grade_choice || item.weight_choice,
       price: item.auto_grade_price ? item.unit_price : null});
   };
@@ -53,10 +57,17 @@ export function createWeightLookup({items, lookup, notify, categoryGroup = item 
     const saved = stamps.get(item);
     if (!saved || !isStampGroup(item)) return;
     const code = codeKey(item.product_code);
-    if (code ? code === codeKey(saved.source.product_code) : !saved.code) return saved;
+    if (code ? code === codeKey(saved.source?.product_code ?? saved.code) : !saved.code) return saved;
   };
-  const restoreRate = (item, saved) => {
-    if (!saved || item.grade_source || item.weight_source) return;
+  const restoreStamp = (item, saved) => {
+    if (!saved || item.weight_source) return;
+    // Returning to the same material retains its review obligation, never the
+    // detached weight or scrap quantity. Only a new lookup can verify those.
+    if (saved.review) {
+      if (item.mode === "weight") item.scrap_expected = true;
+      if (item.mode === "estimate" && item.estimate_mode === "weight") item.estimate_scrap_expected = true;
+    }
+    if (!saved.source || item.grade_source) return;
     item.grade_source = saved.source;
     if (saved.token) item.grade_choice = saved.token;
     else delete item.grade_choice;
@@ -68,7 +79,16 @@ export function createWeightLookup({items, lookup, notify, categoryGroup = item 
     }
   };
   const reclassify = item => {
-    if (item.mode === "estimate" && isCharge(item)) {
+    if (!isCharge(item)) {
+      // A new row can have its code and formula before it receives a category.
+      if (item.mode === "weight" || item.mode === "estimate" && item.estimate_mode === "weight") {
+        notify(item, restoreStamp(item, sameStamp(item)) ? "priceReset" : undefined);
+      }
+      return;
+    }
+    remember(item);
+    if (item.mode === "estimate") {
+      delete stamps.get(item)?.parked;
       clearAutomaticPrice(item);
       if (item.estimate_mode === "weight") {
         item.estimate_weight = null;
@@ -76,9 +96,7 @@ export function createWeightLookup({items, lookup, notify, categoryGroup = item 
       }
     }
     if (item.mode !== "weight") return;
-    // A new row can have its code and formula before it receives a category.
-    // Redraw the action even when there is no price or source to detach.
-    if (!isCharge(item) || (!confirmedStamp(item) && !item.auto_grade_price && !state(item))) return notify(item);
+    if (!confirmedStamp(item) && !item.auto_grade_price && !state(item)) return notify(item);
     states.delete(item);
     delete item.weight_source;
     item.weight_choice = null;
@@ -94,9 +112,9 @@ export function createWeightLookup({items, lookup, notify, categoryGroup = item 
   // Typing in the code cell detaches the old source before a candidate is confirmed.
   const checkpoint = (item) => {
     const prior = state(item);
-    const stamp = stamps.get(item);
+    const stamp = stamps.has(item) ? {...stamps.get(item)} : null;
     const keys = ["weight", "weight_source", "weight_choice", "scrap_expected", "unit_price", "auto_grade_price",
-      "grade_source", "grade_choice", "estimate_weight", "grade_price_action"];
+      "grade_source", "grade_choice", "estimate_weight", "estimate_scrap_expected", "grade_price_action"];
     const saved = Object.fromEntries(keys.filter(key => key in item).map(key => [key, item[key]]));
     return () => {
       if (stamp) stamps.set(item, stamp);
@@ -116,13 +134,13 @@ export function createWeightLookup({items, lookup, notify, categoryGroup = item 
         && saved.code === codeKey(item.product_code) && state(item)?.phase !== "loading") return false;
     const reset = !saved && (codeEdited || isCharge(item)) && clearAutomaticPrice(item);
     if (saved && !codeOf(item)) retainGrade(item);
-    const restored = restoreRate(item, saved);
+    const restored = restoreStamp(item, saved);
     if (item.mode === "estimate" && item.estimate_mode === "weight" && codeEdited) {
       // A partial keystroke is not a new weight selection. Only put back the
       // exact snapshot detached by typing, never one detached by manual input.
       const prior = stamps.get(item);
       if (!saved) {
-        if (prior && item.estimate_weight?.source_id === prior.source.source_id) prior.parked = item.estimate_weight;
+        if (prior?.source && item.estimate_weight?.source_id === prior.source.source_id) prior.parked = item.estimate_weight;
         item.estimate_weight = null;
       } else if (saved.parked && codeKey(item.product_code) === codeKey(saved.parked.product_code)
           && String(item.weight).trim() === String(saved.parked.gross_weight).trim()) {
@@ -186,6 +204,7 @@ export function createWeightLookup({items, lookup, notify, categoryGroup = item 
   };
   const clearMode = (item) => {
     states.delete(item);
+    if (!stamps.get(item)?.source) remember(item);
     if (item.mode === "estimate") retainGrade(item);
     else {
       delete item.grade_price_action;

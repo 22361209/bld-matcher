@@ -31,8 +31,7 @@ class CostCategoryIdentityTest(WebAppTestBase):
         return tuple(json.loads(unescape(re.findall(fr'data-{key}="([^"]+)"', page)[0]))
                      for key in ("record", "references"))
 
-    def test_reused_name_selects_new_identity_after_reload_and_changes_actual_quote(self):
-        from app.modules.costing.quote_scenarios import Scope
+    def test_reused_name_selects_new_identity_after_reload_and_preserves_full_price(self):
 
         entry = self.category("支架工费", "衬套组件")
         saved = self.service.create({"code": self.code, "items": [
@@ -55,10 +54,9 @@ class CostCategoryIdentityTest(WebAppTestBase):
                          (replacement["id"], "焊接组件", "支架工费"))
         self.assertEqual(refs["category_keys"]["支架工费"], replacement["id"])
         self.assertEqual(refs["category_versions"][replacement["id"]], replacement["version"])
-        quote = self.service.list(q=self.code, quote_scope=Scope("without_bushing", False, False, False, False))
-        price = quote["quotes"][self.code]
-        self.assertEqual((price["net_cost"], price["minimum_tax_price"]), ("13", "17.88"))
-        self.assertEqual([item["index"] for item in price["included_lines"]], [1, 2])
+        price, = self.service.list(q=self.code)["records"]
+        self.assertEqual((price["net_cost"], price["minimum_tax_price"]), ("15", "20.63"))
+        self.assertEqual(price["items"][1]["category_group"], "焊接组件")
         self.assertEqual(self.service.revisions(saved["id"])[0]["before"]["items"][1]["category_id"], entry["id"])
         self.assertNotIn("category_key", row)
         self.assertNotIn("category_version", row)

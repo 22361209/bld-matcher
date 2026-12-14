@@ -85,6 +85,35 @@ class CostingDetailMigrationTest(TestCase):
         self.assertEqual(self.service.revisions(old["id"])[-1]["after"], old)
         self.assertEqual(len(CostingTransferService(self.path).export_snapshot()["revisions"]), 8)
 
+    def test_freight_only_current_and_historical_prices_stay_separate_after_transfer(self):
+        freight = [{"category": "成品运费", "name": "运费", "amount": "5"}]
+        with self.db:
+            approved = old_sheet(self.db, "LEGACY", "80", items=freight)
+            ordinary = old_sheet(self.db, "OLD", None, items=freight)
+        self.assertEqual((approved["minimum_tax_price"], ordinary["minimum_tax_price"]), ("110", "6.88"))
+        run_migrations(self.db)
+        transfer = CostingTransferService(self.path)
+        snapshot = transfer.export_snapshot()
+        target = self.root / "target.sqlite3"
+        with closing(sqlite3.connect(target)) as db:
+            install_current_schema(db)
+            db.commit()
+        receiving = CostingTransferService(target)
+        for row in receiving.preview(snapshot)["totals"]:
+            self.assertIsNone(row["minimum_tax_price"])
+        receiving.apply(snapshot, actor="验收", expected_digest=snapshot["digest"])
+        self.assertEqual(receiving.export_snapshot(), snapshot)
+        for service in (self.service, CostingService(target)):
+            self.assertEqual(service.list(status="ready")["total"], 0)
+            self.assertEqual(service.list(status="draft", page_size=1)["total"], 2)
+            self.assertEqual(service.list(column_filters={"minimum_price": ["6.88"]})["total"], 0)
+            self.assertEqual(service.filter_options(status="ready")["minimum_price"], [])
+            for raw in (approved, ordinary):
+                self.assertEqual(service.revisions(raw["id"])[-1]["after"], raw)
+                for row in (service.get(raw["id"]), service.list(q=raw["code"], summary_only=True)["records"][0]):
+                    self.assertEqual((row["status"], row["minimum_tax_price"], row["suggested_tax_price"]),
+                                     ("draft", None, None))
+
     def test_matching_devices_keep_component_proof_and_exact_price_without_a_live_price_catalog(self):
         with self.db:
             child = old_sheet(self.db, "BALL", "2", kind="ball", items=[

@@ -1,7 +1,6 @@
 """Shared HTTP workflows; route adapters supply their own authentication boundary."""
 from __future__ import annotations
 
-from dataclasses import asdict
 from urllib.parse import urlencode
 
 from flask import flash, jsonify, redirect, render_template, request, url_for
@@ -18,7 +17,6 @@ from .grid import (
     COLUMN_FILTER_FIELDS, FULL_LIST_RECORD_FIELDS, PRICE_LIST_COLUMNS, PRICE_LIST_RECORD_FIELDS, normalize_column_filters,
 )
 from .line_categories import group_of
-from .quote_scenarios import OPTIONS, Scope
 from .web_support import costing_endpoint, service, weights
 
 
@@ -80,7 +78,7 @@ def _canonical_list_url(full_list):
     if "kind" not in request.args and "status" not in request.args:
         return None
     visible_columns = COLUMN_FILTER_FIELDS if full_list else PRICE_LIST_COLUMNS
-    allowed = {"q", "sort", "page", "kind", "status", "stage", *OPTIONS, *(f"cf_{key}" for key in visible_columns)}
+    allowed = {"q", "sort", "page", "kind", "status", *(f"cf_{key}" for key in visible_columns)}
     args = {key: request.args.getlist(key) for key in allowed if key in request.args}
     for key, valid, visible in (("kind", COST_KIND_LABELS, True), ("status", ("draft", "ready"), full_list)):
         legacy = args.pop(key, [""])[0]
@@ -99,8 +97,6 @@ def index():
     canonical = _canonical_list_url(full_list) if not json_response else None
     if canonical:
         return redirect(canonical)
-    quote_query = {key: request.args.getlist(key) for key in ("stage", *OPTIONS) if key in request.args}
-    scope = Scope.from_query(quote_query)
     visible_columns = COLUMN_FILTER_FIELDS if full_list else PRICE_LIST_COLUMNS
     filters = {key: request.args.get(key, "") for key in ("q", "kind", "status")}
     filters["sort"] = request.args.get("sort", "code")
@@ -117,7 +113,6 @@ def index():
         raise CostingValidationError("页码必须是整数。", "page") from exc
     result = service().list(q=filters["q"], kind=filters["kind"], status=filters["status"],
                             sort=filters["sort"], page=page, column_filters=column_filters, summary_only=not details,
-                            quote_scope=scope if not json_response or quote_query else None,
                             facet_fields=None if json_response else visible_columns)
     if not details:
         allowed = FULL_LIST_RECORD_FIELDS if full_list else PRICE_LIST_RECORD_FIELDS
@@ -126,8 +121,7 @@ def index():
         return jsonify(ok=True, result=result)
     options = result.pop("column_filter_options")
     return render_template("costing_list.html", result=result, filters=filters, column_filters=column_filters,
-                           column_filter_options=options, selection=asdict(scope),
-                           quote_query={key: values[0] for key, values in quote_query.items()},
+                           column_filter_options=options,
                            column_filter_query={f"cf_{field}": list(values) for field, values in column_filters.items()})
 
 

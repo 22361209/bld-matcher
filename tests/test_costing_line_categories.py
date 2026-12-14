@@ -82,15 +82,14 @@ class CostingCategoriesWebTest(WebAppTestBase):
             self.assertEqual(self.post(url, items, version=1).status_code, 422)
         self.assertEqual(self.service.get(record["id"]), record)
 
-    def test_combination_price_uses_fixed_categories_on_the_cost_list(self):
+    def test_whole_price_uses_fixed_categories_on_the_cost_list(self):
         lines = [{"category": term, "name": name, "amount": value} for term, name, value in (
             ("焊", "主板", "12"), ("衬", "大衬套", "3"), ("球", "球销", "5"),
         )]
         self.assertEqual(self.post("/costs/new", lines).status_code, 201)
-        for stage, price in (("without_ball", "20.6300"), ("without_bushing", "23.3800")):
-            page = self.client.get("/costs", query_string={"q": self.code, "stage": stage}).get_data(as_text=True)
-            self.assertIn(f'<option value="{stage}" selected>', page)
-            self.assertIn(f"{self.code} 组合含税价 {price}", page)
+        page = self.client.get("/costs", query_string={"q": self.code}).get_data(as_text=True)
+        self.assertIn("27.5000", page)
+        self.assertEqual(self.service.list(q=self.code)["records"][0]["net_cost"], "20")
 
     def test_reorder_and_reclassification_preserve_line_identity_and_amounts(self):
         first = {"category": "焊接组件", "name": "主板", "amount": "12.345678"}
@@ -157,7 +156,6 @@ class ComponentOwnershipTest(WebAppTestBase):
                              ["衬套组件", "焊接组件", "本体表面处理", "球头组件", "外包装"])
 
     def test_standalone_component_costs_do_not_need_an_extra_body_coating(self):
-        from app.modules.costing.quote_scenarios import Scope, scope_quote
 
         for kind, own in (("bushing", "衬套组件"), ("ball", "球头组件")):
             rows = [{"name": term, "category": own, "amount": "2"}
@@ -165,19 +163,11 @@ class ComponentOwnershipTest(WebAppTestBase):
             rows.extend({"name": term, "category": term, "amount": "2"} for term in ("内袋", "纸箱", "成品运费"))
             record = self.service.create({"code": self.code + kind, "kind": kind, "items": rows}, actor="test")
             self.assertEqual([row["category"] for row in record["items"]], [own] * 5 + ["内包装", "外包装", "成品运费"])
-            for ecoat in (False, True):
-                quote = scope_quote(record, Scope(ecoat=ecoat), details=True)
-                self.assertEqual(quote["net_cost"], "16")
-                self.assertEqual(quote["problem"], "")
-                self.assertNotIn("本体表面处理", quote["label"])
-                quote = scope_quote(record, Scope("finished", ecoat, False, False, False), details=True)
-                self.assertEqual(quote["net_cost"], "10")
-            for stage in ("weld", "without_ball", "without_bushing"):
-                self.assertIn("不适用", scope_quote(record, Scope(stage), details=True)["problem"])
+            self.assertEqual((record["net_cost"], record["minimum_tax_price"]), ("16", "22"))
+            self.assertEqual(self.service.lookup_prices(record["code"])[0]["unit_price"], "10")
 
     def test_custom_group_survives_prices_copy_rename_deactivation_and_deletion_checks(self):
         from app.modules.costing.domain import CostingConflict, CostingValidationError
-        from app.modules.costing.quote_scenarios import Scope
 
         entry = self.directory.change("create", {"name": "胶芯支架", "keywords": "支架组、支撑座",
                                                   "group_key": "衬套组件"}, actor="test")
@@ -197,11 +187,8 @@ class ComponentOwnershipTest(WebAppTestBase):
         for page in (url, "/costs/new?copy=" + old["id"]):
             self.assertEqual([row["category"] for row in self.page_data(page, "record")["items"][2:6]],
                              ["衬套铁支架"] * 4)
-        for stage, expected in (("without_bushing", "17"), ("without_ball", "26"), ("weld", "10"), ("finished", "31")):
-            quote = self.service.list(q=self.code, quote_scope=Scope(stage, False, False, False, False))["quotes"][self.code]
-            self.assertEqual(quote["net_cost"], expected)
-            if stage in ("finished", "without_ball"):
-                self.assertIn("衬套铁支架", {row["role_label"] for row in quote["included_lines"]})
+        listed = self.service.list(q=self.code, summary_only=True)["records"][0]
+        self.assertEqual((listed["net_cost"], listed["minimum_tax_price"]), ("33", "45.38"))
         disabled = self.directory.change("disable", {"id": entry["id"], "version": updated["version"]}, actor="test")
         self.assertNotIn("衬套铁支架", self.page_data(url, "references")["category_aliases"])
         items = self.page_data(url, "record")["items"]

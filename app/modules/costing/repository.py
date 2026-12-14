@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .category_repository import CategoryRepository
-from .domain import CostingConflict
+from .domain import CostingConflict, has_body
 from .transfer_codec import check_revision_size
 from .line_categories import CategoryCatalog
 from .schema import COSTING_TABLES, install_current_schema
@@ -131,12 +131,16 @@ class SQLiteCostingRepository:
         """Read list values only; large detail and import snapshots stay out of filter scans."""
         clause, parameters = _filters(q, kind, status)
         expressions = [*SUMMARY_COLUMNS, *(f"json_extract(payload_json, '$.{field}')" for field in SUMMARY_FIELDS)]
+        # Project only the two inputs to has_body, including the stable group of renamed categories.
+        expressions.append("""(SELECT json_group_array(json_object(
+            'category', COALESCE(json_extract(value, '$.category_group'), json_extract(value, '$.category')),
+            'mode', json_extract(value, '$.mode'))) FROM json_each(payload_json, '$.items'))""")
         rows = self.connection.execute(
             "SELECT " + ", ".join(expressions) + " FROM costing_records" + clause + " ORDER BY " + LIST_ORDER[sort],
             parameters,
-        ).fetchall()
+        )
         fields = (*SUMMARY_COLUMNS, *SUMMARY_FIELDS)
-        return [dict(zip(fields, row, strict=True)) for row in rows]
+        return [dict(zip(fields, row[:-1], strict=True), _has_body=has_body(json.loads(row[-1]))) for row in rows]
 
     def get_many(self, record_ids: list[str]) -> list[dict]:
         if not record_ids:

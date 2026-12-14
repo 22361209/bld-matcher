@@ -32,7 +32,7 @@ class CategoryManagementWebTest(WebAppTestBase):
         )
         editor.post("/login", data={"username": "cost-editor", "password": "test-editor-password"})
         rules = editor.get("/costs/rules").get_data(as_text=True)
-        self.assertIn("成本类别与组合报价", rules)
+        self.assertIn("成本类别与归属", rules)
         self.assertNotIn("成本类别管理", rules)
         self.assertEqual(editor.get(PAGE, headers=JSON).status_code, 403)
         self.assertEqual(editor.post(PAGE, data={"action": "disable"}, headers=JSON).status_code, 403)

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Mapping
 from decimal import Decimal, InvalidOperation, ROUND_CEILING
 from fractions import Fraction
 
@@ -10,12 +10,13 @@ from app.modules.exact_money import fraction, quantize
 from .cost_basis import parse_source
 from .estimate_inputs import park_inputs
 from .historical_categories import convert_to_bushing
-from .line_categories import CATEGORY_ROLES, CATEGORY_SHORTCUTS, CategoryCatalog, apply_categories, compact
+from .line_categories import CATEGORY_ROLES, CATEGORY_SHORTCUTS, CategoryCatalog, apply_categories, compact, role_of
 from .values import CostingConflict as CostingConflict
 from .values import FIELD_LABELS, MAX_VALUE, CostingValidationError, decimal_text, number, read_amount, set_amount, text
 from .weight_cost import prepare_scrap
 from .quote_roles import validate_line
 
+MISSING_BODY_ISSUE = "请添加产品本体制造明细"
 NEGATIVE_NET_ISSUE = "废料抵减额超过明细合计，请核对"
 MAX_ITEMS = 500
 MAX_REFERENCE_BYTES = 8 * 1024 * 1024
@@ -41,7 +42,11 @@ class CostingNotFound(LookupError):
         self.code = "costing.not_found"
 
 
-def with_pricing(record: Mapping[str, object]) -> dict:
+def has_body(items: list[dict]) -> bool:
+    return any(role_of(row) in {"weld", "assembly"} and row.get("mode") != "adjustment" for row in items)
+
+
+def with_pricing(record: Mapping[str, object], *, eligible: bool = True) -> dict:
     """Derive sale prices for saved and projected records without changing their metadata."""
     if not isinstance(record, Mapping):
         raise CostingValidationError("成本单格式无效。")
@@ -56,7 +61,7 @@ def with_pricing(record: Mapping[str, object]) -> dict:
             raise CostingValidationError("抵减后成本格式无效。", "net_cost") from exc
         if abs(net) > 2_000_000_000_000:
             raise CostingValidationError("抵减后成本超出允许范围。", "net_cost")
-        if net >= 0:
+        if eligible and net >= 0:
             minimum = quantize(net * Fraction(11, 8), 2, rounding=ROUND_CEILING)
     suggested = override if override is not None else minimum
     return {
@@ -68,8 +73,15 @@ def with_pricing(record: Mapping[str, object]) -> dict:
 
 
 def displayed_cost(record: Mapping[str, object]) -> dict:
-    """Keep the explicit null from early v8 storage out of live forms and JSON."""
-    result = with_pricing(record)
+    """Apply the current pricing rule to both full sheets and compact list projections."""
+    items = record.get("items")
+    body = has_body(items) if isinstance(items, list) else record.get("_has_body") is True
+    result = with_pricing(record, eligible=body)
+    result.pop("_has_body", None)
+    if not body:
+        result["status"] = "draft"
+        if result.get("items") and MISSING_BODY_ISSUE not in result["issues"]:
+            result["issues"] = [*result["issues"], MISSING_BODY_ISSUE]
     if result.pop("approved_cost", None) is not None:
         raise CostingConflict("请先完成成本明细升级。")
     return result
@@ -147,10 +159,6 @@ def _total(row: dict, values: dict[str, Decimal | None], issues: list[str]) -> F
     if abs(result) > MAX_VALUE:
         raise CostingValidationError("计算金额超出允许范围。", "items")
     return result
-
-
-def scope_subtotal(items: Iterable[dict]) -> Fraction:
-    return sum((read_amount(item, "line_total") for item in items), Fraction())
 
 
 def _item_inputs(raw: object, index: int, previous_items: dict) -> tuple[dict, dict[str, Decimal | None]]:
@@ -241,7 +249,7 @@ def _review_notes(item: dict) -> list[str]:
 def calculate_cost(data: Mapping[str, object], *, previous: dict | None = None,
                    catalog: CategoryCatalog | None = None, preview: bool = False,
                    resolve_sources: Callable[[dict], None] | None = None) -> dict:
-    """Calculate each scope from normalized inputs and the saved source snapshots."""
+    """Calculate the whole sheet from normalized inputs and the saved source snapshots."""
     if not isinstance(data, Mapping):
         raise CostingValidationError("成本单格式无效。")
     if data.get("approved_cost") is not None:
@@ -313,4 +321,4 @@ def calculate_cost(data: Mapping[str, object], *, previous: dict | None = None,
     )
     set_amount(result, "scrap_credit", credit)
     set_amount(result, "net_cost", net)
-    return with_pricing(result)
+    return displayed_cost(result)

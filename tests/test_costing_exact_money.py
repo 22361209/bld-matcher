@@ -9,7 +9,6 @@ from app.database import connect
 from app.modules.costing.cost_basis import manufacturing_fraction
 from app.modules.costing.cost_refresh import CostRefreshService
 from app.modules.costing.domain import CostingConflict, CostingValidationError, calculate_cost
-from app.modules.costing.quote_scenarios import Scope, scope_quote
 from app.modules.costing.service import CostingService
 from app.modules.costing.transfer_service import CostingTransferService
 from app.modules.costing.values import read_amount
@@ -46,7 +45,7 @@ class ExactMoneyTest(TestCase):
                 with self.assertRaises(ValueError):
                     fraction(invalid)
 
-    def test_carton_and_scrap_cancel_exactly_for_both_credit_modes_and_reduced_scope(self):
+    def test_carton_and_scrap_cancel_exactly_for_both_credit_modes(self):
         source = dict(kind="stamping", product_code="A", name="钢板", model="K", spec="", source_id="a",
                       gross_weight="2.5", pieces="1", net_weight="1", scrap_weight="1.5")
         for fixed_amount, expected in (("9.999999999999999999", "12"), ("10", "12"),
@@ -63,10 +62,11 @@ class ExactMoneyTest(TestCase):
                         context.prec = 3
                         full = calculate_cost(data)
                         more = calculate_cost({**data, "items": [*items, fixed("1", "成品运费")]})
-                        scope = scope_quote(more, Scope(ecoat=False, inner=False, freight=False), details=True)
                     self.assertEqual(full["scrap_credit"], "2")
                     self.assertEqual(read_amount(full, "net_cost"), Fraction(fixed_amount) + Fraction(8, 11) - 2)
-                    self.assertEqual((full["minimum_tax_price"], scope["minimum_tax_price"]), (expected, expected))
+                    self.assertEqual(full["minimum_tax_price"], expected)
+                    self.assertEqual(more["minimum_tax_price"], "13.38")
+                    self.assertEqual(manufacturing_fraction(more), Fraction(fixed_amount) - 2)
 
     def test_gross_weight_and_scrap_start_from_exact_steel_dimensions(self):
         material = costing_material(dict(sync_id="a", code="A", part="钢板", model="K", spec_text="2×300×1000",
@@ -82,16 +82,6 @@ class ExactMoneyTest(TestCase):
         for bad in ("471/0", "1/2", "942/2200", "1" * 4001 + "/2", True):
             with self.assertRaises(CostingValidationError):
                 calculate_cost(dict(code="K", items=[dict(row, weight_source=dict(source, gross_fraction=bad))]))
-
-    def test_component_caption_never_promises_unlisted_packaging(self):
-        for kind, group in (("ball", "球头组件"), ("bushing", "衬套组件")):
-            sheet = calculate_cost(dict(code="K", kind=kind, items=[fixed("10", group), fixed("1", "包装公共工费")]))
-            for inner, outer in ((True, False), (False, True), (True, True), (False, False)):
-                scope = Scope(inner=inner, outer=outer)
-                for details in (True, False):
-                    quote = scope_quote(sheet, scope, details=details)
-                    self.assertEqual(quote["label"], "整件 · " + ("含" if inner or outer else "不含") + "包装公共工费")
-                    self.assertEqual(quote["minimum_tax_price"], "15.13" if inner or outer else "13.75")
 
 
 class ReferencePrecisionTest(TestCase):

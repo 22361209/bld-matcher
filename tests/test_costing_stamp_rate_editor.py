@@ -45,6 +45,54 @@ if (await weights.settle()) throw Error("unresolved stamp");
 """.replace("OPTION", json.dumps(option)).replace("MODEL", json.dumps(self.code)).replace("CATEGORY", json.dumps(category)) + after)
 
 
+class StampReviewTest(_StampEditorCase):
+    def test_manual_stamp_review_survives_category_and_formula_round_trips(self):
+        draft = self.pick()
+        draft["items"].append({**draft["items"][0], "name": "副板"})
+        lookup = """
+import {createWeightLookup} from "./static/pages/costing_weight_lookup.js";
+import {setManualUnitPrice} from "./static/pages/costing_line_pricing.js";
+import {changeCostMode} from "./static/pages/costing_part_picker.js";
+const item=items[0];
+const weights=createWeightLookup({items, categoryGroup:choices.itemGroup, notify(){},
+  lookup:async()=>({available:true,candidates:[]})});
+"""
+        category = 'enter(0,"本体表面处理");weights.reclassify(item);enter(0,"焊接组件");weights.reclassify(item);'
+        formula = """
+changeCostMode(item,"fixed");weights.clearMode(item);
+changeCostMode(item,"weight");weights.changed(item,false);await weights.resolve(item);
+"""
+        manual = 'item.weight="4";weights.manual(item);setManualUnitPrice(item,"6");'
+        for name, change in (("category", category), ("formula", formula)):
+            with self.subTest(change=name):
+                first = self.post("/costs/new", {**draft, "code": self.code + name}, 201)["record"]
+                url = "/costs/" + first["id"]
+                for visit in (1, 2):
+                    body = self.editor(url, lookup + change + manual)
+                    body["remark"] = f"复核 {visit}"
+                    self.assertTrue(body["items"][0]["scrap_expected"])
+                    self.assertIsNone(body["items"][0]["weight_choice"])
+                    saved = self.save(url, body)
+                    row, other = saved["items"]
+                    self.assertIsNone(row["weight_source"])
+                    self.assertEqual(row["grade_source"]["source_id"], first["items"][0]["weight_source"]["source_id"])
+                    self.assertEqual(other, first["items"][1])
+                    self.assertTrue(row["scrap_expected"])
+                    self.assertFalse(saved["scrap_complete"])
+                    self.assertEqual((saved["status"], saved["scrap_credit"], saved["net_cost"], saved["minimum_tax_price"]),
+                                     ("draft", "0", "47.55", "65.39"))
+                # Even a stale editor dropping both the flag and rate token cannot
+                # turn the other row's known scrap into a whole-sheet deduction.
+                park = 'changeCostMode(item,"estimate");weights.clearMode(item);item.amount="8";'
+                for field, action in (("scrap_expected", ""), ("estimate_scrap_expected", park + category)):
+                    stale = self.editor(url, lookup + action)
+                    self.assertTrue(stale["items"][0][field])
+                    stale["items"][0].update({field: False, "grade_choice": None})
+                    for route in ("/costs/preview", url):
+                        self.assertEqual(self.post(route, stale, 422)["field"], field)
+                self.assertEqual(self.service.get(first["id"]), saved)
+
+
 class SavedStampCategoryTest(_StampEditorCase):
     def test_disabled_renamed_group_keeps_stamp_identity_and_scrap(self):
         body = self.pick()

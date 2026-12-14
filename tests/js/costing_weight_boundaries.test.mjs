@@ -149,6 +149,56 @@ test("moving a material to freight detaches the weight without editing a separat
   lookup.reclassify(material);
   assert.equal(lookup.canLookup(material), true);
   assert.equal(material.weight_source, undefined);
+  assert.equal(material.scrap_expected, true);
+  assert.equal(material.grade_source.source_id, part.source_id);
+});
+
+test("only the confirmed row retains scrap review after returning from a charge, even while estimated", () => {
+  for (const phase of ["active", "estimate", "retyping"]) {
+    const material = sheet("焊接组件", "主板");
+    const manual = sheet("焊接组件", "主板");
+    const items = [material, manual];
+    const weights = createWeightLookup({items, notify() {}});
+    weights.choose(material, {...part, unit_price: "5"});
+    for (const item of items) {
+      if (phase !== "active") {
+        changeCostMode(item, "estimate");
+        weights.clearMode(item);
+        item.amount = "8";
+      }
+      if (phase === "retyping") {
+        item.product_code = "";
+        weights.changed(item);
+      }
+      item.category = "本体表面处理";
+      weights.reclassify(item);
+      assert.ok(!item.scrap_expected && !item.estimate_scrap_expected && !item.grade_source);
+      item.category = "焊接组件";
+      weights.reclassify(item);
+      if (phase === "retyping") {
+        item.product_code = part.product_code;
+        weights.changed(item);
+      }
+      if (phase !== "active") {
+        const [row] = editableCostPayload({items: [item]}).items;
+        assert.ok(!row.scrap_expected);
+        assert.equal(row.estimate_scrap_expected, item === material);
+        assert.equal(row.amount, "8");
+        changeCostMode(item, "weight");
+      }
+      assert.ok(!item.weight_source && !item.weight_choice);
+      item.weight = "2"; // Even an identical manual weight isn't a scrap measurement.
+      weights.manual(item);
+      setManualUnitPrice(item, "6");
+    }
+    const [stamp, fee] = editableCostPayload({items}).items;
+    assert.equal(stamp.grade_choice, part.token);
+    assert.equal(stamp.weight_choice, null);
+    assert.equal(stamp.scrap_expected, true);
+    assert.equal(stamp.unit_price, "6");
+    assert.ok(!fee.grade_choice && !fee.scrap_expected);
+    assert.equal(fee.weight_choice, null);
+  }
 });
 
 test("trial mode accepts a manual weight without lookup controls or a pending request", async () => {
@@ -165,6 +215,28 @@ test("trial mode accepts a manual weight without lookup controls or a pending re
   weights.manual(item);
   assert.equal(item.weight, "0.55");
   assert.equal(weights.unresolved(), undefined);
+});
+
+test("a newly inserted template can keep a pending scrap check without inventing a source", () => {
+  const items = [];
+  const weights = createWeightLookup({items, notify() {}, available: false});
+  for (const change of ["category", "mode"]) {
+    const item = {...sheet("焊接组件", "主板"), scrap_expected: true};
+    items.push(item);
+    if (change === "category") {
+      item.category = "成品运费";
+      weights.reclassify(item);
+      item.category = "焊接组件";
+      weights.reclassify(item);
+    } else {
+      changeCostMode(item, "fixed");
+      weights.clearMode(item);
+      changeCostMode(item, "weight");
+      weights.changed(item, false);
+    }
+    assert.equal(item.scrap_expected, true);
+    assert.ok(!item.weight_source && !item.grade_source && !item.weight_choice && !item.grade_choice);
+  }
 });
 
 test("a category entered last exposes the lookup without starting it or overwriting a manual row", async () => {
