@@ -2,6 +2,7 @@
 from copy import deepcopy
 import json
 
+from tests.costing_examples import check_sample
 from tests.test_costing_editor_roundtrip import _EditorCase
 
 
@@ -234,6 +235,65 @@ class PartPriceGuardTest(_EditorCase):
         self.assertEqual((latest["net_cost"], latest["items"][0]["product_code"]), ("10", code + "-R"))
         self.assertEqual(latest["items"][0]["source_info"]["component_price"], {"version": 2})
         self.assertEqual(self.service.get(original["id"]), original)
+
+    def test_copy_unpriced_estimates_after_component_rename_or_tube_deactivation(self):
+        from app.modules.costing.cost_refresh import CostRefreshService
+        from app.modules.costing.transfer_service import CostingTransferService
+        from app.modules.tubes.repository import TubeUnitOfWork
+        from app.modules.tubes.service import TubeService
+
+        ball_code, tube_code = self.code + "-BALL", self.code + "-TUBE"
+        child = self.service.create({"kind": "ball", "code": ball_code, "items": []}, actor="核算")
+        tubes = TubeService(lambda: TubeUnitOfWork(self.service.db_path))
+        tube = tubes.save({"code": tube_code, "tube_type": "普通管", "spec_text": "Φ25×2×12",
+                           "weight_mode": "manual", "weight_kg": ".2"}, actor="采购")
+        totals = []
+        for code in (ball_code, tube_code):
+            with self.subTest(code=code):
+                initial = self.readonly_pick(code, actions='changeCostMode(item,"estimate");item.amount="7";')
+                original = self.post(NEW, initial, 201)["record"]
+                source = original["items"][0]["cost_source"]
+                self.assertIsNone(original["items"][0]["unit_price"])
+                if code == ball_code:
+                    self.service.update(child["id"], {"code": code + "-R", "items": [
+                        {"category": "球头组件", "name": "球座", "amount": "2"},
+                    ]}, expected_version=1, actor="核算")
+                else:
+                    tubes.save({**tubes.get_item(tube), "active": 0}, actor="采购")
+                body = self.editor(NEW + "?copy=" + original["id"])
+                body["code"] = original["code"] + "-COPY"
+                self.assertEqual(self.post(PREVIEW, body)["record"]["net_cost"], "7")
+                for invalid in ("stale", "price", "unbound"):
+                    request = deepcopy(body)
+                    item = request["items"][0]
+                    if invalid == "stale":
+                        item["copy_price_from"]["version"] += 1
+                    elif invalid == "price":
+                        item["unit_price"] = "0"
+                    else:
+                        item.pop("copy_price_from")
+                    self.post(PREVIEW, request, 409)
+                    self.post(NEW, request, 409)
+                saved = self.post(NEW, body, 201)["record"]
+                opened = self.service.get(saved["id"])
+                row, = opened["items"]
+                totals.append(opened["net_cost"])
+                self.assertEqual((row["cost_source"], row["unit_price"], row["quantity"]), (source, None, "5"))
+                self.assertNotIn("component_price", row["source_info"])
+                self.assertNotIn("copy_price_from", row)
+                self.assertEqual(CostRefreshService(self.service).preview(saved["id"], version=1)["updated_rows"], 0)
+                url = "/costs/" + saved["id"]
+                restore = self.editor(url, 'import {changeCostMode} from "./static/pages/costing_part_picker.js";'
+                                          'changeCostMode(items[0],"unit");')
+                self.post(PREVIEW, restore, 409)
+                self.post(url, restore, 409)
+                self.assertEqual(self.service.get(saved["id"]), saved)
+                self.assertEqual(self.service.get(original["id"]), original)
+                if code == ball_code:
+                    self.assertEqual(self.save(url, self.readonly_pick(code + "-R", url))["net_cost"], "10")
+        transfer = CostingTransferService(self.service.db_path)
+        self.assertTrue(transfer.preview(transfer.export_snapshot())["already_imported"])
+        check_sample(self, "复制无原价的组件和管件暂估", *totals)
 
     def test_stale_pick_and_cached_payload_cannot_create_a_sheet(self):
         from app.modules.costing.values import CostingConflict

@@ -153,17 +153,18 @@ items.push({...blankCostItem(),name:"装箱费",amount:"2"}, {...blankCostItem()
     def test_packaging_and_explicit_free_freight_do_not_inflate_component_lookup(self):
         for kind, group, name in (("ball", "球头", "球销"), ("bushing", "衬套", "内管")):
             child = self.service.create({"code": self.code + "-" + kind.upper(), "kind": kind, "name": group,
-                                         "approved_cost": "50", "scrap_credit_override": "0.5", "items": [
+                                         "scrap_credit_override": "0.5", "items": [
                 {"category": group + "组件", "name": name, "amount": "10"},
                 {"category": "包装公共工费", "name": "打包工费", "amount": "2"},
                 {"category": "内包装", "name": "袋子", "amount": "1"},
                 {"category": "成品运费", "name": group + "运费", "amount": "0"},
             ]}, actor="qa")
-            self.assertEqual(child["net_cost"], "49.5")
+            self.assertEqual(child["net_cost"], "12.5")
             candidate, = self.service.lookup_prices(child["code"])
             self.assertEqual(candidate["unit_price"], "9.5")
             self.assertEqual(candidate["cost_source"]["id"], child["id"])
             copy = self.editor("/costs/new?copy=" + child["id"])
+            self.assertNotIn("approved_cost", copy)
             self.assertEqual([row.get("category_key") for row in copy["items"]],
                              [group + "组件", "包装公共工费", "内包装", "成品运费"])
 

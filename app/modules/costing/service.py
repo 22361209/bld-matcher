@@ -30,6 +30,8 @@ def _timestamp() -> str:
 
 def evaluate(repo, data, *, before=None, preview=False):
     """Every editor operation validates prices, category use and dependencies in one view."""
+    if "approved_cost" in data:
+        raise CostingValidationError("成本只按明细计算，请移除整单核定字段。", "approved_cost")
     if {"copy_credit", "pair", "peer_code", "peer_version", "create_pair"} & data.keys() or (
             "scrap_credit_override" not in data and {"scrap_credit", "theoretical_scrap"} & data.keys()):
         raise CostingValidationError("成本单格式已更新，手动抵减请填写实际抵减额。")
@@ -121,7 +123,7 @@ class CostingService:
         # Copy editable inputs, then validate them as a new sheet. The original's
         # saved totals cannot certify today's references or a new component use.
         draft = {key: original.get(key) for key in (
-            "code", "kind", "name", "brand", "models", "remark", "approved_cost", "scrap_unit_price",
+            "code", "kind", "name", "brand", "models", "remark", "scrap_unit_price",
             "scrap_credit_override", "suggested_tax_price_override",
         )}
         draft["items"] = []
@@ -135,9 +137,11 @@ class CostingService:
             source_kind = (row.get("cost_source") or {}).get("kind")
             if source_kind == "part":
                 row["part_price_mode"] = "manual"
-            elif source_kind in {"component", "tube"} and row.get("unit_price") is not None:
-                row.update(part_price_mode="selected", picked_price_fraction=row.get("unit_price_fraction"),
-                           copy_price_from={"id": original["id"], "version": original["version"], "item_id": item["id"]})
+            elif source_kind in {"component", "tube"}:
+                # The original binding can be verified even when no price was available.
+                row["copy_price_from"] = {"id": original["id"], "version": original["version"], "item_id": item["id"]}
+                if row.get("unit_price") is not None:
+                    row.update(part_price_mode="selected", picked_price_fraction=row.get("unit_price_fraction"))
             draft["items"].append(row)
         try:
             record = self.preview(draft)

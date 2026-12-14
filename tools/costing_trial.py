@@ -147,10 +147,10 @@ def _check_port(port: int) -> None:
             raise LauncherError(f"{port} 端口已被占用；请选择其他试用端口。") from exc
 
 
-def initialize(data_dir: Path) -> dict:
+def initialize(data_dir: Path, *, upgrade: bool) -> dict:
     from app.modules.costing.trial_app import initialize_trial
 
-    result = initialize_trial(data_dir, password=os.environ.get("BLD_COSTING_TRIAL_PASSWORD") or None)
+    result = initialize_trial(data_dir, password=os.environ.get("BLD_COSTING_TRIAL_PASSWORD") or None, upgrade=upgrade)
     if result.get("created"):
         print("独立成本试用数据已初始化。", flush=True)
         if result.get("password"):
@@ -173,7 +173,8 @@ def start(data_dir: Path, port: int, *, read_only: bool = False) -> dict:
             print(f"成本试用已运行：{_url(old['port'])}/", flush=True)
             return old
         _check_port(port)
-        initialize(data_dir)
+        # Starting a server may bootstrap a new trial, never upgrade an existing one.
+        initialize(data_dir, upgrade=False)
         state = {
             "instance_id": secrets.token_hex(16),
             "port": port,
@@ -281,7 +282,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "init":
             with _lock(data_dir):
-                initialize(data_dir)
+                initialize(data_dir, upgrade=not args.read_only)
         elif args.command == "start":
             start(data_dir, args.port, read_only=args.read_only)
         elif args.command == "stop":

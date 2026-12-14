@@ -69,11 +69,12 @@ class PriceSourcesTest(TestCase):
             self.row(quantity="5"), fee("球头组件", "焊接工费", "2"), fee("球头组件", "电泳", "1"),
             fee("内包装", "内袋", ".1"), fee("外包装", "外箱", ".2"),
             fee("包装公共工费", "包装工费", ".3"), fee("成品运费", "成品运费", ".5"),
-        ], kind="ball", scrap_credit_override=".5", approved_cost="90", suggested_tax_price_override="150")
+        ], kind="ball", scrap_credit_override=".5", suggested_tax_price_override="150")
 
-    def test_same_number_and_manufacturing_cost_never_include_child_delivery_or_approval(self):
+    def test_same_number_and_manufacturing_cost_never_include_child_delivery_or_sale_price(self):
         component = self.component()
-        self.assertEqual((component["calculated_cost"], component["net_cost"]), ("14.1", "89.5"))
+        self.assertEqual((component["calculated_cost"], component["net_cost"], component["minimum_tax_price"]),
+                         ("14.1", "13.6", "18.7"))
         self.assertEqual(manufacturing_cost(component), "12.5")
         part, child = self.row(), self.row(kind="component", quantity="2")
         self.assertEqual((part["unit_price"], child["unit_price"]), ("2.0000", "12.5"))
@@ -88,8 +89,9 @@ class PriceSourcesTest(TestCase):
         updated = self.current(arm)
         self.assertEqual([r["unit_price"] for r in updated["items"][:2]], ["3", "17.5"])
         self.assertEqual(updated["net_cost"], "41")
-        self.assertEqual(self.current(component)["net_cost"], "89.5")
-        self.assertEqual(self.current(component)["suggested_tax_price"], "150")
+        changed = self.current(component)
+        self.assertEqual((changed["net_cost"], changed["minimum_tax_price"], changed["suggested_tax_price"]),
+                         ("18.6", "25.58", "150"))
         self.assertEqual(self.apply()["updated_models"], 0)
         self.assertEqual(len(self.costs.revisions(arm["id"])), 2)
 
@@ -149,7 +151,7 @@ class PriceSourcesTest(TestCase):
             self.update(original, items=[self.row("MID", "component")])
         self.assertEqual(self.current(original), original)
         renamed = self.update(original, items=[{**row, "name": "改名不改变归属"} for row in original["items"]])
-        self.assertEqual((renamed["net_cost"], manufacturing_cost(renamed)), ("89.5", "12.5"))
+        self.assertEqual((renamed["net_cost"], manufacturing_cost(renamed)), ("13.6", "12.5"))
         self.assertEqual(self.row(kind="component")["unit_price"], "12.5")
         self.assertFalse(self.apply()["blocked"])
         self.assertEqual(self.current(other), other)

@@ -2,10 +2,11 @@
 import json
 from unittest.mock import patch
 
+from tests.costing_examples import check_sample
 from tests.test_costing_editor_roundtrip import _EditorCase
 
 
-class StampRateEditorTest(_EditorCase):
+class _StampEditorCase(_EditorCase):
     def setUp(self):
         from app.modules.costing.material_prices import MaterialPriceService
         from app.modules.materials.factory import get_material_service
@@ -43,6 +44,55 @@ await weights.resolve(item,true);
 if (await weights.settle()) throw Error("unresolved stamp");
 """.replace("OPTION", json.dumps(option)).replace("MODEL", json.dumps(self.code)).replace("CATEGORY", json.dumps(category)) + after)
 
+
+class SavedStampCategoryTest(_StampEditorCase):
+    def test_disabled_renamed_group_keeps_stamp_identity_and_scrap(self):
+        body = self.pick()
+        first = self.post("/costs/new", body, 201)["record"]
+        second = self.post("/costs/new", {**body, "code": self.code + "-2",
+            "items": [*body["items"], {**body["items"][0], "name": "副板"}]}, 201)["record"]
+        for action, version in (("update", 1), ("disable", 2)):
+            response = self.client.post("/costs/categories", data={
+                "action": action, "id": "焊接组件", "name": "支架用材", "version": version,
+            })
+            self.assertEqual(response.status_code, 303)
+        self.assertEqual(self.service.get(first["id"]), first)
+        self.materials.save_item({
+            "id": self.material_id, "code": self.material, "model": self.code, "part": "主板",
+            "material_grade": "SPHC", "spec_text": "2×400×1000", "pieces": "1", "net_weight": "4",
+        }, actor="qa")
+        option, = self.client.get("/costs/weight-lookup", query_string={
+            "code": self.material, "kind": "stamping",
+        }).get_json()["candidates"]
+        lookup = """
+import {createWeightLookup} from "./static/pages/costing_weight_lookup.js";
+const weights = createWeightLookup({items, categoryGroup:choices.itemGroup,
+  notify(){}, lookup:async()=>({candidates:[OPTION]})});
+""".replace("OPTION", json.dumps(option))
+        url = "/costs/" + first["id"]
+        # An old editor could drop both the weight and the review flag while
+        # retaining the same stamping identity. Do not let that write a ready price.
+        stale = self.editor(url)
+        stale["items"][0].update(weight_choice=None, scrap_expected=False)
+        for endpoint in ("/costs/preview", url):
+            self.assertEqual(self.post(endpoint, stale, 422)["field"], "scrap_expected")
+        self.assertEqual(self.service.get(first["id"]), first)
+        saved = self.save(url, self.editor(url, lookup + "await weights.refreshStamps();"))
+        check_sample(self, "制造类别改名停用后重新取重", saved["scrap_credit"], saved["net_cost"], saved["minimum_tax_price"])
+        row, = saved["items"]
+        self.assertEqual((row["category"], row["weight"], row["weight_source"]["source_id"]),
+                         ("焊接组件", "6.28", option["source_id"]))
+        # Manually weighing one of two stampings invalidates the whole automatic credit.
+        url = "/costs/" + second["id"]
+        manual = self.save(url, self.editor(url, lookup + 'items[0].weight="4";weights.manual(items[0]);'))
+        self.assertTrue(manual["items"][0]["scrap_expected"])
+        self.assertFalse(manual["scrap_complete"])
+        self.assertEqual(manual["items"][1], second["items"][1])
+        self.assertEqual((manual["status"], manual["scrap_credit"], manual["net_cost"], manual["minimum_tax_price"]),
+                         ("draft", "0", "43.55", "59.89"))
+
+
+class StampRateEditorTest(_StampEditorCase):
     def test_material_change_between_signed_selection_and_write_lock_requires_reselection(self):
         draft = self.pick()
         weights = self.web.app.extensions["costing_weights"]

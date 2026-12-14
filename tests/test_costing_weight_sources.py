@@ -107,8 +107,9 @@ class CostingWeightSourceTest(unittest.TestCase):
         self.assertIn("缺净重", r["items"][1]["scrap_issue"])
         self.assertIn("缺产品编码", r["items"][2]["scrap_issue"])
         self.assertIn("来源待确认", r["items"][3]["scrap_issue"])
-        actual = calculate_cost(sheet(items=rows, approved_cost="50", scrap_credit_override="2"))
-        self.assertEqual((actual["scrap_credit"], actual["net_cost"], actual["status"]), ("2", "48", "draft"))
+        actual = calculate_cost(sheet(items=rows, scrap_credit_override="2"))
+        self.assertEqual((actual["scrap_credit"], actual["net_cost"], actual["minimum_tax_price"], actual["status"]),
+                         ("2", "45.09", "62", "draft"))
         self.assertEqual(calculate_cost(sheet(items=[rows[-1]]))["scrap_credit"], "0")
 
     def test_missing_scrap_uses_manual_override_or_zero_without_inventing_missing_cost(self):
@@ -117,14 +118,18 @@ class CostingWeightSourceTest(unittest.TestCase):
         r = self.service.create(sheet(items=rows), actor="qa")
         self.assertEqual((r["scrap_credit"], r["known_subtotal"], r["calculated_cost"], r["net_cost"],
                           r["minimum_tax_price"], r["status"]), ("0", "20", None, None, None, "draft"))
-        for override, credit, net, price in [("4", "4", "16", "22"), ("0", "0", "20", "27.5"),
-                                            (None, "0", "20", "27.5")]:
-            r = self.update(r, approved_cost="20", scrap_credit_override=override)
+        for override, credit in (("4", "4"), ("0", "0"), (None, "0")):
+            r = self.update(r, scrap_credit_override=override, suggested_tax_price_override="30")
             self.assertEqual((r["scrap_credit_override"], r["scrap_credit"], r["net_cost"], r["minimum_tax_price"]),
-                             (override, credit, net, price))
+                             (override, credit, None, None))
+            self.assertEqual(r["suggested_tax_price"], "30")
             self.assertIsNone(r["calculated_cost"])
             self.assertFalse(r["scrap_complete"])
             self.assertEqual(r["status"], "draft")
+        r = self.update(r, items=[r["items"][0], dict(r["items"][1], mode="estimate", amount="0")])
+        for override, net, price in (("4", "16", "22"), ("0", "20", "27.5"), (None, "20", "27.5")):
+            r = self.update(r, scrap_credit_override=override)
+            self.assertEqual((r["net_cost"], r["minimum_tax_price"], r["suggested_tax_price"]), (net, price, "30"))
 
     def test_automatic_zero_credit_survives_get_edit_roundtrip(self):
         record = self.service.create({"code": "LEGACY", "items": [{"category": "焊接组件", "name": "零件", "amount": "10"}]}, actor="qa")
@@ -137,7 +142,7 @@ class CostingWeightSourceTest(unittest.TestCase):
 
     def test_pending_snapshot_is_readable_filterable_and_preserved_across_sync(self):
         rows = [{"category": "焊接组件", "name": "主板", "mode": "weight", "weight": "2", "unit_price": "9.916696", "scrap_expected": True}]
-        record = self.service.create(sheet(code="K6001B", approved_cost="20", items=rows), actor="qa")
+        record = self.service.create(sheet(code="K6001B", items=rows), actor="qa")
         snapshot = CostingTransferService(self.path).export_snapshot()
         broken = deepcopy(snapshot)
         for version in (broken["records"][0], broken["revisions"][0]["after"]):
@@ -154,13 +159,13 @@ class CostingWeightSourceTest(unittest.TestCase):
         reopened = installed.get(record["id"])
         self.assertEqual((reopened["calculated_cost"], reopened["scrap_credit"], reopened["net_cost"],
                           reopened["minimum_tax_price"], reopened["suggested_tax_price"], reopened["status"]),
-                         ("19.833392", "0", "20", "27.5", "27.5", "draft"))
+                         ("19.833392", "0", "19.833392", "27.28", "27.28", "draft"))
         self.assertFalse(reopened["scrap_complete"])
         self.assertIsNone(reopened["theoretical_scrap"])
-        filters = {"scrap": "0", "net": "20", "minimum_price": "27.5", "status": "draft"}
+        filters = {"scrap": "0", "net": "19.833392", "minimum_price": "27.28", "status": "draft"}
         self.assertEqual(installed.list(q="K6001B", column_filters=filters)["records"], [reopened])
         options = installed.filter_options(q="K6001B")
-        current_filters = {"scrap": "0.0000", "net": "20.0000", "minimum_price": "27.5000", "status": "draft"}
+        current_filters = {"scrap": "0.0000", "net": "19.8334", "minimum_price": "27.2800", "status": "draft"}
         for field, value in current_filters.items():
             self.assertEqual([row["value"] for row in options[field]], [value])
         self.assertEqual(installed.list(q="K6001B", column_filters=current_filters)["records"], [reopened])
@@ -169,7 +174,7 @@ class CostingWeightSourceTest(unittest.TestCase):
         updated = installed.update(record["id"], {**reopened, "remark": "已复核"},
                                    expected_version=1, actor="qa")
         self.assertEqual(updated["items"], record["items"])
-        self.assertEqual(updated["net_cost"], "20")
+        self.assertEqual(updated["net_cost"], "19.833392")
         self.assertEqual(installed.revisions(record["id"])[0]["before"], snapshot["records"][0])
         current = receiver.export_snapshot()
         self.assertEqual(validate_costing(current)["records"], current["records"])

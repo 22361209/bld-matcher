@@ -19,7 +19,9 @@ EXAMPLES = {
     # Applied credit, net cost and minimum tax-inclusive price.
     "主板下料4.71净重3用量2原价5": ("5.84", "41.26", "56.74"),
     "主板下料4.71净重3用量2新价9": ("5.84", "78.94", "108.55"),
-    "核定9人工抵减0不改制造价": ("0", "9", "47.1"),
+    "主板手动抵减0整件与制造价一致": ("0", "47.1", "47.1"),
+    "制造95运费5整件与去运费最低含税": ("100", "137.5", "130.63", "150"),
+    "历史核定只留档并按明细同步": ("110", "100", "137.5", "137.5"),
     # The same code may legitimately denote three independently selected sources.
     "同码外购管件自制各7元三件": ("21", "21", "21"),
     "同码三种来源暂估5": ("5", "5", "5"),
@@ -28,4 +30,17 @@ EXAMPLES = {
     "同码三种来源分别更新为8元9元10元": ("24", "27", "30"),
     # Preview and write must stop on the same invalid dependency.
     "子单2元三件后反向引用五件": ("6", "cost_source", "cost_source", 1),
+    "制造类别改名停用后重新取重": ("3.56", "27.84", "38.28"),
+    "父单沿用共同版本而子单后续分叉": (1, 1, "11", "10"),
+    "复制无原价的组件和管件暂估": ("7", "7"),
+    "目录导入价格分隔符": ("1234.56", "2.68", 0),
+    "业务包非法金额不入库": (0, 0, "12.345", "8.12345"),
 }
+
+
+def check_sample(case, label, *values):
+    """Record evidence only after comparing the real workflow with its reviewed result."""
+    case.assertEqual(values, EXAMPLES[label], label)
+    if not hasattr(case, "verified_samples"):
+        case.verified_samples = set()
+    case.verified_samples.add(label)

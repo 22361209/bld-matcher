@@ -13,7 +13,7 @@ from .transfer_rows import histories
 from .repository import SQLiteCostingRepository
 from .transfer_repository import read_category_groups, read_content
 from .transfer_service import (
-    _encoded, _validated_snapshot, check_category_groups, check_component_graph, snapshot_digest,
+    RevisionSources, _encoded, _validated_snapshot, check_category_groups, check_component_graph, snapshot_digest,
 )
 
 
@@ -21,7 +21,7 @@ class _ValidatedSnapshot(dict):
     """Reuse expensive history validation for the same request-owned archive tree."""
 
     def __init__(self, snapshot: object) -> None:
-        self.revision_sources: dict[int, set[str]] = {}
+        self.revision_sources: RevisionSources = {}
         content = _validated_snapshot(snapshot, allow_empty=True, detach=False, revision_sources=self.revision_sources)
         super().__init__(content)
         self.verified_digest = content["digest"]
@@ -51,22 +51,23 @@ def costing_state(connection: sqlite3.Connection) -> str:
     return state.hexdigest()
 
 
-def _history_status(record: dict, local: dict | None, incoming_history: list, local_history: list) -> tuple[str, str]:
+def _history_status(record: dict, local: dict | None, incoming_history: list, local_history: list) -> tuple[str, str, int]:
+    """Return the merge decision and the last identical version before any fork."""
     if local is None:
-        return "new", ""
+        return "new", "", 0
     if (len(local_history) != local["version"] or not local_history
             or _encoded(local_history[-1]["after"]) != _encoded(local)):
         raise CostingValidationError(f"本机型号 {local['code']} 与修改历史不一致，请核对后再同步。")
     # Revision IDs are SQLite row numbers allocated independently on each device.
     # Compare every common version including actor, action, source and exact amounts.
-    for incoming, current in zip(incoming_history, local_history):
+    for shared, (incoming, current) in enumerate(zip(incoming_history, local_history)):
         if _encoded({k: v for k, v in incoming.items() if k != "id"}) != _encoded({k: v for k, v in current.items() if k != "id"}):
-            return "conflict", "两端的修改历史存在分歧，已保留本机成本单。"
+            return "conflict", "两端的修改历史存在分歧，已保留本机成本单。", shared
     if record["version"] < local["version"]:
-        return "stale", ""
+        return "stale", "", record["version"]
     if record["version"] > local["version"]:
-        return "updated", ""
-    return "unchanged", ""
+        return "updated", "", local["version"]
+    return "unchanged", "", local["version"]
 
 
 def _plan(connection: sqlite3.Connection, snapshot: dict):
@@ -97,12 +98,13 @@ def _plan(connection: sqlite3.Connection, snapshot: dict):
             rows.append(row)
 
     decisions = {}
+    shared_versions = {}
     parents = defaultdict(set)
     for record in snapshot["records"]:
         key = record["id"]
         local = local_records[indexes[key]] if key in indexes else None
         revisions = incoming_history[key]
-        status, reason = _history_status(record, local, revisions, local_history.get(key, []))
+        status, reason, shared_versions[key] = _history_status(record, local, revisions, local_history.get(key, []))
         if status in {"new", "updated"}:
             other = codes.get(record["code"].casefold())
             if other is not None and other != indexes.get(key):
@@ -115,15 +117,18 @@ def _plan(connection: sqlite3.Connection, snapshot: dict):
             for revision in revisions[local["version"] if local else 0:]:
                 # A projected descendant can change even when the intervening
                 # sheet has no new revision. Reuse the actual pricing dependencies.
-                for child_id in snapshot.revision_sources.get(revision["id"], ()):
-                    parents[child_id].add(key)
+                for child_id, version in snapshot.revision_sources.get(revision["id"], ()):
+                    parents[child_id].add((key, version))
 
     # A skipped child must not leave an orphan, even in an intermediate revision.
     # Propagate only through pending references. Independent sheets can still merge.
     blocked = [key for key, (status, _, _) in decisions.items() if status == "conflict"]
     while blocked:
         child = blocked.pop()
-        for key in parents.get(child, ()):
+        for key, version in parents.get(child, ()):
+            # A later conflict cannot invalidate a price already verified on both devices.
+            if version is not None and version <= shared_versions[child]:
+                continue
             status, _, local = decisions[key]
             if status != "conflict":
                 decisions[key] = ("conflict", "引用的子单存在同步冲突，相关成本单暂不写入。", local)

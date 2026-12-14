@@ -16,7 +16,7 @@ from app.modules.costing.values import CostingValidationError
 
 def model(**overrides):
     return calculate_cost({
-        "code": "COST-Q1", "kind": "arm", "approved_cost": "100", "suggested_tax_price_override": "180",
+        "code": "COST-Q1", "kind": "arm", "suggested_tax_price_override": "180",
         "items": [
             {"category": "焊接组件", "name": "主板", "amount": "12.345"},
             {"category": "本体表面处理", "name": "电泳", "amount": "2"},
@@ -35,7 +35,7 @@ def quote(sheet, **flags):
 
 
 class CostingQuoteScenariosTest(TestCase):
-    def test_all_32_combinations_and_full_sheet_approved_price(self):
+    def test_all_32_combinations_include_only_selected_lines_even_for_the_full_sheet(self):
         sheet = model()
         before = deepcopy(sheet)
         for stage, bits in product(("finished", "weld"), product((False, True), repeat=4)):
@@ -45,14 +45,13 @@ class CostingQuoteScenariosTest(TestCase):
                 gross = Decimal("12.345") + (7 if stage == "finished" else 0)
                 addends = (Decimal(2), Decimal(".5"), Decimal(1), Decimal(2))
                 gross += sum(v for v, include in zip(addends, bits, strict=True) if include)
-                if all(bits) and stage == "finished":
-                    gross = Decimal(100)
                 self.assertEqual(data["problem"], "")
                 self.assertEqual(Decimal(data["net_cost"]), gross)
                 self.assertEqual(Decimal(data["minimum_tax_price"]),
                                  (gross * Decimal("1.375")).quantize(Decimal(".01"), rounding=ROUND_CEILING))
                 self.assertEqual({row["index"] for row in data["included_lines"]} & {3, 4}, {3, 4} if stage == "finished" else set())
         self.assertEqual(sheet, before)
+        self.assertEqual((sheet["net_cost"], sheet["minimum_tax_price"]), ("24.845", "34.17"))
         self.assertEqual(sheet["suggested_tax_price"], "180")
 
     def test_component_quotes_include_general_assembly_and_follow_each_optional_charge(self):
@@ -92,7 +91,7 @@ class CostingQuoteScenariosTest(TestCase):
                 self.assertEqual({row["index"] for row in result["included_lines"]}, lines | chosen)
                 self.assertEqual({row["role_label"] for row in result["included_lines"] if row["index"] in lines - {1}},
                                  {"成品总装", "衬套组件" if stage == "without_ball" else "球头组件"})
-        self.assertEqual(quote(sheet)["net_cost"], "100")
+        self.assertEqual(quote(sheet)["net_cost"], "27.9")
         self.assertEqual(quote(sheet, stage="weld", **dict.fromkeys(OPTIONS, False))["net_cost"], "10")
         self.assertEqual(sheet, before)
 

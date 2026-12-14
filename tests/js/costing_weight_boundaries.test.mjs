@@ -1,12 +1,39 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {createWeightLookup} from "../../static/pages/costing_weight_lookup.js";
+import {createLineCategories} from "../../static/pages/costing_line_category.js";
 import {changeCostMode} from "../../static/pages/costing_part_picker.js";
 import {setManualUnitPrice} from "../../static/pages/costing_line_pricing.js";
 import {editableCostPayload} from "../../static/pages/costing_edit.js";
 
 const sheet = (category, name) => ({name, category, mode: "weight", product_code: "P1", weight: "1"});
 const part = {kind: "stamping", source_id: "P", product_code: "P1", gross_weight: "2", token: "plate"};
+
+test("only an explicit charge selection detaches a disabled manufacturing category", async () => {
+  const item = {...sheet("支架用材", "主板"), id: "saved", weight_source: part, weight: "2", scrap_expected: true};
+  const items = [item];
+  const categories = createLineCategories({
+    saved_category_groups: {saved: "焊接组件"}, category_disabled_terms: ["支架用材"],
+    category_groups: {电泳: "本体表面处理"}, category_aliases: {电泳: []}, category_keys: {电泳: "本体表面处理"},
+  }, items);
+  const weights = createWeightLookup({items, categoryGroup: categories.itemGroup, notify() {}});
+  assert.equal(weights.canLookup(item), true);
+  const fresh = sheet("焊接组件", "主板");
+  items.push(fresh);
+  assert.equal(weights.canLookup(fresh), false);
+  categories.input(item, "");
+  const pending = structuredClone(item);
+  await weights.refreshStamps();
+  assert.deepEqual(item, pending);
+  for (const [value, eligible] of [["支架用材", true], ["电泳", false]]) {
+    categories.input(item, value);
+    assert.ok(categories.commit({dataset: {itemIndex: "0"}, value, removeAttribute() {}}));
+    weights.reclassify(item);
+    assert.equal(weights.canLookup(item), eligible);
+    assert.equal(item.weight_source, eligible ? part : undefined);
+    assert.equal(item.scrap_expected, eligible);
+  }
+});
 
 test("refreshing metal weights never replaces a charge that shares a part code", async () => {
   const fees = [

@@ -90,7 +90,6 @@
     <div class="costing-summary-grid costing-cost-totals" role="group" aria-label="成本汇总（元/件）">
       <div><span>制造成本</span><strong data-costing-total="manufacturing_cost">{{ record.manufacturing_cost_display|default(none)|cost_money }}</strong><small>已扣废料，不含包装、包装工费和运费</small></div>
       <div><span>明细汇总成本</span><strong data-costing-total="calculated_cost">—</strong><small data-costing-known></small></div>
-      <label>人工核定成本 <input name="approved_cost" inputmode="decimal" type="number" min="0" step="any" {{ decimal_input(record.approved_cost|default(none)) }} placeholder="留空采用计算成本" {% if not can_edit %}readonly{% endif %}></label>
       <div><span>废料抵减金额</span><strong data-costing-total="scrap_credit">—</strong></div>
       <div><span>废料抵减后成本</span><strong data-costing-total="net_cost">—</strong><small data-costing-completeness></small></div>
     </div>
@@ -102,7 +101,7 @@
     <div class="costing-summary-grid">
       <div><span>废料重量（kg/件）</span><strong data-scrap-weight>—</strong><small data-scrap-complete></small></div>
       <div><label>废料单价（元/kg）
-        <input name="scrap_unit_price" type="number" inputmode="decimal" min="0" step="any" {{ decimal_input(record.scrap_unit_price if record.scrap_unit_price is defined and record.scrap_unit_price is not none else '2') }} placeholder="默认 2.0000" {% if not can_edit %}readonly{% endif %}></label>
+        <input name="scrap_unit_price" type="number" inputmode="decimal" min="0" step="any" {{ decimal_input(record.scrap_unit_price if record.scrap_unit_price is defined and record.scrap_unit_price is not none else '2') }} placeholder="默认 2.0000" {% if not can_edit %}readonly{% endif %}></label></div>
       <div><span>理论废料金额（元/件）</span><strong data-costing-total="theoretical_scrap">—</strong></div>
       <div>
         <label>实际抵减额（元/件）

@@ -10,13 +10,14 @@ import json
 from pathlib import Path
 import re
 
-from .component_usage import component_origin, record_component_uses
+from .component_usage import component_origin
+from .ledger_history import replay_snapshot
 from .cost_basis import component_group, manufacturing_cost
 from .component_prices import check_component_prices
 from .stamping_identity import stamping_price_issue
 from .price_sources import dependencies
 from .domain import (
-    CostingConflict, CostingValidationError, calculate_cost,
+    CostingConflict, CostingValidationError,
     reference_snapshot, text,
 )
 from .transfer_codec import RebuiltLedger, encoded as _encoded, transfer_chunks
@@ -26,6 +27,7 @@ from .transfer_repository import LEDGER_VERSION, CostingTransferRepository
 
 SNAPSHOT_FIELDS = {"format_version", "records", "revisions", "references", "digest"}
 REVISION_FIELDS = {"id", "record_id", "version", "action", "actor", "created_at", "before", "after"}
+RevisionSources = dict[int, set[tuple[str, int | None]]]
 
 
 def snapshot_digest(content: dict) -> str:
@@ -111,12 +113,12 @@ def _check_graph(graph):
         raise CostingValidationError("成本单存在循环引用，不能导入。") from exc
 
 
-def _validate_record(record: object) -> dict:
+def _validate_record(record: object, *, historical: bool = False) -> dict:
     if not isinstance(record, dict):
         raise CostingValidationError("迁移成本单格式无效。")
     required = {"id", "version", "created_at", "updated_at", "created_by", "updated_by", "source", "status",
                 "code", "kind", "name", "brand", "models", "remark", "items", "source_info", "issues",
-                "approved_cost", "scrap_credit", "theoretical_scrap", "known_subtotal", "calculated_cost", "effective_cost", "net_cost"}
+                "scrap_credit", "theoretical_scrap", "known_subtotal", "calculated_cost", "effective_cost", "net_cost"}
     if not required.issubset(record):
         raise CostingValidationError("成本记录字段不完整。")
     _identity(record.get("id"))
@@ -131,11 +133,12 @@ def _validate_record(record: object) -> dict:
         raise CostingValidationError("成本记录的来源或状态无效。")
     if not isinstance(record["issues"], list) or any(not isinstance(issue, str) for issue in record["issues"]):
         raise CostingValidationError("成本核对提示格式无效。")
-    # Canonical v8 rows and derived amounts must reproduce exactly. Never execute
-    # a historical formula or resolve a saved price against the receiver's live catalog.
+    if not historical and record.get("approved_cost") is not None:
+        raise CostingValidationError("现行成本单只能按明细计价，请在来源端升级后重新导出。")
+    # Reproduce each version from saved snapshots, never today's catalog.
     if not isinstance(record["source_info"], dict) or set(record["source_info"]) - {"projections"}:
         raise CostingValidationError("成本单含非规范来源资料。")
-    calculated = calculate_cost(record)
+    calculated = replay_snapshot(record)
     seen = set()
     for row in calculated["items"]:
         key = _identity(row["id"])
@@ -149,16 +152,13 @@ def _validate_record(record: object) -> dict:
             raise CostingValidationError("明细含不适用的子单取价版本。")
         if set(row["source_info"]) - {"component_use", "component_price"}:
             raise CostingValidationError("明细含非规范来源资料。")
-    record_component_uses(calculated, [{} for _ in calculated["items"]])
-    metadata = ("id", "version", "created_at", "updated_at", "created_by", "updated_by", "source")
-    canonical = {**calculated, **{k: record[k] for k in metadata}}
-    if _encoded(record) != _encoded(canonical):
+    if _encoded(record) != _encoded(calculated):
         raise CostingValidationError("成本快照与规范明细、来源或复算金额不一致。")
     return record
 
 
 def _validated_snapshot(snapshot: object, *, allow_empty: bool = False, detach: bool = True,
-                        revision_sources: dict[int, set[str]] | None = None) -> dict:
+                        revision_sources: RevisionSources | None = None) -> dict:
     if not isinstance(snapshot, dict) or set(snapshot) != SNAPSHOT_FIELDS:
         raise CostingValidationError("成本迁移包字段不完整或含有未知字段。")
     version = snapshot["format_version"]
@@ -203,7 +203,7 @@ def _validated_snapshot(snapshot: object, *, allow_empty: bool = False, detach: 
             raise CostingValidationError("成本修订存在重复编号或无对应成本单。")
         revision_ids.add(revision_id)
         _positive_integer(revision["version"], "修订版本")
-        after = _validate_record(revision["after"])
+        after = _validate_record(revision["after"], historical=True)
         for item in after["items"]:
             if item_owners.setdefault(item["id"], record_id) != record_id:
                 raise CostingValidationError("不同成本单共用了同一明细编号。")

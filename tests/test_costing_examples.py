@@ -13,7 +13,7 @@ from app.modules.costing.values import CostingValidationError
 from app.modules.tubes.cost_service import TubeCostService
 from app.modules.tubes.repository import TubeUnitOfWork
 from app.modules.tubes.service import TubeService
-from tests.costing_examples import EXAMPLES
+from tests.costing_examples import check_sample
 
 
 def line(group, name, amount, **fields):
@@ -35,11 +35,8 @@ class CostingExamplesTest(TestCase):
         connect(self.path).close()
         self.costs = CostingService(self.path)
         self.refresh = CostRefreshService(self.costs)
-        self.verified_samples = set()
 
-    def check(self, example, *values):
-        self.assertEqual(values, EXAMPLES[example], example)
-        self.verified_samples.add(example)
+    check = check_sample
 
     def create(self, code, kind, *rows, **header):
         sheet = self.costs.create(dict(code=code, kind=kind, items=list(rows), **header), actor="核算")
@@ -145,11 +142,11 @@ class CostingExamplesTest(TestCase):
         self.check("固定80加纸箱8装11只的最低含税", saved["minimum_tax_price"],
                    row["product_code"], row["spec"], row["units_per_box"])
 
-    def test_stamp_quantities_and_approval(self):
+    def test_stamp_quantities_and_manual_credit(self):
         sheet = self.create("ARM", "arm", stamp("4.71", "3", "1.71", "5", "2"))
         self.check("主板下料4.71净重3用量2原价5", sheet["scrap_credit"], sheet["net_cost"], sheet["minimum_tax_price"])
-        approved = self.update(sheet, approved_cost="9", scrap_credit_override="0")
-        self.check("核定9人工抵减0不改制造价", approved["scrap_credit"], approved["net_cost"], manufacturing_cost(approved))
+        manual = self.update(sheet, scrap_credit_override="0")
+        self.check("主板手动抵减0整件与制造价一致", manual["scrap_credit"], manual["net_cost"], manufacturing_cost(manual))
         updated = self.create("ARM02", "arm", stamp("4.71", "3", "1.71", "9", "2"))
         self.check("主板下料4.71净重3用量2新价9", updated["scrap_credit"], updated["net_cost"], updated["minimum_tax_price"])
 

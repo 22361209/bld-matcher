@@ -279,7 +279,7 @@ class GradeRefreshTest(TestCase):
 
     def test_write_error_rolls_every_sheet_back(self):
         record = self.costs.create({"code": "A", "items": [weighted("焊接组件", "主板", scrap_expected=True)],
-                                    "approved_cost": "80", "scrap_credit_override": "2", "suggested_tax_price_override": "121"},
+                                    "scrap_credit_override": "2", "suggested_tax_price_override": "121"},
                                    actor="qa")
         plates = [self.costs.create({"code": code, "items": [weighted("焊接组件", "主板", scrap_expected=True)]}, actor="qa")
                   for code in ("K8057LA", "K8057RA")]
@@ -300,7 +300,8 @@ class GradeRefreshTest(TestCase):
         self.confirm()
         saved = self.costs.get(record["id"])
         self.assertEqual(saved["items"][0]["line_total"], "42.984")
-        self.assertEqual((saved["approved_cost"], saved["net_cost"], saved["suggested_tax_price"]), ("80", "78", "121"))
+        self.assertEqual((saved["scrap_credit"], saved["net_cost"], saved["minimum_tax_price"], saved["suggested_tax_price"]),
+                         ("2", "40.984", "56.36", "121"))
         changed = [self.costs.get(sheet["id"]) for sheet in plates]
         self.assertEqual([row["version"] for row in changed], [2, 2])
         self.assertEqual([row["items"][0]["unit_price"] for row in changed], ["5.123", "5.123"])

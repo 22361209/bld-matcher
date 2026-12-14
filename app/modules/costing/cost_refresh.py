@@ -60,7 +60,7 @@ def _reprice(before, changes, resolved):
             or evaluated.get("scrap_credit_fraction") != before.get("scrap_credit_fraction")):
         raise CostingValidationError("复算会改变原废料抵减额，请先核对。")
     # Replace all derived fields together, including the removal of a former ratio.
-    return {**{k: v for k, v in before.items() if not k.endswith("_fraction")}, **evaluated}
+    return {**{k: v for k, v in before.items() if not k.endswith("_fraction") and k != "approved_cost"}, **evaluated}
 
 
 def _detail(before, after, edits):
@@ -70,7 +70,6 @@ def _detail(before, after, edits):
             "old_total": old["calculated_cost"], "new_total": new["calculated_cost"],
             "old_manufacturing": manufacturing_cost(old), "new_manufacturing": manufacturing_cost(new),
             "old_sale": old["suggested_tax_price"], "new_sale": new["suggested_tax_price"],
-            "manual_cost": old.get("approved_cost") is not None,
             "manual_sale": old.get("suggested_tax_price_override") is not None}
 
 

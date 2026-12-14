@@ -68,11 +68,13 @@ class CostingPricingTest(unittest.TestCase):
         self.assertIsNone(result["suggested_tax_price_override"])
         self.assertEqual(Decimal(result["minimum_tax_price"]) / Decimal("1.1") * Decimal("0.8"), Decimal("100"))
 
-    def test_minimum_uses_approved_cost_after_actual_scrap_credit(self):
-        result = calculate_cost(self.sheet(approved_cost="90", scrap_credit_override="10"))
+    def test_minimum_deducts_actual_scrap_once_from_details_ignoring_supplied_totals(self):
+        result = calculate_cost(self.sheet(calculated_cost="90", effective_cost="90", net_cost="80",
+                                           minimum_tax_price="110", scrap_credit_override="10"))
         self.assertEqual(result["calculated_cost"], "100")
-        self.assertEqual(result["net_cost"], "80")
-        self.assertEqual(result["minimum_tax_price"], "110")
+        self.assertEqual(result["effective_cost"], "100")
+        self.assertEqual(result["net_cost"], "90")
+        self.assertEqual(result["minimum_tax_price"], "123.75")
 
     def test_minimum_rounds_only_after_tax_multiplier_without_rounding_cost(self):
         result = calculate_cost(self.sheet("1.001"))
@@ -116,11 +118,13 @@ class CostingPricingTest(unittest.TestCase):
         # The strap length is 20 cm. At 5 per metre, each carton costs 2 in total.
         cartons = [dict(name="外箱", mode="package", category="外包装", unit_price="1", units_per_box="3",
                         length="1", width="1", height="1", strap_rate="5") for _ in range(3)]
-        sheet = self.sheet("80", approved_cost="90", scrap_credit_override="10", suggested_tax_price_override="120")
+        sheet = self.sheet("80", scrap_credit_override="10", suggested_tax_price_override="120")
         sheet["items"].extend(cartons)
         result = calculate_cost(sheet)
         self.assertEqual((result["calculated_cost"], result["net_cost"], result["minimum_tax_price"],
-                          result["suggested_tax_price"]), ("82", "80", "110", "120"))
+                          result["suggested_tax_price"]), ("82", "72", "99", "120"))
+        scope = scope_quote(result, Scope(ecoat=False, inner=False, freight=False), details=True)
+        self.assertEqual((scope["net_cost"], scope["minimum_tax_price"]), ("72", "99"))
         for carton in cartons:
             carton["line_total"] = "2.5"
         recalculated = calculate_cost(self.sheet(items=[sheet["items"][0], *cartons]))

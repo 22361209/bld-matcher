@@ -68,7 +68,7 @@ class CostingMetadataEditsTest(unittest.TestCase):
             ({"items": [second, first]}, "6"),
             ({"items": [second]}, "4"),
             ({"items": [first, second, {"category": "焊接组件", "name": "新增", "amount": "1"}]}, "7"),
-            ({"approved_cost": "21"}, "6"),
+            ({"effective_cost": "21", "net_cost": "21"}, "6"),
             ({"scrap_credit_override": "1"}, "6"),
             ({"scrap_unit_price": "1"}, "6"),
             ({"suggested_tax_price_override": "0"}, "6"),
@@ -76,6 +76,20 @@ class CostingMetadataEditsTest(unittest.TestCase):
             with self.subTest(changes=changes):
                 result = calculate_cost({**before, **changes}, previous=before)
                 self.assertEqual(result["calculated_cost"], expected)
+                self.assertEqual(result["effective_cost"], expected)
+
+    def test_retired_total_cannot_be_smuggled_into_a_metadata_edit(self):
+        before = self.before
+        original_revisions = self.service.revisions(before["id"])
+        for value in ("21", "0", 0):
+            changes = {"remark": "改备注", "approved_cost": value}
+            with self.subTest(value=value):
+                with self.assertRaises(CostingValidationError):
+                    self.service.preview(changes, previous=before)
+                with self.assertRaises(CostingValidationError):
+                    self.service.update(before["id"], changes, expected_version=1, actor="编辑员")
+                self.assertEqual(self.service.get(before["id"]), before)
+                self.assertEqual(self.service.revisions(before["id"]), original_revisions)
 
     def test_supplier_set_copy_omit_and_clear(self):
         first, second = deepcopy(self.before["items"])

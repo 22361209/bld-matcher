@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import uuid
 from dataclasses import dataclass, field as dataclass_field
@@ -139,8 +140,14 @@ class CatalogImportStorage:
 
 
 def _price(value: object, *, row_number: int) -> float:
-    text = compact_text(value).replace(",", "").removeprefix("¥")
+    text = re.sub(r"^[¥￥]\s*", "", compact_text(value))
     try:
+        if "," in text:
+            if not re.fullmatch(r"[+-]?\d{1,3}(?:,\d{3})+(?:\.\d*)?(?:[eE][+-]?\d+)?", text):
+                raise ValueError("逗号只能用于千分位，小数请用英文句点，例如 1,234.56。")
+            text = text.replace(",", "")
+        if "_" in text:
+            raise ValueError("单价不能包含下划线。")
         return validated_price_value(text)
     except ValueError as exc:
         raise ValueError(f"第 {row_number} 行“导入单价”无效。{exc}") from exc

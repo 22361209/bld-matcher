@@ -1484,6 +1484,12 @@ def _new_cost_ledger(conn: sqlite3.Connection) -> None:
     install_current_schema(conn)
 
 
+def _cost_from_details(conn: sqlite3.Connection) -> None:
+    from .modules.costing.detail_migration import migrate_detail_costs
+
+    migrate_detail_costs(conn)
+
+
 def _install_cost_price_sources(conn: sqlite3.Connection) -> None:
     from .modules.costing.grade_rates import ensure_grade_rates
     from .modules.tubes.costing import ensure_tube_costs
@@ -1562,6 +1568,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     ("063_costing_line_categories_and_bushing", _add_costing_line_categories_and_bushing),
     ("064_costing_reference_prices", _install_cost_price_sources),
     ("065_costing_structured_ledger", _new_cost_ledger),
+    ("066_costing_detail_cost", _cost_from_details),
 )
 
 

@@ -17,11 +17,12 @@ from .historical_categories import bushing_convert_ids
 from .grid import (
     COLUMN_FILTER_FIELDS, FULL_LIST_RECORD_FIELDS, PRICE_LIST_COLUMNS, PRICE_LIST_RECORD_FIELDS, normalize_column_filters,
 )
+from .line_categories import group_of
 from .quote_scenarios import OPTIONS, Scope
 from .web_support import costing_endpoint, service, weights
 
 
-EDIT_FIELDS = {"code", "kind", "name", "brand", "models", "remark", "approved_cost",
+EDIT_FIELDS = {"code", "kind", "name", "brand", "models", "remark",
                "items", "suggested_tax_price_override",
                "scrap_mode", "scrap_unit_price", "scrap_credit_override"}
 ITEM_FIELDS = {"id", "category", "category_key", "category_version", "name", "estimate_mode", "estimate_amount",
@@ -36,6 +37,8 @@ def _body() -> tuple[dict, dict]:
     raw = money_json(request)
     if not isinstance(raw, dict):
         raise CostingValidationError("请提交有效的成本单。")
+    if "approved_cost" in raw:
+        raise CostingConflict("成本已改为按明细计算，请保留输入并刷新页面后重新提交。")
     # A cached old page must not promise changes to another document.
     if {"create_pair", "peer_version", "peer_code", "pair"} & raw.keys():
         raise CostingConflict("成本单已改为独立维护。请保留输入并刷新页面后重新提交。")
@@ -151,7 +154,7 @@ def new():
                 item["weight_choice"] = weights().copy_token(item["weight_source"])
     else:
         record = {"code": "", "kind": "arm", "name": "", "brand": "", "models": "", "remark": "",
-                  "approved_cost": None, "scrap_credit": "0", "theoretical_scrap": None, "items": [],
+                  "scrap_credit": "0", "theoretical_scrap": None, "items": [],
                   "scrap_mode": "auto", "scrap_unit_price": "2", "scrap_credit_override": None}
         copy_from = ""
     return render_template("costing_edit.html", record=record, is_new=True, can_edit=True,
@@ -167,7 +170,7 @@ def edit(record_id: str):
     catalog = service().category_catalog()
     references = editor_choices(service().references(), catalog)
     references["bushing_convert_ids"] = bushing_convert_ids(record)
-    references["category_context_by_id"] = {item["id"]: catalog.context_name(item) for item in record["items"]}
+    references["saved_category_groups"] = {item["id"]: group_of(item) for item in record["items"]}
     for item in record["items"]:
         editor_unit_price(item)
         item["category"] = catalog.display_name(item)

@@ -16,7 +16,9 @@ from app.modules.costing.business_sync import export_costing, validate_costing
 from app.modules.costing.transfer_codec import read_transfer, transfer_chunks
 from app.modules.development.worksheet import LEGACY_MATERIALS
 from app.modules.materials.plate_codes import normalize_package_plate_codes
-from app.modules.exact_money import exact_real
+from app.modules.exact_money import exact_real, fraction
+from app.modules.products.domain import MAX_CATALOG_PRICE
+from app.modules.quotes.domain import QUOTE_MAX_PRICE
 from app.platform.audit_store import log_event
 from app.product_image_processing import PRODUCT_IMAGE_LARGE_MAX_BYTES, validate_synced_product_image
 
@@ -109,6 +111,7 @@ _REAL_INPUTS = {
     "tubes": ("weight_kg", "weight_length_mm", "outer_diameter_mm", "inner_diameter_mm", "tolerance_mm", "consumption_mm"),
     "products": ("price_cny",), "quotes": ("tax_price", "net_price"),
 }
+_PRICE_LIMITS = {"products": MAX_CATALOG_PRICE, "quotes": QUOTE_MAX_PRICE}
 
 
 def _normalize_real_inputs(key: str, row: dict) -> None:
@@ -116,7 +119,20 @@ def _normalize_real_inputs(key: str, row: dict) -> None:
     # float so that SQLite does not round text a second time via column affinity.
     for field in _REAL_INPUTS.get(key, ()):
         value = row.get(field)
-        if value is None or isinstance(value, float):
+        if value is None:
+            continue
+        if key in _PRICE_LIMITS:
+            # A package carries stored prices, including older extra digits. Do
+            # not settle them again or let nonnumeric text reach a REAL column.
+            label = f"{DATASETS[key][2]} {field}"
+            if isinstance(value, str) and "_" in value:
+                raise ValueError(f"{label} 必须是数字。")
+            price = exact_real(value, label)
+            if not 0 <= fraction(price) <= fraction(_PRICE_LIMITS[key]):
+                raise ValueError(f"{label} 超出允许的单价范围。")
+            row[field] = price
+            continue
+        if isinstance(value, float):
             continue
         if isinstance(value, str):
             try:

@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import tempfile
 import unittest
 from decimal import Decimal, localcontext
+from pathlib import Path
 
 from flask import Flask
+from openpyxl import Workbook
 
+from app.database import connect
+from app.modules.business_sync.infrastructure import BusinessSyncRepository
 from app.modules.contracts.document_values import (
     _contract_line_amount,
     _contract_total_amount,
@@ -19,11 +24,96 @@ from app.modules.inquiry.domain import InquiryValidationError, PriceOptions, exp
 from app.modules.inquiry.excel.pricing import xlsx_export_price
 from app.modules.inquiry.schemas import InquiryAnalyzeRequest
 from app.modules.inquiry.web_helpers import adjustments_from_request
+from app.modules.products.catalog_import import CatalogImportStorage
 from app.modules.products.domain import validated_price_value
+from app.modules.products.repository import SQLiteProductUnitOfWork
 from app.modules.products.schemas import ProductPriceUpdateRequest
+from app.modules.products.service import ProductService
 from app.modules.quotes.domain import QuoteValidationError, build_quote_draft
 from app.modules.quotes.schemas import QuoteCreateRequest, QuotePatchRequest
 from app.platform.api_schemas import parse_json
+from tests.costing_examples import check_sample
+from tests.test_business_sync_legacy_quotes import _numbered, _write
+
+
+class CommercialImportTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.db = self.root / "target.sqlite3"
+        connect(self.db).close()
+
+    def test_catalog_price_separators_are_checked_before_import(self):
+        service = ProductService(lambda: SQLiteProductUnitOfWork(self.db), lambda: None, lambda: {},
+                                 CatalogImportStorage(self.root / "catalog.xlsx", self.root / "images", self.root / "thumbs"))
+        service.save_option_value("brand", "TOYOTA", actor="test")
+        service.save_option_value("item", "BALL JOINT", actor="test")
+        path = self.root / "source.xlsx"
+
+        def upload(price):
+            workbook = Workbook()
+            sheet = workbook.active
+            sheet.append(["BLD NO.", "SERIES", "ITEM", "OE NO.1", "Models", "产品状态", "导入单价"])
+            for code, value in [("K1", "¥ 1,234.56"), ("K2", price)]:
+                sheet.append([code, "TOYOTA", "BALL JOINT", "43330", "CAMRY", "1 个球头", value])
+            workbook.save(path)
+            workbook.close()
+
+        upload("2.675")
+        digest = service.preview_catalog_import(path).digest
+        for value in ("12,50", "1.234,56", "1,,2", "1,23,456", "1,234.5,6"):
+            with self.subTest(value=value):
+                upload(value)
+                with self.assertRaisesRegex(ValueError, "第 3 行.*千分位"):
+                    service.preview_catalog_import(path)
+                with self.assertRaisesRegex(ValueError, "第 3 行.*千分位"):
+                    service.apply_catalog_import(path, expected_digest=digest, update_bld_nos=set(), actor="test")
+        with connect(self.db) as db:
+            written = db.execute("SELECT count(*) FROM products").fetchone()[0]
+        upload("2.675")
+        service.apply_catalog_import(path, expected_digest=digest, update_bld_nos=set(), actor="test")
+        with connect(self.db) as db:
+            prices = [str(r[0]) for r in db.execute("SELECT price_cny FROM products ORDER BY bld_no")]
+        check_sample(self, "目录导入价格分隔符", *prices, written)
+
+    def test_business_package_rejects_invalid_prices_before_any_write(self):
+        repo = BusinessSyncRepository(self.db)
+        with connect(self.root / "source.sqlite3") as db:
+            db.execute("INSERT INTO products(bld_no,created_at,updated_at) VALUES('K1','2026-12-01','2026-12-01')")
+            product = dict(db.execute("SELECT * FROM products").fetchone())
+        product.pop("id")
+        product["price_cny"] = "12.345"
+        quote = dict(_numbered(), tax_price="8.12345", net_price=None)
+        rows = {"products": [product], "quotes": [quote]}
+        preview = repo.preview(_write(self.root, 1, rows))
+
+        def apply(path):
+            repo.apply(path, backup_path=self.root / "backup.sqlite3", actor="test", expected_token=preview["token"],
+                       selected_conflicts={}, customer_mappings={"CLIENT": None})
+
+        for key, field, value in (("products", "price_cny", "12,50"), ("quotes", "tax_price", "null"),
+                                  ("quotes", "net_price", "1,,2"), ("quotes", "net_price", False),
+                                  ("products", "price_cny", "2.67500000000000001"), ("products", "price_cny", -1),
+                                  ("quotes", "tax_price", -1.5), ("quotes", "tax_price", "1e12")):
+            with self.subTest(field=field, value=value):
+                bad = {**rows, key: [{**rows[key][0], field: value}]}
+                path = _write(self.root, 1, bad)
+                with self.assertRaisesRegex(ValueError, field):
+                    repo.preview(path)
+                with self.assertRaisesRegex(ValueError, field):
+                    apply(path)
+        with connect(self.db) as db:
+            products = db.execute("SELECT count(*) FROM products").fetchone()[0]
+            quotes = db.execute("SELECT count(*) FROM quote_records").fetchone()[0]
+        path = _write(self.root, 1, rows)
+        preview = repo.preview(path)
+        apply(path)
+        with connect(self.db) as db:
+            price = db.execute("SELECT price_cny FROM products").fetchone()[0]
+            tax, net = db.execute("SELECT tax_price, net_price FROM quote_records").fetchone()
+        self.assertIsNone(net)
+        check_sample(self, "业务包非法金额不入库", products, quotes, str(price), str(tax))
 
 
 class ExactCommercialTest(unittest.TestCase):

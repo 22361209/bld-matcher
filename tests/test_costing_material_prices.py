@@ -105,7 +105,7 @@ class StampingPricesTest(unittest.TestCase):
         first = self.sheet("K8057LA", [self.weight("p1"), self.weight("P440"), self.weight("MISSING440"),
                                       self.weight("P2", name="焊接管", scrap_expected=False), self.weight("P2", mode="unit"),
                                       self.weight("P2", category="成品运费", name="运费", mode="freight")],
-                           approved_cost="80", scrap_credit_override="2", suggested_tax_price_override="121")
+                           scrap_credit_override="2", suggested_tax_price_override="121")
         plates = [self.sheet(code, [self.weight("P2", name="副板")]) for code in ("K8070LA", "K8070RA")]
         preview = self.prices.preview(self.change)
         matches = projected_matches(self.conn)
@@ -117,7 +117,8 @@ class StampingPricesTest(unittest.TestCase):
         self.prices.apply(self.change, preview["digest"], actor="采购")
         record = self.service.get(first["id"])
         self.assertEqual(record, first)
-        self.assertEqual((record["approved_cost"], record["net_cost"], record["suggested_tax_price"]), ("80", "78", "121"))
+        self.assertEqual((record["calculated_cost"], record["net_cost"], record["minimum_tax_price"], record["suggested_tax_price"]),
+                         ("122", "120", "165", "121"))
         for sheet in plates:
             self.assertEqual(self.service.get(sheet["id"]), sheet)
             self.assertEqual((sheet["items"][0]["line_total"], sheet["items"][0]["unit_price"]), ("26", "3"))

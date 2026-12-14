@@ -8,7 +8,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from app.database import connect
-from app.modules.costing.business_sync import apply_costing, preview_costing
+from app.modules.costing.business_sync import apply_costing, preview_costing, validate_costing
 from app.modules.costing.component_prices import projection_id
 from app.modules.costing.cost_refresh import CostRefreshService
 from app.modules.costing.domain import CostingConflict, CostingValidationError, calculate_cost
@@ -26,6 +26,7 @@ from app.modules.tubes.cost_service import TubeCostService
 from app.modules.tubes.repository import TubeUnitOfWork
 from app.modules.tubes.service import TubeService
 from scripts.prepare_costing_baseline import build_baseline
+from tests.costing_examples import check_sample
 
 
 def fee(name, amount, category="球头组件"):
@@ -503,3 +504,74 @@ class RefreshDependenciesTest(TestCase):
         self.assertEqual(receiver.get(arm["id"])["net_cost"], "9")
         self.assertEqual(receiver.get(leaf["id"])["net_cost"], "10")
         self.assertTrue(target.preview(target.export_snapshot())["already_imported"])
+
+    def _clone_receiver(self):
+        remote = self.path.with_name("target.sqlite3")
+        connect(remote).close()
+        common = CostingTransferService(self.path).export_snapshot()
+        CostingTransferService(remote).apply(common, actor="接入", expected_digest=common["digest"])
+        return CostingService(remote)
+
+    def _merge(self, receiver, *, conflicts, accepted):
+        snapshot = CostingTransferService(self.path).export_snapshot()
+        with patch("app.modules.costing.transfer_rows.MEMORY_BYTES", 1):
+            incoming = validate_costing(read_transfer(BytesIO(b"".join(transfer_chunks(snapshot)))))
+            with closing(connect(receiver.db_path)) as db, db:
+                db.execute("BEGIN IMMEDIATE")
+                preview = preview_costing(db, incoming)
+                self.assertEqual({row["label"] for row in preview["conflicts"]}, conflicts)
+                self.assertEqual({row["label"] for row in preview["rows"]}, accepted)
+                result = apply_costing(db, incoming, set())
+                self.assertEqual(result, preview["counts"])
+                self.assertEqual(preview_costing(db, incoming)["rows"], [])
+            target = CostingTransferService(receiver.db_path)
+            self.assertTrue(target.preview(target.export_snapshot())["already_imported"])
+        return result
+
+    def test_parent_fee_uses_shared_price_before_child_fork(self):
+        leaf = self.make("C1", fee("球销", "8"))
+        arm = self.make("A1", reference(self.costs, "C1", "component"), fee("工费", "2"), kind="arm")
+        receiver = self._clone_receiver()
+        updated = self.costs.update(arm["id"], {"items": [arm["items"][0], fee("工费", "3")]},
+                                    expected_version=1, actor="核算")
+        for service, price in ((self.costs, "9"), (receiver, "10")):
+            service.update(leaf["id"], {"items": [fee("球销", price)]}, expected_version=1, actor="编辑")
+        result = self._merge(receiver, conflicts={"C1"}, accepted={"A1"})
+        self.assertEqual(receiver.get(arm["id"]), updated)
+        check_sample(self, "父单沿用共同版本而子单后续分叉", result["updated"], result["conflict"],
+                     receiver.get(arm["id"])["net_cost"], receiver.get(leaf["id"])["net_cost"])
+
+    def test_shared_projection_survives_later_fork_but_conflicting_intermediate_price_does_not(self):
+        leaf = self.make("C1", fee("球销", "8"))
+        self.make("B1", reference(self.costs, "C1", "component"))
+        safe, blocked = [self.make(code, reference(self.costs, "B1", "component"), kind="arm")
+                         for code in ("SAFE", "BLOCKED")]
+        self.costs.update(leaf["id"], {"items": [fee("球销", "9")]}, expected_version=1, actor="编辑")
+        receiver = self._clone_receiver()
+        self.confirm(safe)  # Project through B1 using the shared C1 v2.
+        for service, price in ((self.costs, "10"), (receiver, "11")):
+            service.update(leaf["id"], {"items": [fee("球销", price)]}, expected_version=2, actor="编辑")
+        self.confirm(blocked)  # Only this intermediate revision uses the conflicting C1 v3.
+        self.costs.update(blocked["id"], {"items": [fee("工费", "2")]}, expected_version=2, actor="编辑")
+        self._merge(receiver, conflicts={"C1", "BLOCKED"}, accepted={"SAFE"})
+        self.assertEqual(receiver.get(safe["id"])["net_cost"], "9")
+        self.assertEqual(receiver.get(blocked["id"]), blocked)
+        self.assertEqual(receiver.get(leaf["id"])["net_cost"], "11")
+
+    def test_parked_prices_need_shared_history_and_missing_proof_cannot_cross_a_fork(self):
+        leaf = self.make("C1", fee("球销", "8"))
+        receiver = self._clone_receiver()
+
+        def parked():
+            return reference(self.costs, "C1", "component", mode="estimate", estimate_mode="unit", amount="7")
+
+        safe = self.make("SAFE", parked(), kind="arm")
+        for service, name in ((self.costs, "甲"), (receiver, "乙")):
+            service.update(leaf["id"], {"name": name}, expected_version=1, actor="编辑")
+        # Both prices are 8, but the latest source revision is different.
+        self.make("FORK", parked(), kind="arm")
+        copy, _ = self.costs.copy_draft(safe["id"], self.costs.category_catalog())
+        self.make("MIXED", parked(), copy["items"][0], kind="arm")
+        self.make("NO-PRICE", {**parked(), "unit_price": None}, kind="arm")
+        self._merge(receiver, conflicts={"C1", "FORK", "MIXED", "NO-PRICE"}, accepted={"SAFE"})
+        self.assertEqual(receiver.get(safe["id"])["net_cost"], "7")

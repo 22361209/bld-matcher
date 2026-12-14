@@ -29,21 +29,24 @@ from .weight_lookup import CostWeightLookup
 logger = logging.getLogger(__name__)
 
 
-def initialize_trial(data_dir: Path, password: str | None = None) -> dict:
+def initialize_trial(data_dir: Path, password: str | None = None, *, upgrade: bool = True) -> dict:
     directory = Path(data_dir).expanduser().resolve()
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     with (directory / ".initialize.lock").open("a+") as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-        return _initialize_locked(directory, password)
+        return _initialize_locked(directory, password, upgrade=upgrade)
 
 
-def _initialize_locked(directory: Path, password: str | None) -> dict:
+def _initialize_locked(directory: Path, password: str | None, *, upgrade: bool) -> dict:
     config_path = directory / CONFIG_NAME
     if config_path.exists():
         load_settings(directory)
         if not (directory / DATABASE_NAME).is_file():
             raise ValueError("访问配置已存在，但成本数据库缺失。请恢复已有成本库，不能自动重建空库。")
-        require_trial_schema(directory / DATABASE_NAME)
+        if upgrade:
+            initialize_costing_database(directory / DATABASE_NAME, existing=True)
+        else:
+            require_trial_schema(directory / DATABASE_NAME)
         return {"created": False, "password": None}
     if (directory / DATABASE_NAME).exists():
         raise ValueError("已有成本库但缺少访问配置，请恢复配置后继续，不能自动重置访问密码。")

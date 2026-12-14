@@ -53,13 +53,15 @@ class DeliveryRulesTest(unittest.TestCase):
                     self.assertEqual(public["minimum_tax_price"], quote["minimum_tax_price"])
                     self.assertNotIn("included_lines", public)
 
-    def test_no_real_deduction_preserves_approval_but_blank_is_not_zero(self):
+    def test_absent_and_zero_freight_keep_the_detail_total_but_blank_freight_blocks_it(self):
         for k in KINDS:
             for rows in ([], [line("成品运费", "运费", "0")]):
-                r = sheet(*k, *rows, approved_cost="11")
+                r = sheet(*k, *rows, suggested_tax_price_override="20")
                 for s in (Scope(), Scope(inner=False), Scope(inner=False, outer=False, freight=False)):
-                    self.assertEqual(scope_quote(r, s, details=True)["minimum_tax_price"], "15.13")
-            incomplete = sheet(*k, line("成品运费", "运费", ""), approved_cost="11")
+                    self.assertEqual(scope_quote(r, s, details=True)["minimum_tax_price"], "13.75")
+            incomplete = sheet(*k, line("成品运费", "运费", ""), suggested_tax_price_override="20")
+            self.assertIsNone(incomplete["minimum_tax_price"])
+            self.assertEqual(incomplete["suggested_tax_price"], "20")
             self.assertIsNone(scope_quote(incomplete, Scope(), details=True)["minimum_tax_price"])
             self.assertEqual(scope_quote(incomplete, Scope(freight=False), details=True)["net_cost"], "10")
         arm = sheet("arm", "焊接组件", "主板")

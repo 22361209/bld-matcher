@@ -1,6 +1,6 @@
 const dialog = document.querySelector("dialog.cost-refresh");
 const form = document.querySelector("[data-costing-form]");
-const money = value => value == null || value === "" ? "未核定" : value;
+const money = value => value == null || value === "" ? "待补充" : value;
 const rate = {part: "零件", component: "制造成本", tube: "管件", stamping: "材料"};
 const clean = () => !form || form.dispatchEvent(new Event("costing:before-refresh", {cancelable: true}));
 
@@ -24,7 +24,7 @@ function results(parent, data) {
     append(group, "summary", `${row.code}　成本 ${money(row.old_cost)} → ${money(row.new_cost)} 元/件`);
     append(group, "p", `明细汇总 ${money(row.old_total)} → ${money(row.new_total)}　制造成本 ${money(row.old_manufacturing)} → ${money(row.new_manufacturing)}`);
     append(group, "p", `建议含税单价 ${money(row.old_sale)} → ${money(row.new_sale)}` +
-      (row.manual_cost ? "　保留核定成本" : "") + (row.manual_sale ? "　保留手动报价" : ""));
+      (row.manual_sale ? "　保留手动建议价" : ""));
     for (const line of row.rows) {
       const attribute = line.attribute ? `　${line.old_attribute || "未标明"} → ${line.attribute}` : "";
       append(group, "p", `第 ${line.position} 行　${line.name} · ${rate[line.kind]} ${line.source}　${money(line.old)} → ${line.price}${attribute}`);

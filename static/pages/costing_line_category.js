@@ -60,7 +60,7 @@ export function createLineCategories(references, items, getKind = () => "arm") {
   // edit *after* selection applies only to that particular child.
   const uses = new WeakMap();
   const populated = new WeakSet(items.filter(item => item.id || item.cost_source || item.name || item.product_code));
-  const contexts = new Map(Object.entries(references.category_context_by_id || {}));
+  const savedGroups = new Map(Object.entries(references.saved_category_groups || {}));
   const replaced = new WeakSet();
   const editing = new WeakMap();
   const group = name => groups.get(name);
@@ -68,16 +68,19 @@ export function createLineCategories(references, items, getKind = () => "arm") {
     const name = defaults.get(key);
     return active.has(name) ? name : "";
   };
-  const original = item => saved.has(item) && item.category === saved.get(item) && !conversion.manual.has(item);
+  const original = item => saved.has(item) && item.category === saved.get(item) &&
+    (!conversion.manual.has(item) || !keys.has(item.category));
   const inherited = item => {
     if (original(item)) {
       // A synced category may share its name with an unrelated local category.
-      if (contexts.has(item.id)) return contexts.get(item.id);
       if (item.category_id && keys.get(item.category) !== item.category_id) return defaultName(item.category_group);
     }
     return active.has(item?.category) ? item.category : "";
   };
-  const itemGroup = item => group(inherited(item));
+  // Saved groups remain valid even if the category has been renamed and disabled.
+  // Only a new selection uses the active catalogue.
+  const itemGroup = item => original(item) && savedGroups.has(item.id)
+    ? savedGroups.get(item.id) : group(inherited(item));
   const conversion = bushingConversion(references, items, defaultName("衬套组件"), itemGroup, editing);
   const replace = item => {
     replaced.add(item);

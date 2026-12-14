@@ -2,13 +2,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from fractions import Fraction
 
 from .cost_basis import scope_credit
 from .domain import COST_KIND_LABELS, scope_subtotal, with_pricing
 from .line_categories import COMPONENTS, CategoryCatalog, group_of, role_of
 from .stamping_identity import stamping_price_issue
-from .values import CostingValidationError, decimal_text, read_amount, set_amount
+from .values import CostingValidationError, decimal_text, set_amount
 
 
 OPTIONS = {"ecoat": "本体表面处理（电泳等）", "inner": "内包装", "outer": "外包装", "freight": "运费"}
@@ -93,22 +92,12 @@ def _price(record, scope, rows, *, details):
         return {**detail, "problem": _problem_rows("请补齐计入项目的金额", missing)}
     indices = {row["index"] for row in selected}
     removed = [row for row in rows if row["index"] not in indices]
-    applied = read_amount(record, "scrap_credit") if record.get("scrap_credit") else Fraction()
     disputed = [row for row in selected if stamping_price_issue(row["item"])]
     if disputed:
         return {**detail, "problem": _problem_rows("请先核对材料来源", disputed)}
     credit = scope_credit(record, [row["item"] for row in selected], [row["item"] for row in removed])
     if credit is None:
         return {**detail, "problem": "整单废料抵减无法分摊，请先核对冲压件取重及实际抵减。"}
-    # A change of stage alone does not remove value. Check the actual credit
-    # as well as every omitted amount, since a free stamping may still yield scrap.
-    unchanged = credit == applied and all(
-        row["line_total"] not in (None, "") and read_amount(row["item"], "line_total") == 0 for row in removed
-    )
-    if unchanged:
-        minimum = record.get("minimum_tax_price")
-        return {**detail, "net_cost": record.get("net_cost"), "scrap_credit": record.get("scrap_credit") or "0",
-                "minimum_tax_price": minimum, "problem": "" if minimum is not None else "请核对当前成本单的最低含税售价。"}
     net = scope_subtotal(row["item"] for row in selected) - credit
     if net < 0 or net > 2_000_000_000_000:
         return {**detail, "problem": "所选明细抵减后成本超出核算范围，请核对。"}

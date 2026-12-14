@@ -1,13 +1,13 @@
-"""Manufacturing uses cost lines alone. Delivery and approved totals belong to other scopes."""
+"""Manufacturing uses cost lines alone. Delivery costs belong to the full sheet."""
 from fractions import Fraction
 
-from app.modules.exact_money import fraction, quantize
+from app.modules.exact_money import quantize
 
 from .line_categories import CATEGORY_ROLES, COMPONENTS, group_of
 from .quote_roles import DELIVERY
 from .stamping_identity import stamping_price_issue
 from .values import MAX_VALUE, CostingValidationError, decimal_text, read_amount, text
-from .weight_cost import automatic_scrap_credit
+from .weight_cost import scrap_amounts
 
 
 def component_group(sheet: dict) -> str:
@@ -17,25 +17,17 @@ def component_group(sheet: dict) -> str:
 def scope_credit(sheet: dict, included: list[dict], removed: list[dict]) -> Fraction | None:
     """Recalculate once from retained stamping lines. Never prorate a manual deduction."""
     override = sheet.get("scrap_credit_override")
-    if override is not None:
-        credit = fraction(override)
-        if credit and any(row.get("scrap_expected") and (
-                row.get("scrap_issue") or row.get("scrap_total_weight") is None
-                or read_amount(row, "scrap_total_weight") > 0) for row in removed):
-            return None
-        return credit
-    weight = Fraction()
-    for row in included:
-        if not row.get("scrap_expected"):
-            continue
-        if row.get("scrap_issue") or row.get("scrap_total_weight") is None:
-            return Fraction()
-        weight += read_amount(row, "scrap_total_weight")
-    return automatic_scrap_credit(weight * fraction(sheet.get("scrap_unit_price") or "2"))
+    price = sheet.get("scrap_unit_price")
+    _, _, _, credit = scrap_amounts(included, "2" if price is None else price, override)
+    if override is not None and credit and any(row.get("scrap_expected") and (
+            row.get("scrap_issue") or row.get("scrap_total_weight") is None
+            or read_amount(row, "scrap_total_weight") > 0) for row in removed):
+        return None
+    return credit
 
 
 def manufacturing_fraction(sheet: dict) -> Fraction | None:
-    """Ignore approved and suggested selling prices. A missing manufacturing line blocks reference."""
+    """A missing manufacturing line blocks reference."""
     subtotal = Fraction()
     included, removed = [], []
     for row in sheet["items"]:

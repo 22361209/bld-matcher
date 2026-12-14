@@ -14,9 +14,12 @@ from werkzeug.datastructures import FileStorage
 
 from app.database import connect
 from app.modules.business_sync.infrastructure import BusinessSyncRepository
+from app.modules.costing.detail_migration import migrate_detail_costs
+from app.modules.costing.repository import SQLiteCostingRepository
 from app.modules.costing.service import CostingService
 from app.modules.costing.transfer_codec import read_transfer, transfer_chunks
-from app.modules.costing.transfer_service import snapshot_digest
+from app.modules.costing.transfer_service import CostingTransferService, snapshot_digest
+from tests.costing_examples import check_sample
 from app.modules.development.document_service import DevelopmentDocumentService
 from app.modules.development.file_store import DevelopmentFileStore
 from app.modules.development.repository import SQLiteDevelopmentUnitOfWork
@@ -81,6 +84,41 @@ class CostingPackageTest(unittest.TestCase):
     def apply(self, token, **options):
         return self.target_sync.apply(self.package, backup_path=self.backup, expected_token=token,
                                       actor="importer", selected_conflicts={}, **options)
+
+    def test_detail_only_migration_roundtrips_the_archived_amount_without_using_it(self):
+        old = self.costs.create({"code": "MIG", "items": [
+            {"category": "焊接组件", "name": "本体", "amount": "95"},
+            {"category": "成品运费", "name": "运费", "amount": "5"},
+        ]}, actor="核算")
+        # Known pre-cutover v8 values, independent of the new replay implementation.
+        approved = dict(old, version=2, approved_cost="80", effective_cost="80", net_cost="80",
+                        minimum_tax_price="110", suggested_tax_price="110")
+        with connect(self.source) as db:
+            repo = SQLiteCostingRepository(db)
+            self.assertTrue(repo.update(approved, expected_version=1))
+            repo.add_revision(old, approved, actor="核算", action="update")
+            migrate_detail_costs(db)
+        self.export("costing")
+        self.assertEqual(self.apply(self.preview()["token"])["costing"]["new"], 2)
+        target = CostingService(self.target)
+        current = target.get(old["id"])
+        migrated, archive, original = target.revisions(old["id"])
+        self.assertEqual((migrated["before"], archive["after"], original["after"]), (approved, approved, old))
+        self.assertNotIn("approved_cost", current)
+        draft, _ = target.copy_draft(old["id"], target.category_catalog())
+        self.assertNotIn("approved_cost", draft)
+        saved = target.create({"code": "MIG-COPY", "items": draft["items"]}, actor="复制人", source="copy")
+        self.assertEqual(self.apply(self.preview()["token"])["costing"]["unchanged"], 2)
+        check_sample(self, "历史核定只留档并按明细同步", archive["after"]["minimum_tax_price"], current["net_cost"],
+                     current["minimum_tax_price"], target.get(saved["id"])["minimum_tax_price"])
+        snapshot = CostingTransferService(self.target).export_snapshot()
+        receiver = CostingTransferService(self.target.parent / "empty.sqlite3")
+        with connect(receiver.db_path):
+            pass
+        receiver.apply(snapshot, actor="接入", expected_digest=receiver.preview(snapshot)["digest"])
+        restored = CostingService(receiver.db_path)
+        self.assertEqual(restored.get(old["id"]), current)
+        self.assertEqual(restored.revisions(old["id"]), target.revisions(old["id"]))
 
     def test_mixed_package_roundtrips_history_codes_attributes_and_structured_product_images(self):
         def development_unit_of_work():
@@ -367,7 +405,7 @@ class CostingPackageTest(unittest.TestCase):
                 files["costing.json"] = read_transfer(stream)
         old_snapshots = [f"snapshot-{v}" for v in range(1, 8)]
         old_packages = [f"manifest-{v}" for v in range(1, 24)]
-        for mode in ("missing", "unexpected", "altered", "inline", *old_packages, *old_snapshots):
+        for mode in ("missing", "unexpected", "altered", "inline", "approved", *old_packages, *old_snapshots):
             with self.subTest(mode=mode):
                 members = {**files, "manifest.json": dict(files["manifest.json"]), "data.json": dict(files["data.json"])}
                 if mode == "missing":
@@ -379,6 +417,14 @@ class CostingPackageTest(unittest.TestCase):
                 elif mode.startswith("snapshot-"):
                     old = {**members["costing.json"], "format_version": int(mode.split("-")[1])}
                     members["costing.json"] = {**old, "digest": snapshot_digest(old)}
+                elif mode == "approved":
+                    # Even a consistent old total with a fresh checksum must not enter as the current revision.
+                    old = members["costing.json"]
+                    last = dict(old["records"][0], approved_cost="80", effective_cost="80",
+                                net_cost="80", minimum_tax_price="110", suggested_tax_price="110")
+                    changed = {**old, "records": [last], "revisions": [old["revisions"][0],
+                               dict(old["revisions"][1], after=last)]}
+                    members["costing.json"] = {**changed, "digest": snapshot_digest(changed)}
                 elif mode == "inline":
                     members["data.json"]["costing"] = [members.pop("costing.json")]
                 else:

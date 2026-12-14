@@ -26,12 +26,17 @@ function retainGrade(item) {
 }
 
 // Key requests by row object, since inserting/deleting another row changes its table index.
-export function createWeightLookup({items, lookup, notify, categoryGroup, available = true}) {
-  const isCharge = item => Boolean(item.cost_source) ||
-    !stampingGroups.has(categoryGroup?.(item) || item.category_group || item.category);
+export function createWeightLookup({items, lookup, notify, categoryGroup = item => item.category_group || item.category,
+  available = true}) {
+  // An unresolved category cannot trigger a lookup or clear existing scrap evidence.
+  const isStampGroup = item => !item.cost_source && stampingGroups.has(categoryGroup(item));
+  const isCharge = item => {
+    const group = categoryGroup(item);
+    return Boolean(item.cost_source) || Boolean(group) && !stampingGroups.has(group);
+  };
   const states = new WeakMap();
   const state = (item) => states.get(item);
-  const canLookup = item => available && item.mode === "weight" && !isCharge(item);
+  const canLookup = item => available && item.mode === "weight" && isStampGroup(item);
   // The code cell fires once per character. Keep the last confirmed material
   // independently of the current formula and any intermediate text in the cell.
   const stamps = new WeakMap();
@@ -46,7 +51,7 @@ export function createWeightLookup({items, lookup, notify, categoryGroup, availa
   items.forEach(remember);
   const sameStamp = item => {
     const saved = stamps.get(item);
-    if (!saved || item.cost_source || isCharge(item)) return;
+    if (!saved || !isStampGroup(item)) return;
     const code = codeKey(item.product_code);
     if (code ? code === codeKey(saved.source.product_code) : !saved.code) return saved;
   };
@@ -83,7 +88,7 @@ export function createWeightLookup({items, lookup, notify, categoryGroup, availa
   const cancelCharge = item => {
     if (!state(item)) return;
     states.delete(item);
-    if (!item.weight_source) item.scrap_expected = false;
+    if (!item.weight_source && isCharge(item)) item.scrap_expected = false;
     notify(item, "manual");
   };
   // Typing in the code cell detaches the old source before a candidate is confirmed.
@@ -127,7 +132,7 @@ export function createWeightLookup({items, lookup, notify, categoryGroup, availa
     }
     if (item.mode !== "weight") return;
     if (!codeEdited && !codeOf(item)) return;
-    if (isCharge(item) || !confirmedStamp(item)) {
+    if (!isStampGroup(item) || !confirmedStamp(item)) {
       states.delete(item);
       notify(item, reset || restored ? "priceReset" : undefined);
       return false;
@@ -160,7 +165,7 @@ export function createWeightLookup({items, lookup, notify, categoryGroup, availa
   };
   const choose = (item, candidate) => {
     if (!available || item.mode !== "weight" || !items.includes(item)) return;
-    if (isCharge(item)) return cancelCharge(item);
+    if (!isStampGroup(item)) return cancelCharge(item);
     if (candidate.kind !== "stamping") return;
     const previousGrade = item.weight_source || item.grade_source || sameStamp(item)?.source;
     if (previousGrade && previousGrade.source_id !== candidate.source_id) clearAutomaticPrice(item);
@@ -196,7 +201,7 @@ export function createWeightLookup({items, lookup, notify, categoryGroup, availa
   };
   const resolve = (item, force = false) => {
     if (!available || item.mode !== "weight") return;
-    if (isCharge(item)) return cancelCharge(item);
+    if (!isStampGroup(item)) return cancelCharge(item);
     const prior = state(item);
     if (prior?.phase === "loading") return prior.task;
     if (!force && prior?.phase !== "edited") return;
@@ -216,7 +221,7 @@ export function createWeightLookup({items, lookup, notify, categoryGroup, availa
       try {
         const result = await lookup(code, "stamping");
         if (!current()) return;
-        if (isCharge(item)) return cancelCharge(item);
+        if (!isStampGroup(item)) return cancelCharge(item);
         if (result.ok === false && result.error) {
           states.set(item, {phase: "error", message: result.error});
           notify(item);
@@ -241,7 +246,7 @@ export function createWeightLookup({items, lookup, notify, categoryGroup, availa
         }
       } catch {
         if (!current()) return;
-        if (isCharge(item)) return cancelCharge(item);
+        if (!isStampGroup(item)) return cancelCharge(item);
         states.set(item, {phase: "error", message: "取重失败，可重试或手填。"});
       }
       notify(item);
@@ -260,18 +265,8 @@ export function createWeightLookup({items, lookup, notify, categoryGroup, availa
     return unresolved();
   };
   const refreshStamps = () => Promise.all(items.map((item) => {
-    if (item.mode !== "weight") return;
-    if (isCharge(item)) {
-      if (item.weight_source || item.scrap_expected || state(item)) {
-        states.delete(item);
-        delete item.weight_source;
-        item.weight_choice = null;
-        item.scrap_expected = false;
-        notify(item, "manual");
-      }
-      return;
-    }
-    if (confirmedStamp(item)) return resolve(item, true);
+    // Only an explicit category edit may detach a stamping from its source.
+    if (canLookup(item) && confirmedStamp(item)) return resolve(item, true);
   }));
   return {state, canLookup, reclassify, checkpoint, changed, manual, choose, clearMode, resolve,
     settle, unresolved, removed, refreshStamps};

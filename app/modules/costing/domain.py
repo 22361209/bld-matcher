@@ -16,6 +16,7 @@ from .values import FIELD_LABELS, MAX_VALUE, CostingValidationError, decimal_tex
 from .weight_cost import prepare_scrap
 from .quote_roles import validate_line
 
+NEGATIVE_NET_ISSUE = "废料抵减额超过明细合计，请核对"
 MAX_ITEMS = 500
 MAX_REFERENCE_BYTES = 8 * 1024 * 1024
 MODE_INPUTS = {
@@ -66,7 +67,12 @@ def with_pricing(record: Mapping[str, object]) -> dict:
     }
 
 
-displayed_cost = with_pricing
+def displayed_cost(record: Mapping[str, object]) -> dict:
+    """Keep the explicit null from early v8 storage out of live forms and JSON."""
+    result = with_pricing(record)
+    if result.pop("approved_cost", None) is not None:
+        raise CostingConflict("请先完成成本明细升级。")
+    return result
 
 
 def source_snapshot(value: object, *, header: bool = False) -> dict:
@@ -238,6 +244,8 @@ def calculate_cost(data: Mapping[str, object], *, previous: dict | None = None,
     """Calculate each scope from normalized inputs and the saved source snapshots."""
     if not isinstance(data, Mapping):
         raise CostingValidationError("成本单格式无效。")
+    if data.get("approved_cost") is not None:
+        raise CostingValidationError("成本只按明细计算，请移除整单核定字段。", "approved_cost")
     result: dict = {
         field: text(data.get(field), field, 4000 if field == "remark" else 240)
         for field in ("code", "name", "brand", "models", "remark")
@@ -268,7 +276,6 @@ def calculate_cost(data: Mapping[str, object], *, previous: dict | None = None,
             validate_line(row, index=index)
     scrap_header, scrap_amounts = prepare_scrap(data, previous, raw_items, row_inputs, previous_items)
     result.update(scrap_header)
-    approved = number(data.get("approved_cost"), "approved_cost")
     credit, theoretical = scrap_amounts["scrap_credit"], scrap_amounts["theoretical_scrap"]
     items = [row for row, _ in row_inputs]
     for row, values in row_inputs:
@@ -293,17 +300,15 @@ def calculate_cost(data: Mapping[str, object], *, previous: dict | None = None,
     if abs(subtotal) > MAX_VALUE:
         raise CostingValidationError("成本合计超出允许范围。", "items")
     calculated = subtotal if items and all(row["line_total"] is not None for row in items) else None
-    effective = fraction(approved) if approved is not None else calculated
-    net = effective - (credit or Fraction()) if effective is not None else None
+    net = calculated - credit if calculated is not None else None
     if net is not None and net < 0:
-        issues.append("废料抵减额超过采用成本，请核对")
+        issues.append(NEGATIVE_NET_ISSUE)
     result.update(
         items=items, issues=issues, status="draft" if issues else "ready",
-        approved_cost=decimal_text(approved) if approved is not None else None,
         theoretical_scrap=decimal_text(theoretical) if theoretical is not None else None,
         known_subtotal=decimal_text(subtotal),
         calculated_cost=decimal_text(calculated) if calculated is not None else None,
-        effective_cost=decimal_text(effective) if effective is not None else None,
+        effective_cost=decimal_text(calculated) if calculated is not None else None,
         suggested_tax_price_override=data.get("suggested_tax_price_override"),
     )
     set_amount(result, "scrap_credit", credit)

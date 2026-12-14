@@ -10,7 +10,7 @@
 .costing-list-table col[data-col="code"] { width: 146px; }
 .costing-list-table col[data-col="name"] { width: 180px; }
 .costing-list-table col[data-col="kind"] { width: 90px; }
-.costing-list-table col[data-col="calculated"], .costing-list-table col[data-col="approved"], .costing-list-table col[data-col="scrap"] { width: 110px; }
+.costing-list-table col[data-col="calculated"], .costing-list-table col[data-col="scrap"] { width: 110px; }
 .costing-list-table col[data-col="net"] { width: 125px; }
 .costing-list-table col[data-col="minimum_price"], .costing-list-table col[data-col="suggested_price"] { width: 140px; }
 .costing-list-table col[data-col="status"] { width: 135px; }

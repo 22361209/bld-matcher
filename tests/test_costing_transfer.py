@@ -51,6 +51,22 @@ class CostingTransferTest(unittest.TestCase):
         self.exporter.apply(snapshot, actor="管理员", expected_digest=snapshot["digest"])
         return next(r for r in snapshot["records"] if r["code"] == sheets[0]["code"])
 
+    def test_only_archived_revisions_may_contain_an_approved_cost(self):
+        for amount, minimum in (("80", "110"), ("0", "0")):
+            with self.subTest(amount=amount):
+                with self.assertRaises(CostingValidationError):
+                    self.compile(self.sheet(approved_cost=amount, expected_net=amount, expected_manufacturing="100"))
+                snapshot = self.compile(self.sheet(expected_net="100", expected_manufacturing="100"))
+                for row in (snapshot["records"][0], snapshot["revisions"][0]["after"]):
+                    row.update(approved_cost=amount, effective_cost=amount, net_cost=amount,
+                               minimum_tax_price=minimum, suggested_tax_price=minimum)
+                self.resign(snapshot)
+                with self.assertRaisesRegex(CostingValidationError, "现行成本单"):
+                    self.receiver.preview(snapshot)
+                with self.assertRaisesRegex(CostingValidationError, "现行成本单"):
+                    self.receiver.apply(snapshot, actor="接入", expected_digest=snapshot["digest"])
+                self.assertEqual(self.target_service.list()["total"], 0)
+
     def seed(self):
         original = self.load_source(*(self.sheet(code, expected_net="100", expected_manufacturing="100")
                                       for code in ("KTESTLA", "KTESTRA")),

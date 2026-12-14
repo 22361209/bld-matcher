@@ -9,6 +9,7 @@ from uuid import uuid4
 
 
 from tests.web_app_test_base import WebAppTestBase
+from tests.costing_examples import check_sample
 
 
 class CostingFormalWebTest(WebAppTestBase):
@@ -67,6 +68,9 @@ class CostingFormalWebTest(WebAppTestBase):
         references = {"cartons": [{"name": "54*41*15.5"}], "rates": [{"name": "电泳"}]}
         with patch.object(self.service, "references", return_value=references):
             editor = self.client.get("/costs/new").get_data(as_text=True)
+        self.assertNotIn("approved_cost", editor)
+        self.assertNotIn("核定成本", editor)
+        self.assertIn('明细合计 <b data-costing-total="calculated_cost">', editor)
         self.assertIn('data-preview-url="/costs/preview"', editor)
         self.assertIn('data-list-url="/costs"', editor)
         self.assertIn('form="costing-editor" data-costing-leave-save', editor)
@@ -123,19 +127,21 @@ class CostingFormalWebTest(WebAppTestBase):
 
     def test_four_place_display_preserves_saved_precision_and_cent_price_rule(self):
         record = self.service.create(self.payload(
-            approved_cost="1.23456789", items=[{"category": "焊接组件", "name": "精密重量", "mode": "weight", "unit_price": "3.4567", "weight": "0.12345678"}],
+            scrap_credit_override="0.02675305",
+            items=[{"category": "焊接组件", "name": "精密重量", "mode": "weight", "unit_price": "3.4567", "weight": "0.12345678"}],
         ), actor="fixture")
         detail = self.client.get(f'/costs/{record["id"]}').get_data(as_text=True)
-        self.assertIn('value="1.2346" data-exact-decimal="1.23456789"', detail)
+        self.assertIn('value="0.0268" data-exact-decimal="0.02675305"', detail)
         listing = self.client.get("/costs", query_string={"q": self.code}).get_data(as_text=True)
-        self.assertIn('data-col="net" class="costing-number">1.2346</td>', listing)
-        self.assertIn('data-col="minimum_price" class="costing-number">1.7000</td>', listing)
+        self.assertIn('data-col="net" class="costing-number">0.4000</td>', listing)
+        self.assertIn('data-col="minimum_price" class="costing-number">0.5600</td>', listing)
         renamed = self.post(f'/costs/{record["id"]}', {"version": record["version"], "name": "仅改名称"})
         self.assertEqual(renamed.status_code, 200)
         saved = self.service.get(record["id"])
-        self.assertEqual(saved["approved_cost"], "1.23456789")
+        self.assertEqual(saved["scrap_credit_override"], "0.02675305")
+        self.assertEqual(saved["net_cost"], "0.400000001426")
         self.assertEqual(saved["items"][0]["weight"], "0.12345678")
-        self.assertEqual(saved["minimum_tax_price"], "1.7")
+        self.assertEqual(saved["minimum_tax_price"], "0.56")
 
     def test_default_quote_matches_explicit_full_scope_and_unchecking_reprices_on_list(self):
         raw = self.payload(items=[
@@ -160,7 +166,7 @@ class CostingFormalWebTest(WebAppTestBase):
         original = self.service.create(self.payload(), actor="007")
         url = f"/costs/{original['id']}"
         line = original["items"][0]
-        for fields in ({"copy_credit": "obsolete"}, {"scrap_credit": "4"}, {"theoretical_scrap": "1"},
+        for fields in ({"approved_cost": "0"}, {"approved_cost": "80"}, {"copy_credit": "obsolete"}, {"scrap_credit": "4"}, {"theoretical_scrap": "1"},
                        {"items": [dict(line, part_code="B")]}, {"items": [dict(line, quote_role="freight")]}):
             with self.subTest(fields=fields):
                 body = {"version": 1, "id": original["id"], **fields}
@@ -170,7 +176,7 @@ class CostingFormalWebTest(WebAppTestBase):
         self.assertEqual(len(self.service.revisions(original["id"])), 1)
 
     def test_price_only_and_full_list_roles_cannot_infer_or_open_restricted_costs(self):
-        record = self.service.create(self.payload(approved_cost="107.123456", suggested_tax_price_override="151",
+        record = self.service.create(self.payload(scrap_credit_override="7.123456", suggested_tax_price_override="151",
                                                   items=[{"category": "衬套组件", "name": "内部专用衬套", "amount": "99.54321"}]), actor="007")
         headers = {"Accept": "application/json"}
         for full in (False, True):
@@ -191,16 +197,19 @@ class CostingFormalWebTest(WebAppTestBase):
                 self.assertIn("151.00", public_html)
                 public = client.get(url + "&stage=finished", headers=headers).get_json()["result"]["quotes"]
                 self.assertEqual(set(public[self.code]), {"label", "minimum_tax_price", "problem"})
-                for secret in ("内部专用衬套", "99.54321", "107.123456", "计入明细"):
+                for secret in ("内部专用衬套", "99.54321", "7.123456", "计入明细"):
                     self.assertNotIn(secret, public_html)
                 self.assertIn('href="/costs/rules"', html)
                 self.assertNotIn(f'href="/costs/{record["id"]}"', html)
                 self.assertNotIn('href="/costs/new"', html)
                 self.assertNotIn('内部专用衬套', html)
-                self.assertEqual("107.12" in html, full)
-                self.assertNotIn("107.123456", html)
+                self.assertEqual("7.1235" in html, full)
+                self.assertEqual("92.4198" in html, full)
+                self.assertNotIn("7.123456", html)
                 self.assertEqual('data-col="net"' in html, full)
-                self.assertEqual('data-filter-key="cf_approved"' in html, full)
+                self.assertEqual('data-filter-key="cf_scrap"' in html, full)
+                self.assertNotIn("cf_approved", html)
+                self.assertNotIn("核定成本", html)
                 self.assertNotIn('<select name="status"', html)
                 result = client.get(url, headers=headers).get_json()["result"]
                 row, = result["records"]
@@ -208,9 +217,10 @@ class CostingFormalWebTest(WebAppTestBase):
                 self.assertEqual(row["suggested_tax_price"], "151")
                 fields = {"code", "kind", "name", "brand", "models", "minimum_tax_price", "suggested_tax_price"}
                 if full:
-                    fields.update(("status", "calculated_cost", "approved_cost", "net_cost", "scrap_credit"))
+                    fields.update(("status", "calculated_cost", "net_cost", "scrap_credit"))
                 self.assertEqual(set(row), fields)
-                for query in ("&cf_approved=987654321", "&status=draft", "&cf_status=draft"):
+                self.assertEqual(client.get(url + "&cf_approved=987654321", headers=headers).get_json()["result"]["records"], [row])
+                for query in ("&cf_scrap=987654321", "&status=draft", "&cf_status=draft"):
                     filtered = client.get(url + query, headers=headers).get_json()["result"]["records"]
                     self.assertEqual(filtered, [] if full else [row])
                 for path in (f"/costs/{record['id']}", f"/costs/new?copy={record['id']}", "/costs/weight-lookup?code=X",
@@ -232,6 +242,7 @@ class CostingFormalWebTest(WebAppTestBase):
         body = viewer.get(f"/costs/{record['id']}").get_data(as_text=True)
         self.assertIn("readonly", body)
         self.assertNotIn("保存成本", body)
+        self.assertNotIn("approved_cost", body)
         self.assertNotIn("data-costing-leave-dialog", body)
         self.assertIn('data-costing-identity-toggle aria-expanded="false"', body)
         self.assertIn('<th scope="col" data-col="details">', body)
@@ -335,6 +346,48 @@ class CostingFormalWebTest(WebAppTestBase):
         self.assertIn('value="ball" checked><span>悬挂球头</span>', ball)
         self.assertRegex(ball, r'value="arm"\s*><span>控制臂</span>')
 
+    def test_detail_only_prices_survive_preview_save_copy_and_scope_changes(self):
+        inputs = self.payload(suggested_tax_price_override="150", items=[
+            {"category": "焊接组件", "name": "本体暂估", "mode": "estimate", "amount": "96"},
+            {"category": "焊接组件", "name": "工费调整", "mode": "adjustment", "amount": "-1", "remark": "核减返工"},
+            {"category": "成品运费", "name": "送货", "mode": "freight", "weight": "2", "unit_price": "2.5"},
+        ])
+        headers = {"Accept": "application/json"}
+        preview = self.post("/costs/preview", inputs).get_json()["record"]
+        saved = self.post("/costs/new", inputs).get_json()["record"]
+        url = "/costs/" + saved["id"]
+        opened = self.client.get(url, headers=headers).get_json()["record"]
+        page = self.client.get("/costs/new?copy=" + saved["id"]).get_data(as_text=True)
+        draft = json.loads(unescape(re.search(r'data-record="([^"]+)"', page).group(1)))
+        copied = self.post("/costs/new", self.payload(code=self.code + "-COPY", items=draft["items"],
+                           suggested_tax_price_override=draft["suggested_tax_price_override"])).get_json()["record"]
+        for sheet in (preview, saved, opened, draft, copied):
+            self.assertNotIn("approved_cost", sheet)
+            self.assertEqual((sheet["net_cost"], sheet["minimum_tax_price"], sheet["suggested_tax_price"]),
+                             ("100", "137.5", "150"))
+            self.assertEqual(sheet["items"][1]["remark"], "核减返工")
+        for code in (self.code, copied["code"]):
+            def quote(freight):
+                result = self.client.get(f"/costs?stage=finished&freight={freight}&q={code}", headers=headers)
+                return result.get_json()["result"]["quotes"][code]
+            full, reduced = quote(1), quote(0)
+            self.assertEqual(reduced["net_cost"], "95")
+            check_sample(self, "制造95运费5整件与去运费最低含税", full["net_cost"], full["minimum_tax_price"],
+                         reduced["minimum_tax_price"], copied["suggested_tax_price"])
+        for value in ("80", 0, None, ""):
+            fields = {"approved_cost": value, "version": 1}
+            for path in ("/costs/preview", "/costs/new", url):
+                with self.subTest(path=path, value=value):
+                    rejected = self.post(path, {**inputs, "code": self.code + "-BLOCK", **fields})
+                    self.assertEqual(rejected.status_code, 409)
+        self.assertEqual(self.service.list(q=self.code)["total"], 2)
+        self.assertEqual([r["after"] for r in self.service.revisions(saved["id"])], [saved])
+        for items in ([], [dict(inputs["items"][0], amount="")]):
+            changes = {"version": 1, "items": items, "suggested_tax_price_override": "150"}
+            incomplete = self.post("/costs/preview", changes).get_json()["record"]
+            self.assertIsNone(incomplete["minimum_tax_price"])
+            self.assertEqual(incomplete["suggested_tax_price"], "150")
+
     def test_real_csrf_and_server_actor_price_and_conflict(self):
         token = self.csrf()
         self.web.app.config["TESTING"] = False
@@ -370,6 +423,7 @@ class CostingFormalWebTest(WebAppTestBase):
                     record["suggested_tax_price"])
 
         copy_page = self.client.get(f"/costs/new?copy={stored['id']}").get_data(as_text=True)
+        self.assertNotIn("approved_cost", copy_page)
         copied = json.loads(unescape(re.search(r'data-record="([^"]+)"', copy_page).group(1)))
         self.assertEqual(amounts(copied), ("100", "100", "100", "100", "100", "137.5", "137.5"))
         expected = ("100", "100", "100", "100", "100", "137.5", "137.5")

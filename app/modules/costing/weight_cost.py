@@ -14,8 +14,21 @@ WEIGHT_SOURCE_FIELDS = {"kind", "product_code", "name", "model", "spec", "source
                         "gross_weight", "net_weight", "scrap_weight"}
 
 
-def automatic_scrap_credit(theoretical: Fraction | None) -> Fraction:
-    return max(Fraction(), theoretical - 1) if theoretical is not None else Fraction()
+def scrap_amounts(rows, price, override):
+    """The whole sheet, manufacturing and each selected scope use the same saved weights."""
+    weight = Fraction()
+    complete = True
+    for row in rows:
+        if not row.get("scrap_expected"):
+            continue
+        if row.get("scrap_issue") or row.get("scrap_total_weight") is None:
+            complete = False
+        else:
+            weight += read_amount(row, "scrap_total_weight")
+    known = weight * fraction(price)
+    theory = known if complete else None
+    credit = fraction(override) if override is not None else max(Fraction(), (theory or Fraction()) - 1)
+    return weight, known, theory, credit
 
 
 def weight_snapshot(value: object) -> dict[str, str | None]:
@@ -109,6 +122,11 @@ def _prepare_weight(row, values, raw, prior):
             values["weight"] = number(source["gross_weight"], "weight")
     if source is None:
         _retain_rate_source(row, raw, prior)
+        # A manual weight cannot cancel scrap review while retaining the same
+        # confirmed stamping. An explicit move to a fee drops the grade binding.
+        if (row["mode"] == "weight" and existing and not expected
+                and row.get("grade_source", {}).get("source_id") == existing["source_id"]):
+            raise CostingValidationError("冲压件取重依据已清除，请重新取重或确认手填重量并核对废料。", "scrap_expected")
     expected = row["mode"] == "weight" and (bool(source) or expected)
     if expected and is_stamping_charge_excluded({**row, "weight_source": source}):
         if source:
@@ -141,18 +159,11 @@ def prepare_scrap(data, previous, raw_items, row_inputs, previous_items):
     if price is None:
         price = Decimal(2)
     override = number(data.get("scrap_credit_override"), "scrap_credit_override")
-    rows = [row for row, _ in row_inputs]
-    complete = not any(row["scrap_issue"] for row in rows)
-    weight = sum((read_amount(row, "scrap_total_weight") for row in rows if row["scrap_total_weight"] is not None), Fraction())
-    known = weight * fraction(price)
+    weight, known, theory, credit = scrap_amounts((row for row, _ in row_inputs), price, override)
     if weight > MAX_VALUE or known > MAX_VALUE:
         raise CostingValidationError("冲压件废料合计超出允许范围。", "scrap_unit_price")
-    theory = known if complete else None
-    credit = fraction(override) if override is not None else None
-    if credit is None:
-        credit = automatic_scrap_credit(theory)
     return {
         "scrap_mode": "auto", "scrap_unit_price": decimal_text(price),
         "scrap_credit_override": decimal_text(override) if override is not None else None,
-        "scrap_complete": complete, "scrap_known_weight": decimal_text(weight), "scrap_known_amount": decimal_text(known),
+        "scrap_complete": theory is not None, "scrap_known_weight": decimal_text(weight), "scrap_known_amount": decimal_text(known),
     }, {"theoretical_scrap": theory, "scrap_credit": credit}

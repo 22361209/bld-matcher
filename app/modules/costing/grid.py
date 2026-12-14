@@ -9,7 +9,7 @@ from .formatters import format_cost_money
 
 
 COLUMN_FILTER_FIELDS = (
-    "code", "name", "kind", "calculated", "approved", "scrap", "net",
+    "code", "name", "kind", "calculated", "scrap", "net",
     "minimum_price", "suggested_price", "status",
 )
 PRICE_LIST_COLUMNS = ("code", "name", "kind", "minimum_price", "suggested_price")
@@ -19,7 +19,7 @@ EMPTY_FILTER_VALUE = "__empty__"
 _VEHICLE_LITERAL = "__vehicle__:"
 _LEGACY_ARM_PREFIX = "摆臂 / "
 MONEY_FIELDS = {
-    "calculated": "calculated_cost", "approved": "approved_cost", "scrap": "scrap_credit",
+    "calculated": "calculated_cost", "scrap": "scrap_credit",
     "net": "net_cost", "minimum_price": "minimum_tax_price", "suggested_price": "suggested_tax_price",
 }
 FULL_LIST_RECORD_FIELDS = (*LIST_IDENTITY_FIELDS, *MONEY_FIELDS.values(), "status")

@@ -76,7 +76,11 @@ def _projected_child(child: dict, changes: dict, pending: list) -> dict:
         rows.append(row)
     if remaining:
         raise CostingValidationError("子单的调价明细不存在。")
-    return calculate_cost({**child, "items": rows})
+    # A historical child may have had a whole-sheet override. Component
+    # prices have always used its manufacturing lines only.
+    inputs = {**child, "items": rows}
+    inputs.pop("approved_cost", None)
+    return calculate_cost(inputs)
 
 
 def component_lines(record):
@@ -87,9 +91,9 @@ def component_lines(record):
             yield line, source
 
 
-def check_component_prices(parent: dict, history: dict, identities: set) -> set[str]:
-    """Return every referenced identity, including inputs of a projected price."""
-    referenced = set()
+def check_component_prices(parent: dict, history: dict, identities: set) -> set[tuple[str, int | None]]:
+    """Collect the actual child revisions used by each price, including nested projections."""
+    referenced: set[tuple[str, int | None]] = set()
     first = parent["version"] == 1
     normalized = first and parent["source"] == "normalized"
     table = parent["source_info"].get("projections", {})
@@ -102,16 +106,18 @@ def check_component_prices(parent: dict, history: dict, identities: set) -> set[
     while pending:
         line, source, proof, direct = pending.pop()
         key = source["id"]
-        referenced.add(key)
         if (key, source["code"], source["origin"]) not in identities:
             raise CostingValidationError(f"型号 {parent['code']} 引用的子单编号、型号或类型与修订历史不符。")
         if normalized and line["mode"] != "unit":
             raise CostingValidationError(f"型号 {parent['code']} 的首次整理记录须按件引用同批子单。")
         if not normalized and line["mode"] == "estimate" and line.get("unit_price") is None:
+            # The binding needs a child but cannot prove a particular revision.
+            referenced.add((key, None))
             continue
         if (not isinstance(proof, dict) or set(proof) - {"version", "projection"}
                 or type(proof.get("version")) is not int or not 1 <= proof["version"] <= len(history[key])):
             raise CostingValidationError(f"型号 {parent['code']} 缺少有效的子单取价版本。")
+        referenced.add((key, proof["version"]))
         token = proof.get("projection")
         if "projection" in proof and (not isinstance(token, str) or not token):
             raise CostingValidationError("子单的调价依据无效。")

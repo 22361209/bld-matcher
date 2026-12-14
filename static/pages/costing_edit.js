@@ -9,9 +9,9 @@ import {costAmountLabel, setCostInput} from "./costing_numbers.js";
 export {costAmountLabel} from "./costing_numbers.js";
 
 const text = (value) => (value == null ? "" : String(value));
-const COST_FIELDS = ["code", "kind", "name", "brand", "models", "remark", "approved_cost", "scrap_unit_price", "scrap_credit_override", "suggested_tax_price_override"];
+const COST_FIELDS = ["code", "kind", "name", "brand", "models", "remark", "scrap_unit_price", "scrap_credit_override", "suggested_tax_price_override"];
 const ITEM_FIELDS = ["id", "weight_choice", "grade_choice", "scrap_expected", "name", "category", "product_code", "material_attribute", "spec", "supplier", "remark", "mode", ...NUMERIC_FIELDS, "review_note"];
-const SUMMARY_INPUTS = new Set(["approved_cost", "scrap_unit_price", "scrap_credit_override", "suggested_tax_price_override"]);
+const SUMMARY_INPUTS = new Set(["scrap_unit_price", "scrap_credit_override", "suggested_tax_price_override"]);
 const MISSING_ITEM_NAME = "请填写成本项名称";
 
 const MANUFACTURING_INPUTS = new Set(["name", "kind", "spec", "material_attribute"]);

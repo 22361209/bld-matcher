@@ -17,6 +17,7 @@ SCHEMA_VERSION = 8
 TRIAL_ARCHIVE_NOTICE = "成本试用库格式不受支持。请保留原目录和备份，在新目录初始化后导入已核对的资料。"
 LIST_ORDER = {"updated": "updated_at DESC, code ASC", "code": "code ASC", "code_desc": "code DESC"}
 SUMMARY_COLUMNS = ("id", "code", "kind", "name", "brand", "models", "status")
+# Check the retired field even for price-only reads. displayed_cost strips its null placeholder.
 SUMMARY_FIELDS = ("calculated_cost", "approved_cost", "scrap_credit", "net_cost", "net_cost_fraction", "suggested_tax_price_override",
                   "scrap_mode", "scrap_complete", "scrap_credit_override", "theoretical_scrap")
 
@@ -40,23 +41,33 @@ def _trial_tables(connection: sqlite3.Connection) -> dict[str, str]:
 
 def require_trial_schema(path: Path) -> None:
     """The serving process may verify, but must never initialize or migrate, a trial ledger."""
+    from .detail_migration import needs_detail_migration
+
     try:
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as connection:
             if not _trial_tables(connection):
                 raise ValueError(TRIAL_ARCHIVE_NOTICE)
+            if needs_detail_migration(connection):
+                raise ValueError("试用库仍有整单核定成本。请先备份，再运行 init 按保存的成本明细升级。")
     except sqlite3.Error as exc:
         raise ValueError("无法核对成本试用数据库，请检查文件和访问权限。") from exc
 
 
-def initialize_costing_database(path: Path) -> None:
+def initialize_costing_database(path: Path, *, existing: bool = False) -> None:
     """Explicitly initialize an isolated trial store; never migrate an unrelated database."""
     path = Path(path).resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
-    with closing(sqlite3.connect(path)) as connection, connection:
+    database = sqlite3.connect(path.as_uri() + "?mode=rw", uri=True) if existing else sqlite3.connect(path)
+    with closing(database) as connection, connection:
         connection.execute("PRAGMA foreign_keys=ON")
         connection.execute("BEGIN IMMEDIATE")
         if _trial_tables(connection):
+            from .detail_migration import migrate_detail_costs
+
+            migrate_detail_costs(connection)
             return
+        if existing:
+            raise ValueError(TRIAL_ARCHIVE_NOTICE)
         connection.execute(f"CREATE TABLE costing_schema (version INTEGER PRIMARY KEY CHECK(version = {SCHEMA_VERSION}))")
         install_current_schema(connection)
         connection.execute("INSERT INTO costing_schema(version) VALUES (?)", (SCHEMA_VERSION,))

@@ -18,7 +18,7 @@ from app.modules.costing.transfer_service import _validated_snapshot, snapshot_d
 from app.modules.costing.values import number
 from app.modules.exact_money import quantize
 
-HEADER = {"code", "kind", "name", "brand", "models", "remark", "approved_cost", "suggested_tax_price_override",
+HEADER = {"code", "kind", "name", "brand", "models", "remark", "suggested_tax_price_override",
           "scrap_unit_price", "scrap_credit_override", "items", "expected_net", "expected_manufacturing"}
 LINE = {"category", "category_id", "category_group", "name", "spec", "product_code", "supplier", "material_attribute",
         "remark", "mode", "estimate_mode", "estimate_amount", "review_note", "component", "confirm_component_use",

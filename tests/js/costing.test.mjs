@@ -5,11 +5,11 @@ import {costQuantityLabel, setCostInput} from "../../static/pages/costing_number
 import {createLineCategories} from "../../static/pages/costing_line_category.js";
 
 test("preview runs for the line product code and financial inputs, while descriptive edits stay local", () => {
-  for (const key of ["code", "name", "kind", "brand", "models", "category", "supplier", "spec", "material_attribute", "remark", "review_note"]) {
+  for (const key of ["code", "name", "kind", "brand", "models", "category", "supplier", "spec", "material_attribute", "remark", "review_note", "approved_cost"]) {
     assert.equal(isCostCalculationField(key), false, key);
   }
   for (const key of ["product_code", "mode", "amount", "unit_price", "quantity", "units_per_box", "weight", "processing_fee",
-    "length", "width", "height", "strap_rate", "approved_cost", "scrap_unit_price", "scrap_credit_override", "suggested_tax_price_override"]) {
+    "length", "width", "height", "strap_rate", "scrap_unit_price", "scrap_credit_override", "suggested_tax_price_override"]) {
     assert.equal(isCostCalculationField(key), true, key);
   }
 });
@@ -43,7 +43,7 @@ test("a late preview supplies numeric warnings separately from the editable name
     {review_note: "", issues: ["请填写重量"]},
   ];
   const issues = items.flatMap((item, i) => item.issues.map((issue) => `第 ${i + 1} 项：${issue}`));
-  const sheetWarning = "废料抵减额超过采用成本，请核对";
+  const sheetWarning = "废料抵减额超过明细合计，请核对";
   assert.deepEqual(calculationIssues({items, issues: [...issues, sheetWarning]}), {
     rows: [[note], ["请填写重量"]], sheet: [sheetWarning],
   });
@@ -55,10 +55,10 @@ test("write payload preserves zeros, blanks, decimal strings and item identities
     id: "old", code: "K0001", version: 7, approved_cost: "0", source_info: {filename: "private"},
     actor: "forged", calculated_cost: "900", theoretical_scrap: "-0.4",
     items: [{id: "item1", name: "<script>", mode: "weight", quantity: "", unit_price: "4.500000001", weight: "0.5", processing_fee: "0", source_info: {row: 8}, line_total: "999", review_note: ""}],
-  }, {code: "K0002", scrap_credit_override: ""});
+  }, {code: "K0002", approved_cost: "80", scrap_credit_override: ""});
   assert.equal(payload.code, "K0002");
   assert.equal(payload.version, 7);
-  assert.equal(payload.approved_cost, "0");
+  assert.equal("approved_cost" in payload, false);
   assert.equal(payload.scrap_credit_override, "");
   assert.equal("scrap_credit" in payload, false);
   assert.equal("theoretical_scrap" in payload, false);
@@ -131,7 +131,7 @@ test("display distinguishes unknown values, actual zero and negative adjustments
 });
 
 test("financial and weight inputs show four places and retain the exact saved value", () => {
-  for (const key of ["weight", "amount", "unit_price", "processing_fee", "strap_rate", "approved_cost"]) {
+  for (const key of ["weight", "amount", "unit_price", "processing_fee", "strap_rate", "scrap_credit_override", "suggested_tax_price_override"]) {
     const input = {type: "number", dataset: {itemField: key}};
     setCostInput(input, "0.123456789");
     assert.equal(input.value, "0.1235", key);

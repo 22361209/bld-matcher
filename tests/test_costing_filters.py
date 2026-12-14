@@ -34,7 +34,7 @@ class CostingFiltersTest(unittest.TestCase):
     @staticmethod
     def sheet(code, amount="80", **overrides):
         return {"code": code, "kind": "arm", "name": "摆臂", "models": "车型 A",
-                "items": [{"category": "焊接组件", "name": "已核定明细", "mode": "fixed", "amount": amount}], **overrides}
+                "items": [{"category": "焊接组件", "name": "主板", "mode": "fixed", "amount": amount}], **overrides}
 
     def test_filters_scan_full_dataset_before_pagination_and_keep_code_order(self):
         seed(self.service, [
@@ -50,11 +50,11 @@ class CostingFiltersTest(unittest.TestCase):
         self.assertEqual([row["code"] for row in descending["records"]], ["K123", "K121"])
 
     def test_each_business_column_and_combination_filter(self):
-        target = self.service.create(self.sheet("K001", "80", approved_cost="100", scrap_credit_override="20",
+        target = self.service.create(self.sheet("K001", "100", scrap_credit_override="20",
                                                suggested_tax_price_override="130"), actor="tester")
         self.service.create(self.sheet("Q001", "32", kind="ball", name="球头", models="车型 B"), actor="tester")
-        expected = {"code": "K001", "name": "摆臂 / 车型 A", "kind": "arm", "calculated": "80",
-                    "approved": "100", "scrap": "20", "net": "80", "minimum_price": "110",
+        expected = {"code": "K001", "name": "摆臂 / 车型 A", "kind": "arm", "calculated": "100",
+                    "scrap": "20", "net": "80", "minimum_price": "110",
                     "suggested_price": "130", "status": "ready"}
         self.assertEqual(set(expected), set(COLUMN_FILTER_FIELDS))
         for field, value in expected.items():
@@ -91,8 +91,8 @@ class CostingFiltersTest(unittest.TestCase):
 
     def test_empty_values_are_selectable_and_zero_is_distinct(self):
         empty = self.service.create(self.sheet("EMPTY", name="", models="", items=[]), actor="tester")
-        zero = self.service.create(self.sheet("ZERO", "0", approved_cost="0", scrap_credit_override="0"), actor="tester")
-        for field in ("name", "calculated", "approved", "net", "minimum_price", "suggested_price"):
+        zero = self.service.create(self.sheet("ZERO", "0", scrap_credit_override="0"), actor="tester")
+        for field in ("name", "calculated", "net", "minimum_price", "suggested_price"):
             with self.subTest(field=field):
                 result = self.service.list(column_filters={field: [EMPTY_FILTER_VALUE]})
                 self.assertEqual([row["id"] for row in result["records"]], [empty["id"]])
@@ -239,8 +239,9 @@ class CostingFilterWebTest(unittest.TestCase):
         # An exact value after the original first page is still queryable through the public route.
         exact = self.client.get("/?cf_code=K054", headers={"Accept": "application/json"}).get_json()["result"]
         self.assertEqual([row["code"] for row in exact["records"]], ["K054"])
-        self.assertEqual(body.count("data-column-filter-trigger"), 10)
-        self.assertEqual(body.count("data-column-drag-handle"), 12)
+        self.assertNotIn("cf_approved", body)
+        self.assertEqual(body.count("data-column-filter-trigger"), 9)
+        self.assertEqual(body.count("data-column-drag-handle"), 11)
         self.assertIn('data-column-drag-handle data-column-label="操作"', body)
         self.assertIn('data-column-order-status', body)
 
@@ -248,9 +249,15 @@ class CostingFilterWebTest(unittest.TestCase):
         headers = {"X-CSRF-Token": self.token, "Accept": "application/json"}
         raw = {**CostingFiltersTest.sheet("A"), "minimum_tax_price": "1", "suggested_tax_price": "2",
                "suggested_tax_price_override": "120"}
+        for path in ("/costs/new", "/costs/preview"):
+            self.assertEqual(self.client.post(path, json={**raw, "approved_cost": "0"}, headers=headers).status_code, 409)
+        self.assertEqual(self.service.list()["total"], 0)
         created = self.client.post("/costs/new", json=raw, headers=headers).get_json()["record"]
         self.assertEqual((created["minimum_tax_price"], created["suggested_tax_price"]), ("110", "120"))
         changes = {"id": created["id"], "version": created["version"], "suggested_tax_price_override": "125"}
+        invalid = self.client.post(f"/costs/{created['id']}", json={**changes, "approved_cost": "1"}, headers=headers)
+        self.assertEqual(invalid.status_code, 409)
+        self.assertEqual(self.service.get(created["id"]), created)
         preview = self.client.post("/costs/preview", json=changes, headers=headers).get_json()["record"]
         self.assertEqual(preview["suggested_tax_price"], "125")
         self.assertEqual(self.service.get(created["id"])["suggested_tax_price"], "120")

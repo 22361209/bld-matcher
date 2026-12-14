@@ -23,28 +23,39 @@ class CostingDomainTest(unittest.TestCase):
              "length": "56", "width": "42", "height": "12", "strap_rate": "0.056"},
             {"category": "成品运费", "name": "运费", "mode": "freight", "unit_price": "0.6", "weight": "1.5"},
             {"name": "返还", "mode": "adjustment", "amount": "-0.2"},
-        ], approved_cost="8", scrap_credit_override="0.5"))
+        ], scrap_credit_override="0.5"))
         self.assertEqual(result["code"], "K6001B")
         self.assertEqual([item["line_total"] for item in result["items"]],
                          ["5.535", "0.9175", "0.75", "0.324152", "0.9", "-0.2"])
         self.assertEqual(result["calculated_cost"], "8.226652")
-        self.assertEqual(result["effective_cost"], "8")
-        self.assertEqual(result["net_cost"], "7.5")
+        self.assertNotIn("approved_cost", result)
+        self.assertEqual(result["effective_cost"], "8.226652")
+        self.assertEqual(result["net_cost"], "7.726652")
+        self.assertEqual(result["minimum_tax_price"], "10.63")
         self.assertEqual(result["theoretical_scrap"], "0.8")
         self.assertEqual(result["status"], "ready")
 
-    def test_missing_is_not_zero_and_approved_zero_is_intentional(self):
+    def test_missing_amount_blocks_a_minimum_but_explicit_zero_is_valid(self):
         result = calculate_cost(self.sheet([
             {"name": "已知", "amount": "2.5"}, {"name": "未知", "amount": None},
-        ], approved_cost="0"))
+        ], suggested_tax_price_override="12"))
         self.assertEqual(result["known_subtotal"], "2.5")
         self.assertIsNone(result["calculated_cost"])
-        self.assertEqual(result["effective_cost"], "0")
-        self.assertEqual(result["net_cost"], "0")
+        self.assertIsNone(result["effective_cost"])
+        self.assertIsNone(result["net_cost"])
+        self.assertIsNone(result["minimum_tax_price"])
+        self.assertEqual(result["suggested_tax_price"], "12")
         self.assertEqual(result["status"], "draft")
         result = calculate_cost(self.sheet([{"name": "免收费用", "amount": "0"}]))
         self.assertEqual(result["calculated_cost"], "0")
+        self.assertEqual(result["minimum_tax_price"], "0")
         self.assertEqual(result["status"], "ready")
+
+    def test_whole_sheet_override_is_rejected_even_for_zero_and_missing_lines(self):
+        for items in ([], [{"name": "主板", "amount": None}], [{"name": "主板", "amount": "95"}]):
+            for value in ("80", "0", 0):
+                with self.subTest(items=items, value=value), self.assertRaises(CostingValidationError):
+                    calculate_cost(self.sheet(items, approved_cost=value))
 
     def test_weight_quantity_and_processing_fee_are_per_piece(self):
         result = calculate_cost(self.sheet([
