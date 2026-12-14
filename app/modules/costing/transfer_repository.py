@@ -9,10 +9,10 @@ from app.platform.audit_store import log_event
 
 from .domain import CostingConflict, CostingValidationError
 from .repository import SQLiteCostingRepository
-from .transfer_pairs import format_version_for
 
 
 RECORD_COLUMNS = ("id", "code", "kind", "name", "brand", "models", "status", "version", "created_at", "updated_at")
+LEDGER_VERSION = 8
 
 
 def _json(value: object) -> str:
@@ -48,7 +48,7 @@ def read_content(connection: sqlite3.Connection) -> dict:
     reference_data = json.loads(references[0][1]) if references else None
     if references and not isinstance(reference_data, dict):
         raise CostingValidationError("已有成本参考行内容无效，不能当作空资料覆盖。")
-    return {"format_version": format_version_for(records, revisions), "records": records, "revisions": revisions,
+    return {"format_version": LEDGER_VERSION, "records": records, "revisions": revisions,
             "references": reference_data}
 
 
@@ -96,7 +96,7 @@ class CostingTransferRepository:
     def audit(self, *, actor: str, digest: str, records: int, revisions: int) -> None:
         assert self.connection is not None
         if self.connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='audit_logs'").fetchone():
-            log_event(self.connection, "接入成本试用资料", "costing_transfer", digest,
+            log_event(self.connection, "接入规范成本资料", "costing_transfer", digest,
                       detail=f"保留 {records} 个型号、{revisions} 条修订及原始来源；未覆盖其他业务资料。", actor=actor)
 
     def commit(self) -> None:

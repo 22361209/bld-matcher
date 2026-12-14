@@ -9,18 +9,21 @@ from app.modules.costing.domain import CostingValidationError, calculate_cost
 class CostingDomainTest(unittest.TestCase):
     @staticmethod
     def sheet(items, **overrides):
-        return {"code": " k6001b ", "kind": "arm", "items": items, **overrides}
+        return {"code": " k6001b ", "kind": "arm", "items": [{"category": "焊接组件", **row} for row in items], **overrides}
 
     def test_real_packaging_weight_piece_and_credit_rules_are_separate(self):
         result = calculate_cost(self.sheet([
-            {"name": "主板", "mode": "weight", "unit_price": "4.5", "weight": "1.23"},
+            {"name": "主板", "mode": "weight", "unit_price": "4.5", "weight": "1.23", "product_code": "QA1",
+             "weight_source": {"kind": "stamping", "product_code": "QA1", "name": "主板", "source_id": "qa1",
+                               "gross_weight": "1.23", "net_weight": "0.83", "scrap_weight": "0.4",
+                               "pieces": "1", "model": "6001", "spec": "2 mm"}},
             {"name": "焊接管", "mode": "weight", "unit_price": "6.5", "weight": "0.095", "processing_fee": "0.3"},
             {"name": "螺栓", "mode": "unit", "unit_price": "0.25", "quantity": "3"},
-            {"name": "纸箱", "mode": "package", "unit_price": "6.1", "quantity": "20",
+            {"category": "外包装", "name": "纸箱", "mode": "package", "unit_price": "6.1", "units_per_box": "20",
              "length": "56", "width": "42", "height": "12", "strap_rate": "0.056"},
-            {"name": "运费", "mode": "freight", "unit_price": "0.6", "weight": "1.5"},
+            {"category": "成品运费", "name": "运费", "mode": "freight", "unit_price": "0.6", "weight": "1.5"},
             {"name": "返还", "mode": "adjustment", "amount": "-0.2"},
-        ], approved_cost="8", scrap_credit="0.5", theoretical_scrap="0.8"))
+        ], approved_cost="8", scrap_credit_override="0.5"))
         self.assertEqual(result["code"], "K6001B")
         self.assertEqual([item["line_total"] for item in result["items"]],
                          ["5.535", "0.9175", "0.75", "0.324152", "0.9", "-0.2"])
@@ -59,13 +62,13 @@ class CostingDomainTest(unittest.TestCase):
         self.assertIsInstance(result["items"][0]["unit_price"], str)
 
     def test_box_zero_divisor_is_rejected_and_missing_divisor_is_draft(self):
-        item = {"name": "包装", "mode": "package", "unit_price": "4", "strap_rate": "0"}
+        item = {"category": "外包装", "name": "包装", "mode": "package", "unit_price": "4", "strap_rate": "0"}
         result = calculate_cost(self.sheet([item]))
         self.assertIsNone(result["calculated_cost"])
         self.assertIn("每箱装几只", " ".join(result["issues"]))
         with self.assertRaisesRegex(CostingValidationError, "必须大于"):
-            calculate_cost(self.sheet([{**item, "quantity": "0"}]))
-        result = calculate_cost(self.sheet([{**item, "quantity": "2"}]))
+            calculate_cost(self.sheet([{**item, "units_per_box": "0"}]))
+        result = calculate_cost(self.sheet([{**item, "units_per_box": "2"}]))
         self.assertEqual(result["calculated_cost"], "2")
 
     def test_invalid_numbers_and_overflow_are_rejected(self):
@@ -75,14 +78,16 @@ class CostingDomainTest(unittest.TestCase):
         with self.assertRaisesRegex(CostingValidationError, "计算金额"):
             calculate_cost(self.sheet([{"name": "费用", "mode": "unit", "unit_price": "1e12", "quantity": "2"}]))
 
-    def test_review_notes_and_negative_scrap_require_attention(self):
+    def test_review_notes_are_independent_of_derived_scrap(self):
         result = calculate_cost(self.sheet([
             {"name": "待核对工费", "amount": "2", "review_note": "原表复杂公式，保留原值待核对"},
         ], theoretical_scrap="-0.4"))
         self.assertEqual(result["status"], "draft")
-        self.assertEqual(result["theoretical_scrap"], "-0.4")
+        self.assertEqual(result["theoretical_scrap"], "0")
         self.assertEqual(result["calculated_cost"], "2")
-        self.assertEqual(len(result["issues"]), 2)
+        self.assertEqual(len(result["issues"]), 1)
+        with self.assertRaises(CostingValidationError):
+            calculate_cost(self.sheet([], scrap_credit_override="-0.4"))
 
     def test_missing_name_and_empty_sheet_remain_savable_drafts(self):
         for items in ([], [{"amount": "1"}]):

@@ -1,4 +1,4 @@
-"""Session-bound previews for the one-time adoption of a trial cost ledger."""
+"""Session-bound previews for the one-time adoption of a reviewed cost ledger."""
 from __future__ import annotations
 
 import json
@@ -26,7 +26,7 @@ class CostingTransferPreviewService:
 
     def preview(self, upload, *, owner: str) -> tuple[dict, str]:
         if not upload or not str(upload.filename or "").lower().endswith(".json"):
-            raise CostingValidationError("请选择从成本试用导出的 .json 接入包。")
+            raise CostingValidationError("请选择已核对的新版成本 .json 接入包。")
         raw = upload.stream.read(MAX_TRANSFER_BYTES + 1)
         if len(raw) > MAX_TRANSFER_BYTES:
             raise CostingValidationError(f"成本接入包不能超过 {MAX_TRANSFER_MIB} MiB。")
@@ -71,7 +71,7 @@ class CostingTransferPreviewService:
                 raise CostingValidationError("接入预览不属于当前登录。")
             result = self.service.apply(payload["snapshot"], actor=actor, expected_digest=value.get("digest", ""))
         except Exception:
-            logger.exception("Cost trial adoption failed", extra={"preview_id": identifier})
+            logger.exception("Cost ledger adoption failed", extra={"preview_id": identifier})
             claimed.replace(path)
             raise
         claimed.unlink(missing_ok=True)

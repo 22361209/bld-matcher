@@ -78,3 +78,16 @@ def install_schema(connection: sqlite3.Connection) -> None:
         connection.execute("DROP TABLE costing_records_062")
         if connection.execute("PRAGMA foreign_key_check(costing_revisions)").fetchone():
             raise ValueError("成本修订存在缺失的成本单，请核对后再升级。")
+
+
+def install_current_schema(connection: sqlite3.Connection) -> None:
+    """Keep the complete pre-v8 ledger separate, without converting any financial facts."""
+    if any(row[1] == "ledger_format" for row in connection.execute("PRAGMA table_info(costing_records)")):
+        return
+    if connection.execute("PRAGMA table_info(costing_records)").fetchone():
+        connection.execute("DROP INDEX IF EXISTS costing_records_status")
+        # SQLite keeps the original foreign key pointing to the renamed parent.
+        for table in ("costing_records", "costing_revisions", "costing_reference_data"):
+            connection.execute(f"ALTER TABLE {table} RENAME TO archive_{table}_064")
+    _install(connection, SCHEMA)
+    connection.execute("ALTER TABLE costing_records ADD COLUMN ledger_format INTEGER NOT NULL DEFAULT 8 CHECK (ledger_format=8)")

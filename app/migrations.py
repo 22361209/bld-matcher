@@ -1478,6 +1478,24 @@ def _add_costing_line_categories_and_bushing(conn: sqlite3.Connection) -> None:
     install_schema(conn)
 
 
+def _new_cost_ledger(conn: sqlite3.Connection) -> None:
+    from .modules.costing.schema import install_current_schema
+
+    install_current_schema(conn)
+
+
+def _install_cost_price_sources(conn: sqlite3.Connection) -> None:
+    from .modules.costing.grade_rates import ensure_grade_rates
+    from .modules.tubes.costing import ensure_tube_costs
+
+    ensure_grade_rates(conn)
+    if not _columns(conn, "tube_items"):
+        _add_tube_weight_calculation(conn)
+    ensure_tube_costs(conn)
+    conn.execute("CREATE TABLE IF NOT EXISTS costing_source_identity (id TEXT PRIMARY KEY NOT NULL)")
+    conn.execute("INSERT INTO costing_source_identity SELECT lower(hex(randomblob(16))) WHERE NOT EXISTS (SELECT 1 FROM costing_source_identity)")
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     ("001_audit_log_actor", _add_audit_actor),
     ("002_product_price_and_image", _add_product_price_and_image),
@@ -1542,6 +1560,8 @@ MIGRATIONS: tuple[Migration, ...] = (
     ("061_costing_part_suppliers", _add_costing_part_suppliers),
     ("062_costing_part_directory_maintenance", _enable_costing_directory_maintenance),
     ("063_costing_line_categories_and_bushing", _add_costing_line_categories_and_bushing),
+    ("064_costing_reference_prices", _install_cost_price_sources),
+    ("065_costing_structured_ledger", _new_cost_ledger),
 )
 
 

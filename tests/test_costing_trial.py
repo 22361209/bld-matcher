@@ -1,15 +1,12 @@
 from __future__ import annotations
 
-import io
 import json
 import re
 import tempfile
 import unittest
-import zipfile
+from html import unescape
 from pathlib import Path
 from unittest.mock import patch
-
-from openpyxl import Workbook
 
 from app.modules.costing import trial_app as trial_app_module
 from app.modules.costing.trial_app import cost_money, create_trial_app, initialize_trial
@@ -22,14 +19,6 @@ PASSWORD = "costing-test-password-123"
 def payload(code="KTESTLA"):
     return {"code": code, "kind": "arm", "items": [{"category": "衬套组件", "name": "衬套", "mode": "unit", "unit_price": "0.25",
                                                    "quantity": "3"}]}
-
-
-def workbook_bytes():
-    workbook = Workbook()
-    stream = io.BytesIO()
-    workbook.save(stream)
-    stream.seek(0)
-    return stream
 
 
 class CostingTrialTest(unittest.TestCase):
@@ -77,6 +66,17 @@ class CostingTrialTest(unittest.TestCase):
         self.assertNotIn("展开成本核算导航", body)
         self.assertIn("试用环境可录入手工重量", body)
 
+    def test_manual_weight_remains_available_without_formal_lookup_controls(self):
+        token = self.login()
+        body = self.client.get("/costs/new").get_data(as_text=True)
+        self.assertNotIn("data-weight-lookup-url", body)
+        self.assertNotIn("data-refresh-stamps", body)
+        data = {**payload(), "items": [{"category": "焊接组件", "name": "主板", "mode": "weight",
+                                       "product_code": "P1", "unit_price": "3", "weight": "0.55"}]}
+        record = self.post("/costs/new", data, token).get_json()["record"]
+        self.assertEqual(record["net_cost"], "1.65")
+        self.assertIsNone(record["items"][0]["weight_source"])
+
     def test_authentication_and_csrf_are_enforced_even_in_testing(self):
         self.assertEqual(self.client.get("/", headers={"Accept": "application/json"}).status_code, 401)
         self.assertEqual(self.client.post("/login", data={"password": PASSWORD}).status_code, 400)
@@ -104,10 +104,11 @@ class CostingTrialTest(unittest.TestCase):
         self.assertNotEqual(result["created_by"], "forged")
         self.assertEqual(self.post("/costs/new", raw, token).status_code, 409)
         result["items"][0]["unit_price"] = "0.30"
-        updated = self.post(f"/costs/{result['id']}", result, token)
+        changes = {"version": result["version"], "items": result["items"]}
+        updated = self.post(f"/costs/{result['id']}", changes, token)
         self.assertEqual(updated.status_code, 200)
         self.assertEqual(updated.get_json()["record"]["calculated_cost"], "0.9")
-        self.assertEqual(self.post(f"/costs/{result['id']}", result, token).status_code, 409)
+        self.assertEqual(self.post(f"/costs/{result['id']}", changes, token).status_code, 409)
         reloaded = self.client.get(f"/costs/{result['id']}", headers={"Accept": "application/json"}).get_json()["record"]
         self.assertEqual(reloaded["calculated_cost"], "0.9")
         self.assertEqual(len(self.app.extensions["costing_service"].revisions(result["id"])), 2)
@@ -127,7 +128,14 @@ class CostingTrialTest(unittest.TestCase):
         self.assertEqual(client.get("/", headers={"Accept": "application/json"}).status_code, 200)
         self.assertEqual(self.post("/costs/new", payload(), token, client).status_code, 403)
         self.assertEqual(self.post("/costs/preview", payload(), token, client).status_code, 403)
-        self.assertEqual(client.get("/import").status_code, 403)
+        self.assertEqual(client.get("/import").status_code, 404)
+
+    def test_retired_workbook_routes_do_not_accept_imports(self):
+        token = self.login()
+        self.assertEqual(self.client.get("/import").status_code, 404)
+        for url in ("/import/preview", "/import/apply"):
+            self.assertEqual(self.post(url, {"preview_token": "obsolete"}, token).status_code, 404)
+        self.assertEqual(self.app.extensions["costing_service"].list()["total"], 0)
 
     def test_copy_form_keeps_original_and_create_is_independent(self):
         token = self.login()
@@ -137,59 +145,11 @@ class CostingTrialTest(unittest.TestCase):
         editor = response.get_data(as_text=True)
         self.assertIn('data-list-url="/"', editor)
         self.assertIn('form="costing-editor" data-costing-leave-save', editor)
-        copied = self.post("/costs/new", {**original, "code": "KTESTRA", "items": original["items"]}, token)
+        draft = json.loads(unescape(re.search(r'data-record="([^"]+)"', editor).group(1)))
+        copied = self.post("/costs/new", {"code": "KTESTRA", "items": draft["items"]}, token)
         self.assertEqual(copied.status_code, 201)
         self.assertNotEqual(copied.get_json()["record"]["items"][0]["id"], original["items"][0]["id"])
         self.assertEqual(self.app.extensions["costing_service"].get(original["id"])["version"], 1)
-
-    def test_import_preview_is_bound_to_session_and_single_use(self):
-        token = self.login()
-        parsed = {"records": [payload("IMPORT1")], "warnings": [], "summary": {}, "references": {"cartons": []}}
-        with patch("app.modules.costing.workbook_import.parse_cost_workbook", return_value=parsed):
-            preview = self.client.post("/import/preview", data={"file": (workbook_bytes(), "cost.xlsx")},
-                                       headers={"X-CSRF-Token": token, "Accept": "application/json"})
-        self.assertEqual(preview.status_code, 200)
-        preview_token = preview.get_json()["preview_token"]
-        second = self.app.test_client()
-        second_csrf = self.login(second)
-        response = self.post("/import/apply", {"preview_token": preview_token}, second_csrf, second)
-        self.assertEqual(response.status_code, 422)
-        response = self.post("/import/apply", {"preview_token": preview_token}, token)
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.get_json()["imported"], 1)
-        self.assertEqual(self.post("/import/apply", {"preview_token": preview_token}, token).status_code, 409)
-        self.assertEqual(list((self.directory / "previews").glob("*.json")), [])
-
-    def test_import_rejects_invalid_archive_and_foreign_signature(self):
-        token = self.login()
-        response = self.client.post("/import/preview", data={"file": (io.BytesIO(b"bad"), "cost.xlsx")},
-                                    headers={"X-CSRF-Token": token, "Accept": "application/json"})
-        self.assertEqual(response.status_code, 422)
-        self.assertEqual(self.post("/import/apply", {"preview_token": "tampered"}, token).status_code, 422)
-        stream = io.BytesIO()
-        with zipfile.ZipFile(stream, "w") as archive:
-            archive.writestr("readme.txt", "not xlsx")
-        stream.seek(0)
-        response = self.client.post("/import/preview", data={"file": (stream, "cost.xlsx")},
-                                    headers={"X-CSRF-Token": token, "Accept": "application/json"})
-        self.assertEqual(response.status_code, 422)
-
-    def test_html_reference_table_requires_explicit_clear_during_append(self):
-        token = self.login()
-        service = self.app.extensions["costing_service"]
-        service.import_records([payload("OLD")], actor="qa", references={"cartons": [{"code": "W"}]})
-        parsed = {"records": [payload("NEW")], "references": {"cartons": []}, "warnings": []}
-        with patch("app.modules.costing.workbook_import.parse_cost_workbook", return_value=parsed):
-            preview = self.client.post("/import/preview", data={"file": (workbook_bytes(), "cost.xlsx"),
-                                                               "csrf_token": token})
-        self.assertEqual(preview.status_code, 200)
-        page = preview.get_data(as_text=True)
-        self.assertIn('name="replace_references" value="cartons"> 清空本机纸箱', page)
-        preview_token = re.search(r'name="preview_token" value="([^"]+)"', page).group(1)
-        result = self.client.post("/import/apply", data={"preview_token": preview_token, "csrf_token": token,
-                                                       "replace_references": "cartons"})
-        self.assertEqual(result.status_code, 302)
-        self.assertEqual(service.references()["cartons"], [])
 
     def test_initialize_preserves_existing_credentials_and_data(self):
         before = (self.directory / CONFIG_NAME).read_bytes()
@@ -207,6 +167,13 @@ class CostingTrialTest(unittest.TestCase):
             initialize_trial(self.directory, "replacement-password")
         self.assertFalse(database_path.exists())
         self.assertEqual((self.directory / CONFIG_NAME).read_bytes(), before)
+
+    def test_existing_configuration_cannot_reinitialize_an_empty_file(self):
+        path = self.directory / DATABASE_NAME
+        path.write_bytes(b"")
+        with self.assertRaisesRegex(ValueError, "备份"):
+            initialize_trial(self.directory, PASSWORD)
+        self.assertEqual(path.read_bytes(), b"")
 
     def test_failed_first_initialization_cleans_only_new_database(self):
         target = self.directory / "new-environment"

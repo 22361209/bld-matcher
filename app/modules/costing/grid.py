@@ -74,8 +74,7 @@ def vehicle_parts(record: Mapping[str, object]) -> tuple[str, ...]:
 def column_value(record: Mapping[str, object], field: str) -> str:
     if field in MONEY_FIELDS:
         value = record.get(MONEY_FIELDS[field])
-        # An empty legacy deduction applies zero, while its editable input stays empty.
-        displayed = format_cost_money("0" if field == "scrap" and value in (None, "") else value)
+        displayed = format_cost_money(value)
         return EMPTY_FILTER_VALUE if displayed == "—" else displayed
     if field == "name":
         return _vehicle_value(" / ".join(vehicle_parts(record)))

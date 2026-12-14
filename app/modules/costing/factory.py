@@ -5,7 +5,8 @@ from functools import lru_cache
 from app.config import DB_PATH, UPLOAD_DIR
 
 from .service import CostingService
-from .trial_import_service import TrialImportService
+from .transfer_preview_service import CostingTransferPreviewService
+from .transfer_service import CostingTransferService
 
 
 @lru_cache(maxsize=1)
@@ -13,5 +14,5 @@ def get_costing_service() -> CostingService:
     return CostingService(DB_PATH)
 
 
-def get_costing_import_service(secret: str) -> TrialImportService:
-    return TrialImportService(UPLOAD_DIR / "costing", secret, get_costing_service())
+def get_transfer_previews(secret: str) -> CostingTransferPreviewService:
+    return CostingTransferPreviewService(CostingTransferService(DB_PATH), UPLOAD_DIR / "costing", secret)

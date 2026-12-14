@@ -18,6 +18,9 @@ CATEGORY_ROLES = {
     "成品运费": "freight",
 }
 
+BOXING_FEES = ("装箱", "装箱费", "装箱工费", "装箱人工", "装箱人工费", "装箱费用", "装箱加工费",
+               "装箱制造费", "打包", "打包制造费")
+
 CATEGORY_ALIASES = {
     "焊接组件": ("焊接本体", "焊接件", "主板", "副板", "加强板", "焊接管", "冲压件", "冲压工费", "焊接工费"),
     "本体表面处理": ("本体电泳", "电泳费", "喷塑"),
@@ -26,21 +29,15 @@ CATEGORY_ALIASES = {
     "成品总装": ("成品装配", "安装工费", "组装", "配件"),
     "内包装": ("内袋", "内盒", "内箱", "内衬", "内包装工费"),
     "外包装": ("纸箱", "外箱", "打包带", "外包装工费"),
-    "包装公共工费": ("公共包装工费", "共用包装工费"),
+    "包装公共工费": ("公共包装工费", "共用包装工费", "包装工费", *BOXING_FEES),
     "成品运费": ("运输费", "出货运费", "发货运费", "物流费"),
 }
-
 
 CATEGORY_SHORTCUTS = {
     "焊": "焊接组件", "表面": "本体表面处理", "衬": "衬套组件", "球": "球头组件", "总装": "成品总装",
     "内包": "内包装", "外包": "外包装", "公共": "包装公共工费", "运": "成品运费",
 }
 COMPONENTS = {"bushing": "衬套组件", "ball": "球头组件"}
-CONTEXT_TERMS = (
-    "焊接件", "冲压件", "冲压焊接件", "冲压支架", "支架", "管件", "内管", "外管", "中管", "焊接管", "冲压工费",
-    "焊接工费", "焊接", "冲压", "电泳", "电泳费", "电泳工费", "表面处理", "喷塑", "镀锌", "喷砂",
-    "球销", "球座", "球壳", "防尘罩", "封板", "安装工费", "装配工费", "压装工费", "硫化工费", "硫化", "橡胶",
-)
 
 
 def compact(value: str) -> str:
@@ -51,9 +48,9 @@ def group_of(item: dict) -> str:
     return item.get("category_group") or item.get("category") or ""
 
 
-def can_edit_quote_role(item: dict) -> bool:
-    """Only unclassified historical lines or existing manual overrides need this control."""
-    return bool(item.get("quote_role")) or group_of(item) not in CATEGORY_ROLES
+def role_of(item: dict) -> str | None:
+    """Resolve the saved pricing group. Category keywords are for data entry only."""
+    return CATEGORY_ROLES.get(group_of(item))
 
 
 class CategoryCatalog:
@@ -95,21 +92,7 @@ class CategoryCatalog:
             return self.defaults.get(group_of(item), "")
         return ""
 
-    def validate_peer(self, peer: dict, previous: dict | None = None) -> None:
-        """A retired category may stay on its existing line but may not spread to a new peer."""
-        prior = {item["id"]: item for item in previous["items"]} if previous else {}
-        for index, item in enumerate(peer["items"], start=1):
-            key = item.get("category_id") or item.get("category") or ""
-            entry = self.entries.get(key)
-            if not entry or entry["active"]:
-                continue
-            old = prior.get(item["id"], {})
-            if key != (old.get("category_id") or old.get("category")):
-                raise CostingValidationError(
-                    f"对侧 {peer['code']} 第 {index} 项的类别「{entry['name']}」已停用，请先核对类别。", "items"
-                )
-
-    def match(self, value: str, *, kind: str = "", current: str = "", previous: str = "") -> str:
+    def match(self, value: str) -> str:
         term = compact(value)
         if not term or term in self.disabled_terms:
             return ""
@@ -118,10 +101,6 @@ class CategoryCatalog:
         group = CATEGORY_SHORTCUTS.get(term, term)
         if group in CATEGORY_ROLES:
             return self.defaults.get(group, "")
-        if term in CONTEXT_TERMS:
-            for name in (current, previous, self.defaults.get(COMPONENTS.get(kind, ""), "")):
-                if self.groups.get(name) in COMPONENTS.values():
-                    return name
         matches = [name for name, aliases in self._words.items() if term in aliases]
         if not matches:
             matches = [name for name, aliases in self._words.items()
@@ -134,8 +113,8 @@ def match_category(value: str) -> str:
 
 
 def apply_categories(items: list[dict], raw_items: list, previous: dict | None = None, *,
-                     catalog: CategoryCatalog, kind: str, preview: bool = False) -> None:
-    """Resolve display labels under the write lock, preserving unchanged historical rows by ID."""
+                     catalog: CategoryCatalog, preview: bool = False) -> None:
+    """Resolve display labels under the write lock, preserving unchanged rows by ID."""
     originals = {row["id"]: row for row in previous["items"]} if previous else {}
     for index, (item, raw) in enumerate(zip(items, raw_items, strict=True)):
         prior = originals.pop(item["id"], None)
@@ -150,24 +129,18 @@ def apply_categories(items: list[dict], raw_items: list, previous: dict | None =
             raise CostingConflict("成本类别已变化，请保留输入并重新打开核对。")
         same_key = selected and selected["id"] == ((prior or {}).get("category_id") or original)
         if prior and not explicit and selected and not same_key and item["category"] == original != current:
-            # An old editor may be resending the former name, now in use by another group.
+            # A stale page can resend a former name now attached to another group.
             raise CostingConflict("成本类别名称已被重新使用，请保留输入并重新打开核对。")
         unchanged = item["category"] in (original.strip(), current) and (not explicit or same_key)
         if prior and ("category" not in raw or unchanged):
             item["category"] = original
             if "category_id" in prior:
                 item.update(category_id=prior["category_id"], category_group=prior["category_group"])
-            if item.get("quote_role") and not can_edit_quote_role(prior):
-                raise CostingValidationError(f"第 {index + 1} 项按成本类别报价，请直接修改类别。", f"items.{index}.quote_role")
             continue
-        if "category" not in raw and not item["id"]:
-            # Legacy non-editor callers may omit this column on new rows.
+        name = catalog.match(item["category"])
+        if preview and not name:
+            item["category"] = ""
             continue
-        preceding = catalog.context_name(items[index - 1]) if index else ""
-        context = catalog.context_name(prior) if prior else ""
-        name = catalog.match(item["category"], kind=kind, current=context, previous=preceding)
-        if not name and preview:
-            continue  # An unfinished category must not interrupt amount calculations.
         if not name:
             raise CostingValidationError(f"第 {index + 1} 项类别无效。", f"items.{index}.category")
         entry = catalog.active[name]
@@ -175,4 +148,3 @@ def apply_categories(items: list[dict], raw_items: list, previous: dict | None =
             item["category"] = entry["group_key"]
         else:
             item.update(category=name, category_id=entry["id"], category_group=entry["group_key"])
-        item.pop("quote_role", None)

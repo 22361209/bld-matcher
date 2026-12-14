@@ -8,10 +8,11 @@ from pathlib import Path
 from .category_repository import CategoryRepository
 from .domain import CostingConflict
 from .line_categories import CategoryCatalog
-from .schema import COSTING_TABLES, install_schema
+from .schema import COSTING_TABLES, install_current_schema
 
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 8
+TRIAL_ARCHIVE_NOTICE = "成本试用库格式不受支持。请保留原目录和备份，在新目录初始化后导入已核对的资料。"
 LIST_ORDER = {"updated": "updated_at DESC, code ASC", "code": "code ASC", "code_desc": "code DESC"}
 SUMMARY_COLUMNS = ("id", "code", "kind", "name", "brand", "models", "status")
 SUMMARY_FIELDS = ("calculated_cost", "approved_cost", "scrap_credit", "net_cost", "suggested_tax_price_override",
@@ -24,11 +25,14 @@ def _trial_tables(connection: sqlite3.Connection) -> dict[str, str]:
     if tables.keys() - {"costing_schema", *COSTING_TABLES}:
         raise ValueError("成本试用数据库必须独立，不能使用其他业务数据库。")
     if tables and "costing_schema" not in tables:
-        raise ValueError("成本数据库缺少版本标记，请检查初始化状态。")
+        raise ValueError(TRIAL_ARCHIVE_NOTICE)
     if "costing_schema" in tables:
         versions = connection.execute("SELECT version FROM costing_schema").fetchall()
-        if versions != [(SCHEMA_VERSION,)]:
-            raise ValueError("成本数据库版本不受支持。")
+        columns = {row[1]: row for row in connection.execute("PRAGMA table_info(costing_records)")}
+        marker = columns.get("ledger_format")
+        if (versions != [(SCHEMA_VERSION,)] or not set(COSTING_TABLES).issubset(tables)
+                or not marker or not marker[3] or marker[4] != str(SCHEMA_VERSION)):
+            raise ValueError(TRIAL_ARCHIVE_NOTICE)
     return tables
 
 
@@ -36,9 +40,8 @@ def require_trial_schema(path: Path) -> None:
     """The serving process may verify, but must never initialize or migrate, a trial ledger."""
     try:
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as connection:
-            tables = _trial_tables(connection)
-            if not set(COSTING_TABLES).issubset(tables) or "'bushing'" not in tables["costing_records"]:
-                raise ValueError("成本试用库需要升级，请先对该目录运行 init 或通过 start 启动。")
+            if not _trial_tables(connection):
+                raise ValueError(TRIAL_ARCHIVE_NOTICE)
     except sqlite3.Error as exc:
         raise ValueError("无法核对成本试用数据库，请检查文件和访问权限。") from exc
 
@@ -50,11 +53,11 @@ def initialize_costing_database(path: Path) -> None:
     with closing(sqlite3.connect(path)) as connection, connection:
         connection.execute("PRAGMA foreign_keys=ON")
         connection.execute("BEGIN IMMEDIATE")
-        names = _trial_tables(connection)
-        connection.execute("CREATE TABLE IF NOT EXISTS costing_schema (version INTEGER PRIMARY KEY CHECK(version = 1))")
-        install_schema(connection)
-        if not names:
-            connection.execute("INSERT INTO costing_schema(version) VALUES (?)", (SCHEMA_VERSION,))
+        if _trial_tables(connection):
+            return
+        connection.execute(f"CREATE TABLE costing_schema (version INTEGER PRIMARY KEY CHECK(version = {SCHEMA_VERSION}))")
+        install_current_schema(connection)
+        connection.execute("INSERT INTO costing_schema(version) VALUES (?)", (SCHEMA_VERSION,))
 
 
 def _json(value: object) -> str:
@@ -92,12 +95,6 @@ class SQLiteCostingRepository:
         row = self.connection.execute("SELECT payload_json FROM costing_records WHERE code=?", (code,)).fetchone()
         return json.loads(row[0]) if row else None
 
-    def selected_part(self, code: str) -> dict | None:
-        # The parts repository shares this transaction and imports our unit of work.
-        from .parts_repository import PartsRepository
-
-        return PartsRepository(self.connection).get_by_code(code)
-
     def count(self, *, q: str, kind: str, status: str) -> int:
         clause, parameters = _filters(q, kind, status)
         return self.connection.execute("SELECT COUNT(*) FROM costing_records" + clause, parameters).fetchone()[0]
@@ -121,28 +118,6 @@ class SQLiteCostingRepository:
         ).fetchall()
         fields = (*SUMMARY_COLUMNS, *SUMMARY_FIELDS)
         return [dict(zip(fields, row, strict=True)) for row in rows]
-
-    def pairing_index(self) -> list[dict]:
-        rows = self.connection.execute(
-            """SELECT id, code, version, json_extract(payload_json, '$.pair.peer_id')
-               FROM costing_records ORDER BY code"""
-        )
-        return [{"id": row[0], "code": row[1], "version": row[2], "peer_id": row[3]} for row in rows]
-
-    def weight_price_lines(self) -> list[dict]:
-        """Project candidate rows without loading the workbook evidence or revision history."""
-        keys = ("id", "name", "category", "category_group", "quote_role", "product_code", "part_code", "supplier", "unit_price",
-                "weight_source.kind", "weight_source.source_id", "weight_source.product_code", "pair_kind", "peer_item_id")
-        paths = ", ".join(f"'$.{key}'" for key in keys)
-        rows = self.connection.execute(f"""
-            SELECT r.id, r.code, r.version, i.key + 1, json_extract(r.payload_json, '$.pair.peer_id'),
-                   json_extract(i.value, {paths})
-            FROM costing_records AS r, json_each(r.payload_json, '$.items') AS i
-            WHERE trim(json_extract(i.value, '$.mode')) = 'weight'
-            ORDER BY r.code, i.key
-        """)
-        return [{"record_id": key, "code": code, "version": version, "position": pos, "peer_id": peer,
-                 **dict(zip(keys, json.loads(line), strict=True))} for key, code, version, pos, peer, line in rows]
 
     def get_many(self, record_ids: list[str]) -> list[dict]:
         if not record_ids:

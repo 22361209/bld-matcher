@@ -38,7 +38,7 @@ class CategoryManagementWebTest(WebAppTestBase):
         self.assertEqual(editor.post(PAGE, data={"action": "disable"}, headers=JSON).status_code, 403)
         admin_rules = self.client.get("/costs/rules").get_data(as_text=True)
         self.assertIn('href="/costs/categories"', admin_rules)
-        self.assertIn("核对成本类别", admin_rules)
+        self.assertNotIn("/costs/transfer/line-codes", admin_rules)
 
     def test_form_retains_validation_errors_and_requires_csrf_and_server_identity(self):
         from app.modules.costing.category_repository import log_event

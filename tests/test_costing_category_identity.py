@@ -83,16 +83,15 @@ class CostCategoryIdentityTest(WebAppTestBase):
             self.assertEqual(saved["items"][0]["category_id"], entry["id"])
             self.assertEqual(saved["net_cost"], "5" if fields else "4")
 
-    def test_stale_selection_or_wrong_version_cannot_mutate_either_side(self):
+    def test_stale_selection_or_wrong_version_cannot_create_a_sheet(self):
         entry = self.category("压装支架", "球头组件")
         row = {"name": "支架", "amount": "4", "category": entry["name"],
                "category_key": entry["id"], "category_version": entry["version"]}
         self.admin.change("update", {**entry, "name": "球头压装支架", "keywords": ""}, actor="test")
         self.category("压装支架", "焊接组件")
         for case in [row, {**row, "category": "球头压装支架"}, {**row, "category_key": "焊接组件"}]:
-            self.assertEqual(self.post("/costs/new", items=[case], create_pair=True, code="K8123LA").status_code, 409)
-        for code in ("K8123LA", "K8123RA"):
-            self.assertEqual(self.service.list(q=code)["total"], 0)
+            self.assertEqual(self.post("/costs/new", items=[case], code="K8123LA").status_code, 409)
+        self.assertEqual(self.service.list(q="K8123LA")["total"], 0)
 
     def test_disabled_exact_name_and_keyword_do_not_fall_through_to_a_different_group(self):
         old = self.admin.change("create", {"name": "圆芯", "group_key": "球头组件", "keywords": "老芯"}, actor="test")

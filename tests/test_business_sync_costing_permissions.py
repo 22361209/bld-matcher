@@ -20,7 +20,7 @@ class CostSyncPermissionTest(WebAppTestBase):
             "role": "viewer", "active": "1", "permission_overrides": permissions,
         }, actor="007")
         self.web.app.extensions["costing_service"].create(
-            {"code": "QA-SYNC-SEC", "items": [{"name": "测试费用", "amount": "12"}]}, actor="007",
+            {"code": "QA-SYNC-SEC", "items": [{"category": "成品总装", "name": "测试费用", "amount": "12"}]}, actor="007",
         )
         client = self.web.app.test_client()
         client.post("/login", data={"username": "qa-cost-sync", "password": "fixture-password"})

@@ -5,7 +5,6 @@ from flask import Blueprint, flash, redirect, render_template, request, url_for
 
 from app.security import actor_name, permission_required
 
-from . import pair_views
 from . import web_handlers as views
 from .category_service import CategoryService
 from .domain import CostingConflict, CostingValidationError
@@ -105,27 +104,3 @@ def create():
 @permission_required("manage_costs")
 def update(record_id: str):
     return views.update(record_id)
-
-
-@costing.get("/pairs")
-@permission_required("view_cost_details")
-def pairs():
-    return pair_views.candidates()
-
-
-@costing.post("/pairs")
-@permission_required("manage_costs")
-def mirror_selected():
-    return pair_views.mirror_selected()
-
-
-@costing.get("/pairs/<record_id>")
-@permission_required("view_cost_details")
-def pair_review(record_id: str):
-    return pair_views.review(record_id)
-
-
-@costing.post("/pairs/<record_id>")
-@permission_required("manage_costs")
-def apply_pair(record_id: str):
-    return pair_views.apply_review(record_id)

@@ -7,11 +7,6 @@ import secrets
 import tempfile
 from pathlib import Path
 
-from flask import current_app
-
-from .service import CostingService
-
-
 ROOT = Path(__file__).resolve().parents[3]
 CONFIG_NAME = "access.json"
 DATABASE_NAME = "costing.sqlite3"
@@ -42,14 +37,6 @@ def load_settings(directory: Path) -> dict:
         if not isinstance(value.get(key), str) or len(value[key]) < 16:
             raise ValueError("成本试用访问配置不完整。")
     return value
-
-
-def service() -> CostingService:
-    return current_app.extensions["costing_service"]
-
-
-def imports():
-    return current_app.extensions["costing_imports"]
 
 
 def new_owner_id() -> str:

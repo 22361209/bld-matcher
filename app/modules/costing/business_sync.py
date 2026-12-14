@@ -5,11 +5,14 @@ from collections import defaultdict
 import hashlib
 import sqlite3
 
+from app.platform.stamping_references import current_stamping_source_ids as current_stamping_source_ids
+
 from .domain import CostingValidationError
 from .repository import SQLiteCostingRepository
-from .transfer_pairs import group_conflicts
 from .transfer_repository import read_category_groups, read_content
-from .transfer_service import _encoded, _validated_snapshot, check_category_groups, snapshot_digest
+from .transfer_service import (
+    _encoded, _validated_snapshot, check_category_groups, check_component_graph, component_lines, snapshot_digest,
+)
 
 
 class _ValidatedSnapshot(dict):
@@ -44,16 +47,6 @@ def costing_state(connection: sqlite3.Connection) -> str:
     return state.hexdigest()
 
 
-def current_stamping_source_ids(connection: sqlite3.Connection) -> set[str]:
-    """Material identities referenced by current cost lines; no prices or historical revisions are exposed."""
-    return {row[0] for row in connection.execute("""
-        SELECT DISTINCT json_extract(item.value, '$.weight_source.source_id')
-        FROM costing_records AS record, json_each(record.payload_json, '$.items') AS item
-        WHERE json_extract(item.value, '$.weight_source.kind') = 'stamping'
-          AND json_type(item.value, '$.weight_source.source_id') = 'text'
-    """)}
-
-
 def _histories(revisions: list[dict]) -> dict[str, list[dict]]:
     result = defaultdict(list)
     for revision in sorted(revisions, key=lambda row: row["version"]):
@@ -85,8 +78,7 @@ def _plan(connection: sqlite3.Connection, snapshot: dict):
     elif snapshot.get("digest") != snapshot.verified_digest or snapshot_digest(snapshot) != snapshot.verified_digest:
         raise CostingValidationError("已核对的成本数据包发生变化，请重新上传。")
     target = read_content(connection)
-    if snapshot["format_version"] == 5:
-        check_category_groups(target, snapshot, local_groups=read_category_groups(connection))
+    check_category_groups(target, snapshot, local_groups=read_category_groups(connection))
     local_records = {row["id"]: row for row in target["records"]}
     codes = {row["code"].casefold(): row for row in local_records.values()}
     owners = {item["id"]: revision["record_id"] for revision in target["revisions"] for item in revision["after"]["items"]}
@@ -95,18 +87,18 @@ def _plan(connection: sqlite3.Connection, snapshot: dict):
     counts = dict(new=0, updated=0, unchanged=0, conflict=0, stale=0, ignored_inactive=0)
     rows, conflicts, writes = [], [], []
 
-    def describe(status, key, label, reason="", *, local_time="", incoming_time="", peer_code=""):
+    def describe(status, key, label, reason="", *, local_time="", incoming_time=""):
         counts[status] += 1
         row = {"status": status, "key": key, "label": label, "local_updated_at": local_time,
-               "incoming_updated_at": incoming_time, "peer_code": peer_code}
+               "incoming_updated_at": incoming_time}
         if status == "conflict":
             conflicts.append({**row, "selectable": key == "references", "reason": reason, "fields": [], "all_fields": []})
         elif status in {"new", "updated"}:
             rows.append(row)
 
-    statuses, reasons, local_times = {}, {}, {}
-    incoming = {row["id"]: row for row in snapshot["records"]}
-    for record in incoming.values():
+    decisions = {}
+    parents = defaultdict(set)
+    for record in snapshot["records"]:
         key = record["id"]
         local = local_records.get(key)
         revisions = incoming_history[key]
@@ -118,22 +110,34 @@ def _plan(connection: sqlite3.Connection, snapshot: dict):
                 status, reason = "conflict", "本机已有相同型号的另一张成本单。"
             elif any(owners.get(item["id"], key) != key for revision in revisions for item in revision["after"]["items"]):
                 status, reason = "conflict", "明细编号已用于本机另一张成本单的现有或历史明细。"
-        statuses[key], reasons[key], local_times[key] = status, reason, local["updated_at"] if local else ""
-
-    for key, reason in group_conflicts(snapshot["records"], local_records, statuses).items():
-        if statuses[key] != "conflict":
-            statuses[key], reasons[key] = "conflict", reason
-    for record in incoming.values():
-        key = record["id"]
-        status = statuses[key]
-        describe(status, key, record["code"], reasons[key], local_time=local_times[key],
-                 incoming_time=record["updated_at"],
-                 peer_code=incoming[record["pair"]["peer_id"]]["code"] if record.get("pair") else "")
+        decisions[key] = (status, reason, local)
         if status in {"new", "updated"}:
-            local = local_records.get(key)
+            for revision in revisions[local["version"] if local else 0:]:
+                for _, source in component_lines(revision["after"]):
+                    parents[source["id"]].add(key)
+
+    # A skipped child must not leave an orphan, even in an intermediate revision.
+    # Propagate only through pending references. Independent sheets can still merge.
+    blocked = [key for key, (status, _, _) in decisions.items() if status == "conflict"]
+    while blocked:
+        child = blocked.pop()
+        for key in parents.get(child, ()):
+            status, _, local = decisions[key]
+            if status != "conflict":
+                decisions[key] = ("conflict", "引用的子单存在同步冲突，相关成本单暂不写入。", local)
+                blocked.append(key)
+
+    for record in snapshot["records"]:
+        key = record["id"]
+        status, reason, local = decisions[key]
+        describe(status, key, record["code"], reason, local_time=local["updated_at"] if local else "",
+                 incoming_time=record["updated_at"])
+        if status in {"new", "updated"}:
             prior_version = local["version"] if local else 0
             writes.append((record, prior_version, incoming_history[key][prior_version:]))
 
+    if writes:
+        check_component_graph({**local_records, **{r["id"]: r for r, _, _ in writes}}.values())
     refs = snapshot["references"]
     reference_status = None
     if refs is not None:
@@ -145,9 +149,8 @@ def _plan(connection: sqlite3.Connection, snapshot: dict):
             reference_status = "conflict"
         describe(reference_status, "references", "成本参考资料", "两端的成本参考资料不同，可选择采用包内参考资料。")
     for section in (rows, conflicts):
-        section.sort(key=lambda row: (min(row["label"], row["peer_code"] or row["label"]), row["label"]))
+        section.sort(key=lambda row: row["label"])
     summary = {"label": "成本核算", "counts": counts, "rows": rows, "conflicts": conflicts,
-               "pairs": sum(1 for record in incoming.values() if record.get("pair")) // 2,
                "records": len(snapshot["records"]), "items": sum(len(r["items"]) for r in snapshot["records"]),
                "revisions": len(snapshot["revisions"]), "has_references": refs is not None}
     return summary, writes, reference_status

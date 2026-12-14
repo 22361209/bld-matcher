@@ -244,9 +244,11 @@ class AdminService:
             unit_of_work.commit()
         return changed
 
-    def logs(self, *, query: str = "", actor: str = "", include_catalog_prices: bool = True) -> tuple[list[dict[str, object]], list[str]]:
+    def logs(self, *, query: str = "", actor: str = "", include_catalog_prices: bool = True,
+             include_cost_prices: bool = False) -> tuple[list[dict[str, object]], list[str]]:
         with self.unit_of_work_factory() as unit_of_work:
-            rows = unit_of_work.repository.logs(query=query, actor=actor, include_catalog_prices=include_catalog_prices)
+            rows = unit_of_work.repository.logs(query=query, actor=actor, include_catalog_prices=include_catalog_prices,
+                                                include_cost_prices=include_cost_prices)
             actors = unit_of_work.repository.log_actors()
         return rows, actors
 

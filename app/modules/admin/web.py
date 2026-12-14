@@ -299,7 +299,8 @@ def register(app) -> None:
     def logs():
         query = request.args.get("q", "")
         actor = request.args.get("actor", "")
-        rows, actors = get_admin_service().logs(query=query, actor=actor, include_catalog_prices=can("view_catalog_prices"))
+        rows, actors = get_admin_service().logs(query=query, actor=actor, include_catalog_prices=can("view_catalog_prices"),
+                                               include_cost_prices=can("manage_costs"))
         return render_template("logs.html", logs=rows, query=query, actor=actor, actors=actors)
 
     @app.get("/system-updates")

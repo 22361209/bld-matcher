@@ -28,7 +28,7 @@ class CostingTransferWebTest(WebAppTestBase):
         initialize_costing_database(source_path)
         source = CostingService(source_path)
         created = source.create({"code": "TRANSFER-" + uuid4().hex[:8], "kind": "arm",
-                                 "items": [{"name": "材料", "amount": "100"}]}, actor="original-user")
+                                 "items": [{"category": "焊接组件", "name": "材料", "amount": "100"}]}, actor="original-user")
         self.record = source.update(created["id"], {"suggested_tax_price_override": "145"},
                                     expected_version=1, actor="original-editor")
         self.snapshot = CostingTransferService(source_path).export_snapshot()
@@ -98,67 +98,56 @@ class CostingTransferWebTest(WebAppTestBase):
         client = self.web.app.test_client()
         client.post("/login", data={"username": username, "password": "maintainer-password"})
         self.assertEqual(client.get("/costs", headers={"Accept": "application/json"}).status_code, 200)
-        for path in ("/costs/transfer", "/costs/transfer/export", "/costs/transfer/line-codes"):
+        for path in ("/costs/transfer", "/costs/transfer/export"):
             self.assertEqual(client.get(path, headers={"Accept": "application/json"}).status_code, 403)
-        for path in ("/costs/transfer/preview", "/costs/transfer/apply", "/costs/transfer/line-codes"):
+        for path in ("/costs/transfer/preview", "/costs/transfer/apply"):
             self.assertEqual(client.post(path, json={}, headers={"Accept": "application/json"}).status_code, 403)
 
-    def test_line_codes_preview_csrf_stale_digest_apply_and_repeat(self):
-        path = "/costs/transfer/line-codes"
-        record = self.target.create({"code": "QA-LINES", "items": [
-            {"category": "外箱", "name": "54*41*15.5", "mode": "fixed", "amount": "1"},
-            *[{"category": "配件", "name": f"衬套 C{8000 + n}", "amount": "2"} for n in range(31)],
-            *[{"category": "核对", "name": f"零件 C{9000 + n}", "product_code": f"OLD-{n}",
-               "amount": "3"} for n in range(34)],
-        ]}, actor="seed", source="excel")
-        self.web.app.config["TESTING"] = False
-        self.assertIn(path, self.client.get("/costs/transfer").get_data(as_text=True))
-        response = self.client.get(path)
-        body = response.get_data(as_text=True)
-        self.assertEqual(response.status_code, 200)
-        self.assertIn("待更新 1 个型号，共 66 行", body)
-        self.assertIn("纸箱整理 1 行，产品编码补全 31 行", body)
-        self.assertIn("原物料属性", body)
-        self.assertIn("新物料属性", body)
-        self.assertIn("变更示例（30 行）", body)
-        self.assertIn("需人工核对（34 行）", body)
-        self.assertEqual(body.count("项目料号与已有产品编码不同"), 34)
-        self.assertIn("零件 C9033", body)
-        self.assertEqual(body.count(f'href="/costs/{record["id"]}">QA-LINES</a>'), 34)
-        token = re.search(r'name="csrf_token" value="([^"]+)"', body).group(1)
-        digest = re.search(r'name="digest" value="([^"]+)"', body).group(1)
-        self.assertEqual(self.client.post(path, data={"digest": digest},
-                         headers={"Accept": "application/json"}).status_code, 400)
-        self.assertEqual(self.target.get(record["id"])["version"], 1)
-        self.assertEqual(self.client.post(path, data={"csrf_token": token}).status_code, 422)
-        stale = self.client.post(path, data={"csrf_token": token, "digest": "0" * 64})
-        self.assertEqual(stale.status_code, 409)
-        self.assertIn("成本资料已变化", stale.get_data(as_text=True))
-        submitted = {"csrf_token": token, "digest": digest, "actor": "spoof"}
-        accepted = self.client.post(path, data=submitted)
-        self.assertEqual((accepted.status_code, accepted.location), (303, path))
-        after = self.client.get(accepted.location).get_data(as_text=True)
-        self.assertIn("已更新 1 个型号，共 66 行成本明细", after)
-        items = self.target.get(record["id"])["items"]
-        self.assertTrue(all(item.get("material_attribute") for item in items))
-        self.assertEqual(items[-1]["product_code"], "OLD-33")
-        for attribute in ("外购", "自制", "委外加工"):
-            count = sum(item["material_attribute"] == attribute for item in items)
-            self.assertIn(f"{attribute} {count} 行", body)
-        self.assertNotIn("应用本次整理", after)
-        self.assertEqual(self.target.revisions(record["id"])[0]["actor"], "007")
-        repeated = self.client.post(path, data=submitted, follow_redirects=True)
-        self.assertIn("已更新 0 个型号，共 0 行成本明细", repeated.get_data(as_text=True))
-        self.assertEqual(self.target.get(record["id"])["version"], 2)
+    def test_old_maintenance_routes_cannot_modify_or_preview_current_ledger(self):
+        page = self.client.get("/costs/transfer").get_data(as_text=True)
+        self.assertIn("/costs/transfer/preview", page)
+        for suffix in ("line-codes", "historical-scrap", "historical-scrap/preview"):
+            path = "/costs/transfer/" + suffix
+            self.assertNotIn(path, page)
+            self.assertEqual(self.client.get(path).status_code, 404)
+            self.assertEqual(self.client.post(path, json={"digest": "old"}).status_code, 404)
+        self.assertEqual(self.target.list()["total"], 0)
 
-        items[-1]["material_attribute"] = ""
-        cleared = self.client.post(f"/costs/{record['id']}", json={"items": items, "version": 2},
-                                   headers={"X-CSRF-Token": token})
-        self.assertEqual(cleared.status_code, 200)
-        self.assertNotIn("应用本次整理", self.client.get(path).get_data(as_text=True))
-        self.assertEqual(self.client.post(path, data=submitted).status_code, 303)
-        untouched = self.target.get(record["id"])
-        self.assertEqual((untouched["version"], untouched["items"][-1]["material_attribute"]), (3, ""))
+    def test_two_workers_cannot_consume_the_same_transfer_confirmation(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from pathlib import Path
+        from threading import Barrier
+
+        from app.modules.costing.domain import CostingConflict
+        from app.modules.costing.transfer_preview_service import CostingTransferPreviewService
+
+        token = self.preview().get_json()["preview_token"]
+        with self.client.session_transaction() as session:
+            state = session["costing_import_owner"]
+            owner = f"{state['user']}:{state['nonce']}"
+        first = self.web.app.extensions["costing_transfer_previews"]
+        self.assertTrue(first.directory.resolve().is_relative_to((self.root / "uploads").resolve()))
+        worker = CostingTransferPreviewService(first.service, first.directory.parent, str(self.web.app.secret_key))
+        preview_path = first.directory / (first.signer.loads(token)["id"] + ".json")
+        rename = Path.replace
+        barrier = Barrier(2)
+
+        def concurrent_rename(source, target):
+            if source == preview_path:
+                barrier.wait(timeout=5)
+            return rename(source, target)
+
+        def apply(previews):
+            try:
+                return previews.apply(token, owner=owner, actor="007")["records"]
+            except CostingConflict:
+                return "conflict"
+
+        with patch.object(Path, "replace", concurrent_rename), ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(apply, [first, worker]))
+        self.assertCountEqual(results, [1, "conflict"])
+        self.assertEqual(self.target.list()["total"], 1)
+        self.assertEqual(self.target.get(self.record["id"]), self.record)
 
     def test_preview_belongs_to_exact_login_session_and_expires(self):
         token = self.preview().get_json()["preview_token"]
@@ -179,7 +168,9 @@ class CostingTransferWebTest(WebAppTestBase):
         self.assertIn("本次核对：1 个型号 · 1 项明细 · 2 条修改记录", preview.get_data(as_text=True))
         self.assertNotIn("built-in method", preview.get_data(as_text=True))
         self.assertIn("确认接入成本资料", preview.get_data(as_text=True))
-        self.assertIn('action="/costs/transfer/apply"', preview.get_data(as_text=True))
+        body = preview.get_data(as_text=True)
+        for expected in ('action="/costs/transfer/apply"', self.record["code"], "制造成本", "137.5", self.snapshot["digest"]):
+            self.assertIn(expected, body)
         invalid = self.client.post("/costs/transfer/preview", data={"file": (io.BytesIO(b"bad"), "bad.json")})
         self.assertEqual(invalid.status_code, 422)
         self.assertIn('data-page="costing.transfer"', invalid.get_data(as_text=True))
@@ -197,7 +188,7 @@ class CostingTransferWebTest(WebAppTestBase):
         initialize_trial(directory, password)
         app = create_trial_app(directory, read_only=True)
         record = app.extensions["costing_service"].create({"code": "READ-ONLY-EXPORT", "kind": "arm",
-                    "items": [{"name": "材料", "amount": "20"}]}, actor="original")
+                    "items": [{"category": "焊接组件", "name": "材料", "amount": "20"}]}, actor="original")
         client = app.test_client()
         self.assertEqual(client.get("/costs/transfer/export", headers={"Accept": "application/json"}).status_code, 401)
         login_page = client.get("/login").get_data(as_text=True)

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from .bom_common import ASSEMBLY, PLATE, part, revision_time
+from app.platform.stamping_references import current_stamping_source_ids
+
+from .bom_common import ASSEMBLY, PLATE, STAMP, part, revision_time
 from .bom_pending import check_pending
 from .tube_references import check_assembly_tubes
 
@@ -97,14 +99,19 @@ def delete_part(conn, data):
             label = "板料" if kind == PLATE else "母件"
             raise ValueError(f"此{label}仍被引用或具有历史来源，不能删除。")
     if kind != PLATE:
+        # Deleting the master also erases archived material IDs, even when
+        # deleting a parent and leaving the shared child master in place.
+        materials = "model=? COLLATE NOCASE" if kind == ASSEMBLY else "code=? COLLATE NOCASE OR model=? COLLATE NOCASE"
         relation_where = "parent=?" if kind == ASSEMBLY else "parent=? OR child=?"
         params = (code,) if kind == ASSEMBLY else (code, code)
+        sources = current_stamping_source_ids(conn)
+        if sources and ((kind == STAMP and "bom/" + code in sources) or any(
+            row[0] in sources for row in conn.execute(f"SELECT sync_id FROM material_items WHERE {materials}", params)
+        )):
+            raise ValueError("成本单仍在引用此材料来源，请先在成本核算中解除引用后再删除。")
         conn.execute(f"DELETE FROM bom_source_aliases WHERE relation IN (SELECT sync_id FROM bom_links WHERE {relation_where})", params)
         conn.execute(f"DELETE FROM bom_removed_sources WHERE relation IN (SELECT sync_id FROM bom_removed_links WHERE {relation_where})", params)
         conn.execute(f"DELETE FROM bom_links WHERE {relation_where}", params)
         conn.execute(f"DELETE FROM bom_removed_links WHERE {relation_where}", params)
-        if kind == ASSEMBLY:
-            conn.execute("DELETE FROM material_items WHERE model=? COLLATE NOCASE", (code,))
-        else:
-            conn.execute("DELETE FROM material_items WHERE code=? COLLATE NOCASE OR model=? COLLATE NOCASE", (code, code))
+        conn.execute(f"DELETE FROM material_items WHERE {materials}", params)
     conn.execute("DELETE FROM bom_parts WHERE code=?", (code,))

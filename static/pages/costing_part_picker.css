@@ -19,3 +19,16 @@
 .costing-part-options .combobox-option[aria-selected="true"] {
   box-shadow: inset 3px 0 var(--linear-accent);
 }
+.costing-reference-kind {
+  display: block;
+  color: var(--linear-muted);
+  font-size: 11px;
+  white-space: normal;
+}
+.costing-edit-table [data-item-field="unit_price"]:read-only {
+  background: var(--linear-subtle);
+  color: var(--linear-text);
+}
+.costing-source-note [data-release-source] {
+  margin-inline-start: 8px;
+}

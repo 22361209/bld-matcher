@@ -150,6 +150,10 @@ def _write_values(
     local_row: sqlite3.Row | None,
 ) -> list[object]:
     values = [incoming[column] for column in write_columns]
+    if key == "tubes" and local_row is not None:
+        # Direct and borrowed local cost bindings include the creation timestamp.
+        # Repricing must survive a catalogue update, but not deletion and recreation.
+        values[write_columns.index("created_at")] = local_row["created_at"]
     if key == "quotes" and local_row is not None and "version" in write_columns:
         values[write_columns.index("version")] = int(local_row["version"] or 0) + 1
     if key == "products" and local_row is not None and incoming["updated_at"] == local_row["updated_at"]:

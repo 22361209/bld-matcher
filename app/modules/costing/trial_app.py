@@ -18,8 +18,6 @@ from .formatters import cost_time
 from .grid import format_cost_money as cost_money
 from .repository import initialize_costing_database, require_trial_schema
 from .service import CostingService
-from .trial_import_service import TrialImportService
-from .trial_import_web import costing_import
 from .trial_security import ACTOR, LoginAttempts, fail
 from .trial_support import CONFIG_NAME, DATABASE_NAME, ROOT, atomic_json, load_settings
 from .trial_web import costing_trial
@@ -45,7 +43,7 @@ def _initialize_locked(directory: Path, password: str | None) -> dict:
         load_settings(directory)
         if not (directory / DATABASE_NAME).is_file():
             raise ValueError("访问配置已存在，但成本数据库缺失。请恢复已有成本库，不能自动重建空库。")
-        initialize_costing_database(directory / DATABASE_NAME)
+        require_trial_schema(directory / DATABASE_NAME)
         return {"created": False, "password": None}
     if (directory / DATABASE_NAME).exists():
         raise ValueError("已有成本库但缺少访问配置，请恢复配置后继续，不能自动重置访问密码。")
@@ -79,7 +77,6 @@ def create_trial_app(data_dir: Path, read_only: bool = False) -> Flask:
         COSTING_PASSWORD_HASH=settings["password_hash"], COSTING_CREDENTIAL_ID=settings["credential_id"],
     )
     app.extensions["costing_service"] = CostingService(directory / DATABASE_NAME)
-    app.extensions["costing_imports"] = TrialImportService(directory, settings["secret_key"], app.extensions["costing_service"])
     app.extensions["costing_login_attempts"] = LoginAttempts()
     app.jinja_env.globals.update(can=can, can_any=can_any, csrf_field=csrf_field, csrf_token=csrf_token,
                                 static_version=lambda name: int((ROOT / "static" / name).stat().st_mtime))
@@ -124,7 +121,7 @@ def create_trial_app(data_dir: Path, read_only: bool = False) -> Flask:
     def http_error(error):
         if isinstance(error, SecurityError):
             return jsonify(ok=False, error="仅允许通过本机地址访问成本试用环境。"), 400
-        messages = {400: "请求格式不正确。", 413: "文件过大，请使用 12 MB 以内的工作簿。", 404: "页面不存在。"}
+        messages = {400: "请求格式不正确。", 413: "提交内容过大。", 404: "页面不存在。"}
         return fail(messages.get(error.code, "请求无法完成。"), error.code or 500)
 
     @app.errorhandler(Exception)
@@ -133,6 +130,5 @@ def create_trial_app(data_dir: Path, read_only: bool = False) -> Flask:
         return fail("暂时无法完成操作，请保留输入后重试。", 500)
 
     app.register_blueprint(costing_trial)
-    app.register_blueprint(costing_import)
     register_transfer_routes(app, trial=True)
     return app

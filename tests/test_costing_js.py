@@ -1,8 +1,6 @@
-from __future__ import annotations
-
-import shutil
-import unittest
+"""Run the editor suites, including new ones added alongside the existing files."""
 from pathlib import Path
+import unittest
 
 from tests.node_test_helper import run_node_test
 
@@ -11,8 +9,16 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
 class CostingJavaScriptTest(unittest.TestCase):
-    @unittest.skipUnless(shutil.which("node"), "Node.js is unavailable.")
     def test_costing_editor_state_helpers(self) -> None:
-        run_node_test(self, PROJECT_ROOT / "tests/js/costing.test.mjs", project_root=PROJECT_ROOT, minimum_tests=30)
-        run_node_test(self, PROJECT_ROOT / "tests/js/costing_part_picker.test.mjs", project_root=PROJECT_ROOT, minimum_tests=18)
-        run_node_test(self, PROJECT_ROOT / "tests/js/costing_part_suppliers.test.mjs", project_root=PROJECT_ROOT, minimum_tests=4)
+        folder = PROJECT_ROOT / "tests/js"
+        # These suites are run by their feature tests. The gate checks the
+        # union of the successful files so no delegated suite can be missed.
+        delegated = {"costing_bushing_conversion.test.mjs", "costing_weight_boundaries.test.mjs"}
+        # Keep the editor, picker, suppliers and pricing entry points required
+        # even when a whole file is accidentally removed from the checkout.
+        core = {"costing.test.mjs", "costing_part_picker.test.mjs",
+                "costing_part_suppliers.test.mjs", "costing_line_pricing.test.mjs"}
+        suites = core | ({file.name for file in folder.glob("costing*.test.mjs")} - delegated)
+        for name in sorted(suites):
+            with self.subTest(file=name):
+                run_node_test(self, folder / name, project_root=PROJECT_ROOT, verify_cases=True)

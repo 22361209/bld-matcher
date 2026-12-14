@@ -1,0 +1,11 @@
+<dialog class="cost-refresh" aria-labelledby="cost-refresh-title"
+        data-preview="{{ url_for('costing_refresh.refresh', action='preview') }}"
+        data-confirm="{{ url_for('costing_refresh.refresh', action='confirm') }}">
+  {{ csrf_field() }}
+  <header><h2 id="cost-refresh-title">更新成本</h2><p role="status"></p></header>
+  <div class="cost-refresh-results"></div>
+  <footer class="form-actions">
+    <button class="linear-button subtle" type="button" data-refresh-close autofocus>关闭</button>
+    <button class="linear-button primary" type="button" data-refresh-apply hidden>确认更新</button>
+  </footer>
+</dialog>

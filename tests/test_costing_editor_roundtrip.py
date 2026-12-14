@@ -41,7 +41,7 @@ class _EditorCase(WebAppTestBase):
         record = self.service.create({"code": self.code, "items": [
             {"category": "焊接组件", "name": "主板", "amount": "10"}, row,
             {"category": "外包装", "name": "外箱", "amount": "1"},
-        ]}, actor="qa", source="excel")
+        ]}, actor="qa")
         return "/costs/" + record["id"]
 
     def editor(self, url, actions=""):
@@ -70,7 +70,8 @@ class _EditorCase(WebAppTestBase):
         for field in ("net_cost", "minimum_tax_price"):
             self.assertEqual(preview[field], reopened[field])
         for draft, row in zip(preview["items"], reopened["items"], strict=True):
-            for field in ("category", "category_id", "category_group", "quote_role", "line_total"):
+            for field in ("category", "category_id", "category_group", "spec", "product_code",
+                          "units_per_box", "quantity", "line_total"):
                 self.assertEqual(draft.get(field), row.get(field), field)
         self.assertEqual(self.service.revisions(body["id"])[0]["before"]["items"], prior["items"])
         return reopened
@@ -89,6 +90,155 @@ class _EditorCase(WebAppTestBase):
 
 
 class EditorRoundTripTest(_EditorCase):
+    def test_restoring_fixed_fee_honors_an_explicit_amount_equal_to_the_estimate(self):
+        url = self.create({"category": "焊接组件", "name": "焊接工费", "amount": "2"})
+        mode = 'import {changeCostMode} from "./static/pages/costing_part_picker.js";'
+        self.save(url, self.editor(url, mode + 'changeCostMode(items[1],"estimate");items[1].amount="8";'))
+        saved = self.save(url, self.editor(url, mode + 'changeCostMode(items[1],"fixed");items[1].amount="8";'))
+        self.assertEqual(saved["items"][1]["line_total"], "8")
+        self.assertEqual(saved["net_cost"], "19")
+
+    def test_names_do_not_choose_or_change_the_category(self):
+        child = self.service.create({"code": self.code, "kind": "bushing", "name": "大衬套",
+                                     "scrap_credit_override": "0.5", "items": [
+            {"category": "衬套组件", "name": "内管", "amount": "10"},
+        ]}, actor="qa")
+        url = "/costs/" + child["id"]
+        actions = """
+items.push({...blankCostItem(),name:"装箱费",amount:"2"}, {...blankCostItem(),name:"运费",amount:"1"});
+"""
+        draft = self.editor(url, actions)
+        self.assertEqual(draft["items"][1]["category"], "")
+        self.post(url, draft, 422)
+        self.assertEqual(self.service.get(child["id"]), child)
+        saved = self.save(url, self.editor(url, actions + 'enter(1,"公共");enter(2,"运");items[1].name="球座";'))
+        self.assertEqual([row["category"] for row in saved["items"]], ["衬套组件", "包装公共工费", "成品运费"])
+        self.assertEqual(saved["net_cost"], "12.5")
+        self.assertEqual(self.client.get(url, headers={"Accept": "application/json"}).get_json()["manufacturing_cost"], "9.5")
+
+    def test_manufacturing_lookup_keeps_only_confirmed_scrap_and_parent_does_not_deduct_twice(self):
+        from app.database import connect
+        from app.modules.costing.cost_refresh import CostRefreshService
+        from app.modules.costing.service import CostingService
+        from app.modules.costing.transfer_service import CostingTransferService
+
+        path = self.root / (self.code + "-scrap.sqlite3")
+        connect(path).close()
+        self.service = CostingService(path)
+        old = self.service.create({"code": self.code, "kind": "bushing", "name": "衬套", "scrap_credit_override": "2",
+                                   "items": [
+            {"category": "衬套组件", "name": "内管", "amount": "9.76"},
+            {"category": "成品运费", "name": "成品运费", "mode": "freight", "weight": "2.19", "unit_price": "1"},
+        ]}, actor="qa")
+        self.assertEqual((old["scrap_credit"], old["net_cost"]), ("2", "9.95"))
+        candidate, = self.service.lookup_prices(self.code)
+        self.assertEqual(candidate["unit_price"], "7.76")
+        self.check_price("finished", [1], "7.76", "10.67")
+        parent = self.service.create({"code": "ARM-" + self.code, "scrap_mode": "auto", "items": [
+            {"name": "衬套", "category": "衬套组件", "mode": "unit", "quantity": "2", "product_code": self.code,
+             "cost_source": candidate["cost_source"], "unit_price": candidate["unit_price"]},
+        ]}, actor="qa")
+        self.assertEqual((parent["net_cost"], parent["scrap_credit"]), ("15.52", "0"))
+        refresh = CostRefreshService(self.service)
+        for args in ({"record_id": parent["id"], "version": parent["version"]}, {}):
+            plan = refresh.preview(**args)
+            self.assertEqual((plan["blocked"], plan["updated_rows"]), ([], 0))
+            refresh.confirm(plan["token"], actor="qa", **args)
+        self.assertEqual(self.service.get(old["id"]), old)
+        self.assertEqual(self.service.get(parent["id"]), parent)
+        exported = CostingTransferService(self.service.db_path).export_snapshot()
+        self.assertEqual(next(r for r in exported["records"] if r["id"] == old["id"])["scrap_credit"], "2")
+
+    def test_packaging_and_explicit_free_freight_do_not_inflate_component_lookup(self):
+        for kind, group, name in (("ball", "球头", "球销"), ("bushing", "衬套", "内管")):
+            child = self.service.create({"code": self.code + "-" + kind.upper(), "kind": kind, "name": group,
+                                         "approved_cost": "50", "scrap_credit_override": "0.5", "items": [
+                {"category": group + "组件", "name": name, "amount": "10"},
+                {"category": "包装公共工费", "name": "打包工费", "amount": "2"},
+                {"category": "内包装", "name": "袋子", "amount": "1"},
+                {"category": "成品运费", "name": group + "运费", "amount": "0"},
+            ]}, actor="qa")
+            self.assertEqual(child["net_cost"], "49.5")
+            candidate, = self.service.lookup_prices(child["code"])
+            self.assertEqual(candidate["unit_price"], "9.5")
+            self.assertEqual(candidate["cost_source"]["id"], child["id"])
+            copy = self.editor("/costs/new?copy=" + child["id"])
+            self.assertEqual([row.get("category_key") for row in copy["items"]],
+                             [group + "组件", "包装公共工费", "内包装", "成品运费"])
+
+    def test_component_source_has_a_default_group_for_empty_rows(self):
+        child = self.service.create({"code": self.code + "-B", "kind": "bushing", "name": "大衬套",
+                                     "items": [{"category": "衬套组件", "name": "内管", "amount": "4"}]}, actor="qa")
+        arm = self.service.create({"code": self.code, "items": [
+            {"category": "焊接组件", "name": "主板", "amount": "10"},
+            {"category": "衬套组件", "name": "小衬套", "amount": "2"},
+            {"category": "球头组件", "name": "球头", "amount": "5"},
+        ]}, actor="qa")
+        url = "/costs/" + arm["id"]
+        part, = self.service.lookup_prices(child["code"])
+        choose = """
+import {applyCostPart} from "./static/pages/costing_part_picker.js";
+const item=blankCostItem();
+items.splice(1,0,item);
+const pick=()=>applyCostPart(item, PART, {categoryGroup:choices.itemGroup(item), matchCategory:name=>choices.match(name,item),
+  defaultCategory:choices.defaultName, onPicked:choices.partSelected, confirmReplace:()=>true});
+""".replace("PART", json.dumps(part))
+        explicit = self.editor(url, choose + 'enter(1,"总装");pick();')
+        self.assertEqual(explicit["items"][1]["category_key"], "成品总装")
+        saved = self.save(url, self.editor(url, choose + "pick();"))
+        self.assertEqual(saved["items"][1]["category"], "衬套组件")
+        self.assertEqual(saved["items"][1]["cost_source"], part["cost_source"])
+        self.check_price("finished", [1, 2, 3, 4], "21", "28.88")
+        self.check_price("weld", [1], "10", "13.75")
+        self.check_price("without_bushing", [1, 4], "15", "20.63")
+
+    def test_copy_keeps_billed_weight_and_rejects_a_fee_linked_to_a_part(self):
+        from app.modules.costing.domain import CostingValidationError
+        from tests.test_costing_weight_sources import stamp
+
+        source = stamp()
+        tube = {**source, "kind": "tube", "pieces": None, "net_weight": None, "scrap_weight": None}
+        part = {"category": "焊接组件", "name": "主板", "mode": "weight", "weight": "2.19", "product_code": "A1000",
+                "weight_source": source, "unit_price": "4"}
+        fees = [
+            {"category": "本体表面处理", "name": "电泳", "mode": "weight", "weight": "2.19", "unit_price": "1"},
+            {"category": "成品运费", "name": "成品运费", "mode": "freight", "weight": "2.19", "unit_price": "2"},
+        ]
+        for fee, ref in zip(fees, (source, tube), strict=True):
+            with self.assertRaises(CostingValidationError):
+                self.service.create({"code": self.code, "items": [part, {**fee, "product_code": "A1000",
+                                    "weight_source": ref}]}, actor="qa")
+        original = self.service.create({"code": self.code, "items": [part, *fees]}, actor="qa")
+        self.assertEqual((original["scrap_credit"], original["net_cost"]), ("1", "14.33"))
+        body = self.editor("/costs/new?copy=" + original["id"], f'record.code="COPY-{self.code}";')
+        self.assertTrue(body["items"][0]["weight_choice"])
+        for row in body["items"][1:]:
+            self.assertFalse(row.get("weight_choice"))
+            self.assertFalse(row.get("scrap_expected"))
+            self.assertNotIn("auto_grade_price", row)
+        preview = self.post("/costs/preview", body)["record"]
+        saved = self.post("/costs/new", body, 201)["record"]
+        for record in (preview, saved):
+            self.assertEqual([item["weight"] for item in record["items"]], ["2.19"] * 3)
+            self.assertEqual([item["line_total"] for item in record["items"]], ["8.76", "2.19", "4.38"])
+            self.assertEqual([item["weight_source"] for item in record["items"]], [source, None, None])
+            self.assertEqual((record["scrap_credit"], record["net_cost"]), ("1", "14.33"))
+        self.assertEqual(self.service.get(original["id"]), original)
+
+    def test_fee_without_a_confirmed_source_never_counts_as_pending_scrap(self):
+        original = self.service.create({"code": self.code, "scrap_mode": "auto", "items": [
+            {"category": "焊接组件", "name": "主板", "amount": "10"},
+            {"category": "本体表面处理", "name": "电泳", "mode": "weight", "weight": "2.19", "unit_price": "1",
+             "scrap_expected": True, "scrap_total_weight": None},
+        ]}, actor="qa")
+        self.assertTrue(original["scrap_complete"])
+        body = self.editor("/costs/new?copy=" + original["id"], f'record.code="COPY-{self.code}";')
+        self.assertFalse(body["items"][1]["scrap_expected"])
+        saved = self.post("/costs/new", body, 201)["record"]
+        self.assertTrue(saved["scrap_complete"])
+        self.assertEqual(saved["net_cost"], "12.19")
+        self.assertEqual(self.service.get(original["id"]), original)
+
     def test_all_64_scopes_for_saved_builtin_and_renamed_custom_categories(self):
         from app.modules.costing.quote_scenarios import Scope
 
@@ -136,28 +286,40 @@ class EditorRoundTripTest(_EditorCase):
                     self.assertNotIn("included_lines", public)
             self.assertEqual(self.service.get(original["id"]), saved)
 
-    def test_clear_original_override_even_after_reselecting_the_same_category(self):
-        url = self.create({"name": "支架", "category": "焊接组件", "amount": "2", "quote_role": "ecoat"})
-        self.check_price("finished", [1], "10", "13.75")
-        untouched = self.save(url, self.editor(url, 'items[1].remark="保留手工归类";'))
-        self.assertEqual(untouched["items"][1]["quote_role"], "ecoat")
+    def test_removed_quote_override_is_rejected_even_after_reselecting_the_same_category(self):
+        url = self.create({"name": "支架", "category": "焊接组件", "amount": "2"})
         body = self.editor(url, 'enter(1,"总装");enter(1,"焊");')
+        self.assertNotIn("quote_role", body["items"][1])
+        body["items"][1]["quote_role"] = "ecoat"
+        for path in ("/costs/preview", url):
+            self.post(path, body, 409)
+        self.assertEqual(self.service.get(body["id"])["version"], 1)
+        del body["items"][1]["quote_role"]
         saved = self.save(url, body)
         self.assertNotIn("quote_role", saved["items"][1])
         self.check_price("finished", [1, 2], "12", "16.5")
 
-    def test_carton_reference_clears_previous_inner_role_without_changing_outer_category(self):
-        url = self.create({"name": "旧箱", "category": "外包装", "quote_role": "inner", "mode": "package",
-                           "quantity": "2", "unit_price": "4", "length": "20", "width": "20", "height": "15",
-                           "strap_rate": "0"})
-        self.check_price("finished", [1, 3], "11", "15.13", outer=True)
-        body = self.editor(url, """
-applyCostReference(items[1],{category:"外包装",name:"30×20×10",unit_price:"4",length:"30",width:"20",height:"10"},
-                   ()=>true,false,choices);
-""")
-        saved = self.save(url, body)
-        self.assertNotIn("quote_role", saved["items"][1])
+    def test_carton_reference_preserves_box_count_and_saves_its_code_and_specification(self):
+        url = self.create({"name": "旧箱", "category": "外包装", "mode": "package", "units_per_box": "2",
+                           "product_code": "BOX-A", "spec": "20×20×15", "unit_price": "4",
+                           "length": "20", "width": "20", "height": "15", "strap_rate": "0"})
         self.check_price("finished", [1, 2, 3], "13", "17.88", outer=True)
+        body = self.editor(url, """
+applyCostReference(items[1],{code:"BOX-B",category:"外包装",name:"30×20×10",unit_price:"6",
+                             length:"30",width:"20",height:"10"},()=>true,false,choices);
+""")
+        row = body["items"][1]
+        self.assertEqual((row["product_code"], row["spec"], row["units_per_box"]), ("BOX-B", "30×20×10", "2"))
+        self.assertNotIn("quantity", row)
+        invalid = {**body, "items": [body["items"][0], dict(row, quantity="2"), body["items"][2]]}
+        for path in ("/costs/preview", url):
+            self.post(path, invalid, 422)
+        self.assertEqual(self.service.get(body["id"])["version"], 1)
+        saved = self.save(url, body)["items"][1]
+        self.assertEqual((saved["product_code"], saved["spec"], saved["units_per_box"]), ("BOX-B", "30×20×10", "2"))
+        self.assertIsNone(saved.get("quantity"))
+        self.assertEqual(saved["line_total"], "3")
+        self.check_price("finished", [1, 2, 3], "14", "19.25", outer=True)
 
     def test_disabled_standard_category_cannot_silently_discard_a_manual_selection(self):
         url = self.create({"name": "支架", "category": "成品总装", "amount": "2"})
@@ -166,10 +328,9 @@ applyCostReference(items[1],{category:"外包装",name:"30×20×10",unit_price:"
             body = self.editor(url)
             body["items"][1]["quote_role"] = "weld"
             for path in ("/costs/preview", url):
-                self.post(path, body, 422)
+                self.post(path, body, 409)
             self.assertEqual(self.service.get(body["id"])["version"], 1)
             valid = self.editor(url, """
-if (choices.canEditRole(items[1])) throw Error("A fixed pricing group exposed a manual override");
 items[1].amount="3";
 """)
             saved = self.save(url, valid)
@@ -178,34 +339,65 @@ items[1].amount="3";
         finally:
             self.admin.change("enable", original, actor="qa")
 
-    def test_disabled_category_cannot_enter_a_new_mirror_or_a_newly_linked_peer_row(self):
-        from app.modules.costing.domain import CostingValidationError
-        from app.modules.costing.pair_catalog import CostingPairCatalog
+    def pick_parts(self, url, name, actions=""):
+        code = self.code + "-PART"
+        self.post("/costs/parts", {"name": name, "code": code}, 201)
+        candidate, = self.service.lookup_prices(code)
+        return self.editor(url, """
+import {applyCostPart} from "./static/pages/costing_part_picker.js";
+const part = PART;
+for (const item of items) {
+  applyCostPart(item, part, {categoryGroup:choices.itemGroup(item), matchCategory:name=>choices.match(name,item),
+    defaultCategory:choices.defaultName, onPicked:choices.partSelected, confirmReplace:()=>true});
+  item.unit_price="2.3";
+}
+""".replace("PART", json.dumps(candidate)) + actions)
 
-        entry = self.admin.change("create", {"name": "模压工时", "group_key": "衬套组件"}, actor="qa")
-        original = self.service.create({"code": "K8156LA", "items": [
-            {"category": entry["name"], "name": "工时", "amount": "2"},
-            {"category": "焊接组件", "name": "主板", "amount": "10"},
+    def test_part_selection_keeps_explicit_packaging_and_component(self):
+        group = self.admin.change("create", {"name": "专用球座" + self.code, "group_key": "球头组件"}, actor="qa")
+        original = self.service.create({"code": self.code, "items": [
+            {"category": category, "name": name, "amount": "1"}
+            for category, name in (("内包装", "PE袋"), ("内包装", "内袋"), ("外包装", "大箱"), ("成品运费", "配送费"))
         ]}, actor="qa")
-        self.admin.change("disable", entry, actor="qa")
-        pairs = CostingPairCatalog(self.service)
-        selection = {"id": original["id"], "version": 1}
-        with self.assertRaisesRegex(CostingValidationError, "停用"):
-            pairs.mirror_selected([selection], actor="qa")
-        self.assertEqual(self.service.get(original["id"]), original)
-        self.assertEqual(self.service.list(q="K8156RA")["total"], 0)
-        fee, board = original["items"]
-        selection["rows"] = [{"id": fee["id"], "pair_kind": "local"}, {"id": board["id"], "pair_kind": "shared"}]
-        self.assertEqual(pairs.mirror_selected([selection], actor="qa"), 1)
-        left = self.service.get(original["id"])
-        right = self.service.get(left["pair"]["peer_id"])
-        self.assertEqual(right["net_cost"], "10")
-        left["items"][0]["pair_kind"] = "shared"
-        with self.assertRaisesRegex(CostingValidationError, "停用"):
-            self.service.update(left["id"], {"items": left["items"], "peer_version": right["version"]},
-                                actor="qa", expected_version=left["version"])
-        self.assertEqual(self.service.get(right["id"]), right)
-        self.assertEqual(self.service.get(left["id"])["items"][0]["pair_kind"], "local")
+        url = "/costs/" + original["id"]
+        saved = self.save(url, self.pick_parts(url, "球座", f'enter(3,"{group["name"]}");'))
+        for row in saved["items"]:
+            self.assertEqual((row["name"], row["product_code"], row["quantity"]), ("球座", self.code + "-PART", "1"))
+            self.assertEqual((row["cost_source"]["kind"], row["line_total"]), ("part", "2.3"))
+            self.assertNotIn("quote_role", row)
+        self.assertEqual([row["category"] for row in saved["items"]], ["内包装", "内包装", "外包装", group["name"]])
+        self.assertEqual(saved["items"][-1]["category_id"], group["id"])
+        self.assertEqual(saved["net_cost"], "9.2")
+        self.check_price("finished", [4], "2.3", "3.17")
+
+    def test_part_selection_preserves_custom_packaging_and_component_usage(self):
+        packing, component = [
+            self.admin.change("create", {"name": name + self.code, "group_key": key}, actor="qa")
+            for name, key in (("箱材", "外包装"), ("专用胶芯", "衬套组件"))
+        ]
+        original = self.service.create({"code": self.code, "items": [
+            {"category": packing["name"], "name": "纸箱", "amount": "2"},
+            {"category": component["name"], "name": "内管", "mode": "unit", "quantity": "3", "unit_price": "1"},
+        ]}, actor="qa")
+        url = "/costs/" + original["id"]
+        fee, kept = self.save(url, self.pick_parts(url, "球座"))["items"]
+        self.assertEqual((fee["category"], fee["quantity"]), (packing["name"], "1"))
+        self.assertEqual((fee["category_id"], fee["category_group"]), (packing["id"], "外包装"))
+        self.assertEqual((kept["category_id"], kept["category_group"]), (component["id"], "衬套组件"))
+        self.assertEqual((kept["name"], kept["quantity"], kept["line_total"]), ("球座", "3", "6.9"))
+
+    def test_external_purchase_name_never_overrides_the_selected_category(self):
+        original = self.service.create({"code": self.code, "items": [
+            {"category": "外包装", "name": "大箱", "amount": "1"}
+        ]}, actor="qa")
+        url = "/costs/" + original["id"]
+        body = self.pick_parts(url, "六角螺栓")
+        saved = self.save(url, body)
+        self.assertEqual(saved["items"][0]["category"], "外包装")
+        changed = self.save(url, self.editor(url, 'items[0].name="球座";'))
+        self.assertEqual(changed["items"][0]["category"], "外包装")
+        self.assertEqual(changed["items"][0]["cost_source"], saved["items"][0]["cost_source"])
+        self.assertEqual(changed["net_cost"], "2.3")
 
     def test_new_preview_validates_the_same_category_identity_and_version_as_save(self):
         entry = self.admin.change("create", {"name": self.code, "group_key": "衬套组件"}, actor="qa")
@@ -221,30 +413,31 @@ items[1].amount="3";
 
 class ImportedCategoryRoundTripTest(_EditorCase):
     def test_foreign_custom_category_cannot_inherit_local_homonym(self):
-        from app.modules.costing.repository import initialize_costing_database
+        from app.modules.costing.category_service import CategoryService
+        from app.database import connect
         from app.modules.costing.service import CostingService
         from app.modules.costing.transfer_service import CostingTransferService
 
         local = self.admin.change("create", {"name": "支架工序", "group_key": "球头组件"}, actor="qa")
         path = self.root / "source.sqlite3"
-        initialize_costing_database(path)
-        remote = uuid4().hex
+        connect(path).close()
+        remote = CategoryService(path).change("create", {"name": "支架工序", "group_key": "衬套组件"}, actor="qa")["id"]
         record = CostingService(path).create({"code": self.code, "items": [
             {"category": "焊接组件", "name": "主板", "amount": "10"},
             {"category": "球头组件", "name": "球头", "amount": "5"},
-            {"category": "支架工序", "name": "支架", "amount": "3", "category_id": remote, "category_group": "衬套组件"},
-        ]}, actor="qa", source="excel")
+            {"category": "支架工序", "name": "支架", "amount": "3"},
+        ]}, actor="qa")
         transfer = CostingTransferService(self.service.db_path)
         snapshot = CostingTransferService(path).export_snapshot()
-        self.assertEqual(snapshot["format_version"], 5)
+        self.assertEqual(snapshot["format_version"], 8)
         transfer.apply(snapshot, actor="qa", expected_digest=snapshot["digest"])
         url = "/costs/" + record["id"]
         body = self.editor(url, """
-items.push({...blankCostItem(),category:choices.next(items[2]),name:"焊接工费",amount:"2"});
+items.push({...blankCostItem(),name:"焊接工费",amount:"2"});enter(3,"衬");
 """)
         raw = {**body, "items": [*body["items"][:3], {"category": "焊接工费", "name": "焊接工费", "amount": "2"}]}
         server = self.post("/costs/preview", raw)["record"]
-        self.assertEqual(server["items"][3]["category"], "衬套组件")
+        self.assertEqual(server["items"][3]["category"], "焊接组件")
         self.assertNotEqual(body["items"][3].get("category_key"), local["id"])
         saved = self.save(url, body)
         self.assertEqual(saved["items"][2]["category_id"], remote)

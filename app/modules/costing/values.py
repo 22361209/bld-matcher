@@ -6,7 +6,7 @@ from decimal import Decimal, InvalidOperation
 
 MAX_VALUE = Decimal("1000000000000")
 FIELD_LABELS = {
-    "amount": "金额", "unit_price": "单价", "quantity": "数量", "weight": "重量",
+    "amount": "金额", "unit_price": "单价", "quantity": "数量", "units_per_box": "每箱装几只", "weight": "重量",
     "processing_fee": "加工费", "length": "长", "width": "宽", "height": "高",
     "strap_rate": "打包带单价", "approved_cost": "核定成本", "scrap_credit": "废料抵减额",
     "theoretical_scrap": "理论废料金额", "suggested_tax_price_override": "建议含税单价",

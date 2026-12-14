@@ -261,18 +261,23 @@ class TubeWeightSyncTest(unittest.TestCase):
                 self.dst.preview(self.rewrite(package, change, version=5))
             self.assertEqual(self.target_row(), before)
 
-    def test_v14_mixed_completed_worksheet_and_historical_costs_roundtrip(self):
+    def test_mixed_completed_worksheet_and_per_piece_tube_cost_roundtrip(self):
+        from app.modules.tubes.cost_service import TubeCostService
+
         self.seed()
         costs = CostingService(self.source)
-        source = {"kind": "tube", "product_code": "KE-TEST", "name": "普通管", "model": "", "spec": "旧规格",
-                  "source_id": "KE-TEST", "pieces": None, "gross_weight": "0.22", "net_weight": None, "scrap_weight": None}
-        cost = costs.create({"code": "HISTORY", "items": [{"name": "焊接管", "product_code": "KE-TEST", "mode": "weight",
-                                                          "unit_price": "6", "weight_source": source}]}, actor="test")
+        prices = TubeCostService(lambda: TubeUnitOfWork(self.source))
+        prices.save(1, {**prices.get(1), "material_attribute": "外购", "purchase_price": "1.32"}, actor="test")
+        part, = costs.lookup_prices("KE-TEST")
+        row = {key: part[key] for key in ("name", "supplier", "unit_price", "cost_source", "material_attribute")}
+        cost = costs.create({"code": "HISTORY", "items": [
+            dict(row, category="焊接组件", product_code=part["code"], mode="unit", quantity="2")]}, actor="test")
+        self.assertEqual(cost["net_cost"], "2.64")
         dev = DevelopmentService(lambda: SQLiteDevelopmentUnitOfWork(self.source))
         project = dev.create_worksheet({"core_code": "FINISHED", "started": True, "completed": True,
                                         "rows": [{"name": "主体", "material": "自定义材料"}]}, actor="test")
         package = self.export("tubes", "costing", "development")
-        self.assertEqual(self.src.read(package)[0]["version"], 14)
+        self.assertEqual(self.src.read(package)[0]["version"], 24)
         result = self.apply(package)
         self.assertEqual([result[key]["new"] for key in ("tubes", "costing", "development")], [1, 1, 1])
         target_costs = CostingService(self.target)
@@ -281,7 +286,7 @@ class TubeWeightSyncTest(unittest.TestCase):
         target_dev = DevelopmentService(lambda: SQLiteDevelopmentUnitOfWork(self.target))
         self.assertEqual(target_dev.detail(project["project"]["id"])["worksheet"], project["worksheet"])
         without_tubes = self.export("costing", "development")
-        self.assertEqual(self.src.read(without_tubes)[0]["version"], 13)
+        self.assertEqual(self.src.read(without_tubes)[0]["version"], 24)
 
 
 class TubeWeightMigrationTest(unittest.TestCase):

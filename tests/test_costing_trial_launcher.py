@@ -35,7 +35,7 @@ class CostingTrialLauncherTest(unittest.TestCase):
                 launcher._port(value)
         self.assertEqual(launcher._port("5056"), 5056)
 
-    def test_serve_refuses_a_legacy_trial_without_writing_then_accepts_an_explicit_upgrade(self):
+    def test_serve_and_init_refuse_an_older_ledger_even_with_a_current_version_marker(self):
         from app.modules.costing.schema import install_legacy_schema
         from app.modules.costing.trial_app import initialize_trial
         from app.modules.costing.trial_support import CONFIG_NAME, DATABASE_NAME
@@ -54,12 +54,11 @@ class CostingTrialLauncherTest(unittest.TestCase):
         with patch("flask.Flask.run") as run, redirect_stderr(errors):
             self.assertEqual(launcher.main(args), 1)
             run.assert_not_called()
-            self.assertIn("init", errors.getvalue())
+            self.assertIn("备份", errors.getvalue())
             self.assertEqual(path.read_bytes(), before)
-            with redirect_stdout(io.StringIO()):
-                self.assertEqual(launcher.main(["init", "--data-dir", str(self.data_dir)]), 0)
-            self.assertEqual(launcher.main(args), 0)
-            run.assert_called_once()
+            self.assertEqual(launcher.main(["init", "--data-dir", str(self.data_dir)]), 1)
+            self.assertEqual(path.read_bytes(), before)
+            run.assert_not_called()
         self.assertEqual((self.data_dir / CONFIG_NAME).read_bytes(), settings)
 
     def test_direct_serve_does_not_create_credentials_or_an_empty_trial(self):

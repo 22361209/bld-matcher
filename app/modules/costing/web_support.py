@@ -24,10 +24,6 @@ def service() -> CostingService:
     return current_app.extensions["costing_service"]
 
 
-def imports():
-    return current_app.extensions["costing_imports"]
-
-
 def weights() -> CostWeightLookup:
     return current_app.extensions["costing_weights"]
 
@@ -63,8 +59,6 @@ def error_response(message: str, status: int, *, field: str = ""):
             payload["field"] = field
         return jsonify(payload), status
     flash(message, "error")
-    if request.blueprint == "costing_import":
-        return render_template("costing_import.html", preview=None, preview_token=""), status
     if request.blueprint == "costing_transfer" and not current_app.config.get("COSTING_TRIAL_MODE"):
         return render_template("costing_transfer.html", preview=None, preview_token=""), status
     return render_template("costing_list.html", result={"records": [], "total": 0, "page": 1,
@@ -92,7 +86,7 @@ def register_error_handlers(blueprint: Blueprint) -> None:
 
     @blueprint.errorhandler(HTTPException)
     def http_error(error):
-        too_large = f"成本接入包不能超过 {MAX_TRANSFER_MIB} MiB。" if request.blueprint == "costing_transfer" else "文件过大，请使用 12 MB 以内的工作簿。"
+        too_large = f"成本接入包不能超过 {MAX_TRANSFER_MIB} MiB。" if request.blueprint == "costing_transfer" else "提交内容过大。"
         messages = {400: "请求格式不正确。", 413: too_large, 404: "页面不存在。"}
         return error_response(messages.get(error.code, "请求无法完成。"), error.code or 500)
 

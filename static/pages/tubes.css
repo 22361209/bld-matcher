@@ -38,3 +38,17 @@
   .tube-weight-grid { grid-template-columns: 1fr; }
   .tube-form .form-span-2 { grid-column: auto; }
 }
+
+.tube-cost-batch { padding: 12px 16px; color: var(--linear-muted); font-size: 13px; overflow-wrap: anywhere; }
+.tube-cost-batch summary { color: var(--linear-text); font-weight: 600; cursor: pointer; }
+.tube-cost-batch p { margin: 0 0 10px; }
+.tube-cost-batch summary + p { margin-top: 10px; }
+.tube-cost-table td { max-width: 350px; white-space: normal; overflow-wrap: anywhere; }
+.tube-cost-identity { display: flex; align-items: baseline; flex-wrap: wrap; gap: 10px 20px; font-size: 13px; overflow-wrap: anywhere; }
+.tube-cost-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+.tube-cost-options > div { display: grid; align-content: start; gap: 14px; min-width: 0; }
+.tube-cost-options .checkbox-field { font-weight: 600; color: var(--linear-text); }
+.tube-cost-options input:disabled { background: var(--linear-subtle); }
+@media (max-width: 680px) {
+  .tube-cost-options { grid-template-columns: 1fr; }
+}

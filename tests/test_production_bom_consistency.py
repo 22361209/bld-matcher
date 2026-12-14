@@ -17,7 +17,7 @@ from app.modules.materials.infrastructure import MaterialFileAdapter
 from app.modules.materials.item_store import upsert_material_item
 from app.modules.materials.repository import SQLiteMaterialUnitOfWork
 from app.modules.materials.service import MaterialService
-from tests.test_costing_import import write_fixture
+from tests.workbook_fixture import write_fixture
 
 
 class ProductionBOMConsistencyTest(unittest.TestCase):

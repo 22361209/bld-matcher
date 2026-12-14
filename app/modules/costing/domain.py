@@ -5,27 +5,29 @@ from collections.abc import Iterable, Mapping
 from decimal import Decimal, InvalidOperation, ROUND_CEILING, localcontext
 from fractions import Fraction
 
-from .line_categories import CATEGORY_ROLES
-from .quote_roles import QUOTE_ROLES
+from .cost_basis import parse_source
+from .estimate_inputs import park_inputs
+from .historical_categories import convert_to_bushing
+from .line_categories import CATEGORY_ROLES, CATEGORY_SHORTCUTS, CategoryCatalog, apply_categories, compact
 from .values import CostingConflict as CostingConflict
 from .values import FIELD_LABELS, MAX_VALUE, CostingValidationError, decimal_text, number, text
-from .weight_cost import SCRAP_HEADER_FIELDS, SCRAP_ROW_FIELDS, prepare_scrap
+from .weight_cost import prepare_scrap
+from .quote_roles import validate_line
 
 MAX_ITEMS = 500
-LEGACY_PRECISION = 50
 SCRAP_PRECISION = 100
 MAX_REFERENCE_BYTES = 8 * 1024 * 1024
 MODE_INPUTS = {
-    "fixed": ("amount",), "adjustment": ("amount",), "unit": ("unit_price", "quantity"),
+    "estimate": ("amount",), "fixed": ("amount",), "adjustment": ("amount",), "unit": ("unit_price", "quantity"),
     "weight": ("unit_price", "quantity", "weight", "processing_fee"), "freight": ("unit_price", "weight"),
-    "package": ("unit_price", "quantity", "strap_rate", "length", "width", "height"),
+    "package": ("unit_price", "units_per_box", "strap_rate", "length", "width", "height"),
 }
 MODES = frozenset(MODE_INPUTS)
 COST_KIND_LABELS = {"arm": "控制臂", "ball": "悬挂球头", "bushing": "衬套"}
 DEFAULT_MATERIAL_ATTRIBUTE = "自制"
 MATERIAL_ATTRIBUTES = (DEFAULT_MATERIAL_ATTRIBUTE, "外购", "委外加工")
 NUMERIC_FIELDS = (
-    "amount", "unit_price", "quantity", "weight", "processing_fee",
+    "amount", "unit_price", "quantity", "units_per_box", "weight", "processing_fee",
     "length", "width", "height", "strap_rate",
 )
 
@@ -38,7 +40,7 @@ class CostingNotFound(LookupError):
 
 
 def with_pricing(record: Mapping[str, object]) -> dict:
-    """Derive sale prices for current or legacy records without changing their metadata."""
+    """Derive sale prices for saved and projected records without changing their metadata."""
     if not isinstance(record, Mapping):
         raise CostingValidationError("成本单格式无效。")
     override = number(record.get("suggested_tax_price_override"), "suggested_tax_price_override")
@@ -62,7 +64,7 @@ def with_pricing(record: Mapping[str, object]) -> dict:
                 minimum = price.quantize(cent, rounding=ROUND_CEILING)
                 lower = minimum - cent
                 if price != minimum and (lower * 100) % 11:
-                    precision = SCRAP_PRECISION if record.get("scrap_mode") == "auto" else LEGACY_PRECISION
+                    precision = SCRAP_PRECISION
                     unit = Decimal(1).scaleb(net.adjusted() + 1 - precision)
                     if net * 11 - lower * 8 <= unit * 11:
                         minimum = lower
@@ -75,22 +77,7 @@ def with_pricing(record: Mapping[str, object]) -> dict:
     }
 
 
-def old_pending_scrap(record: Mapping[str, object]) -> bool:
-    # Previous automatic snapshots withheld the applied deduction and net cost together.
-    # SQLite's scalar filter projection represents JSON false as 0.
-    return (record.get("scrap_mode") == "auto" and record.get("scrap_complete") == 0
-            and record.get("scrap_credit_override") is None and record.get("scrap_credit") is None
-            and record.get("net_cost") is None and record.get("theoretical_scrap") is None)
-
-
-def displayed_cost(record: Mapping[str, object]) -> dict:
-    """Expose the applied deduction and current prices while retaining stored accounting history."""
-    if old_pending_scrap(record):
-        basis = record.get("approved_cost")
-        if basis is None:
-            basis = record.get("calculated_cost")
-        record = {**record, "scrap_credit": "0", "net_cost": basis}
-    return with_pricing(record)
+displayed_cost = with_pricing
 
 
 def source_snapshot(value: object) -> dict:
@@ -110,7 +97,7 @@ def source_snapshot(value: object) -> dict:
 
 
 def reference_snapshot(value: object) -> dict:
-    """A whole workbook's reference tables have a separate bounded byte budget."""
+    """Carton and rate references have a separate bounded byte budget."""
     if not isinstance(value, dict):
         raise CostingValidationError("参考资料格式无效。", "references")
     try:
@@ -134,12 +121,12 @@ def _total(values: dict[str, Decimal | None], mode: str, issues: list[str]) -> D
     def need(key: str) -> Decimal:
         value = values[key]
         if value is None:
-            label = "每箱装几只" if key == "quantity" and mode == "package" else FIELD_LABELS[key]
+            label = "每箱装几只" if key == "units_per_box" else FIELD_LABELS[key]
             issues.append(f"请填写{label}")
             return Decimal(0)
         return value
 
-    if mode in {"fixed", "adjustment"}:
+    if mode in {"fixed", "adjustment", "estimate"}:
         result = need("amount")
     elif mode == "unit":
         result = need("unit_price") * need("quantity")
@@ -149,13 +136,13 @@ def _total(values: dict[str, Decimal | None], mode: str, issues: list[str]) -> D
     elif mode == "freight":
         result = need("unit_price") * need("weight")
     else:
-        price, quantity, strap = need("unit_price"), need("quantity"), need("strap_rate")
+        price, quantity, strap = need("unit_price"), need("units_per_box"), need("strap_rate")
         strap_length = Decimal(0)
         if strap:
             length, width, height = need("length"), need("width"), need("height")
             strap_length = (length + height) * 4 + (width + height) * 4 + (length + width) * 2
-        if values["quantity"] is not None and quantity <= 0:
-            raise CostingValidationError("每箱装几只必须大于 0。", "quantity")
+        if values["units_per_box"] is not None and quantity <= 0:
+            raise CostingValidationError("每箱装几只必须大于 0。", "units_per_box")
         carton = price + strap_length * strap / 100
         result = Fraction(carton) / Fraction(quantity) if quantity else Decimal(0)
     if issues:
@@ -172,11 +159,11 @@ def _subtotal(amounts: list[Decimal | Fraction]) -> Decimal:
     return sum(map(_decimal, amounts), Decimal(0))
 
 
-def scope_subtotal(items: Iterable[dict], *, auto: bool) -> Decimal:
+def scope_subtotal(items: Iterable[dict]) -> Decimal:
     """Restore unrounded shares only for saved rows that match the current formula."""
     amounts: list[Decimal | Fraction] = []
     with localcontext() as context:
-        context.prec = SCRAP_PRECISION if auto else LEGACY_PRECISION
+        context.prec = SCRAP_PRECISION
         for item in items:
             saved = Decimal(item["line_total"])
             if item.get("mode") == "package":
@@ -194,14 +181,19 @@ def _item_inputs(raw: object, index: int, previous_items: dict) -> tuple[dict, d
         raise CostingValidationError("成本明细必须是对象。", f"items.{index}")
     row: dict = {
         field: text(raw.get(field), f"items.{index}.{field}", 2000 if field in {"remark", "review_note"} else 240)
-        for field in ("id", "category", "name", "part_code", "supplier", "remark", "review_note")
+        for field in ("id", "category", "name", "spec", "supplier", "remark", "review_note")
     }
+    if {"quote_role", "part_code", "pair_kind", "peer_item_id", "estimate_link"} & raw.keys():
+        raise CostingValidationError("请使用单一类别和编码，规格单独填写。", f"items.{index}")
     # Internal recalculations and validated sync snapshots carry both fields.
     # HTTP selections are validated separately. Only the service can assign a pricing group.
     if "category_id" in raw or "category_group" in raw:
         identity = text(raw.get("category_id"), "category_id")
         group = text(raw.get("category_group"), "category_group")
-        if len(identity) != 32 or not all(c in "0123456789abcdef" for c in identity) or group not in CATEGORY_ROLES:
+        label = compact(row["category"])
+        if (len(identity) != 32 or any(c not in "0123456789abcdef" for c in identity) or group not in CATEGORY_ROLES
+                or not label or len(row["category"]) > 40 or not row["category"].isprintable()
+                or label in CATEGORY_ROLES or label in CATEGORY_SHORTCUTS):
             raise CostingValidationError("成本明细的类别或报价归属无效。", f"items.{index}.category")
         row.update(category_id=identity, category_group=group)
     if "product_code" in raw:
@@ -217,22 +209,39 @@ def _item_inputs(raw: object, index: int, previous_items: dict) -> tuple[dict, d
         raise CostingValidationError("不支持的计价方式。", f"items.{index}.mode")
     row["mode"] = mode
     prior = previous_items.get(row["id"])
-    role = text(raw.get("quote_role", (prior or {}).get("quote_role")), f"items.{index}.quote_role")
-    if role:
-        if role not in QUOTE_ROLES:
-            raise CostingValidationError("请选择有效的报价归类。", f"items.{index}.quote_role")
-        row["quote_role"] = role
-    if prior is not None and "supplier" not in raw:
-        row["supplier"] = prior.get("supplier", "")
-    # Historical snapshots can omit or pad a mode. Older editors omitted every
-    # numeric input for an unrecognized mode. Explicit blanks still clear a cell.
-    if (prior and prior.get("mode") != mode and raw.get("mode") == prior.get("mode")
-            and not any(key in raw for key in MODE_INPUTS[mode])):
-        raw = {**{key: prior.get(key) for key in MODE_INPUTS[mode]}, **raw}
+    source = parse_source(raw.get("cost_source", (prior or {}).get("cost_source")))
+    if source:
+        if mode not in ("unit", "estimate") or row.get("product_code", (prior or {}).get("product_code")) != source["code"]:
+            raise CostingValidationError("请核对价格来源、编码及计价方式，或先解除引用。", "cost_source")
+        row["cost_source"] = source
+    if mode == "estimate":
+        parked = raw.get("estimate_mode")
+        if "estimate_mode" not in raw and prior:
+            previous_mode = text(prior.get("mode", "fixed"), "mode")
+            parked = prior.get("estimate_mode") if previous_mode == "estimate" else previous_mode
+            if source:
+                parked = "unit"
+        if parked is not None or "estimate_mode" in raw:
+            if (not isinstance(parked, str) or parked not in MODES or parked == "estimate"
+                    or (source and parked != "unit")):
+                raise CostingValidationError("暂估明细的原计价方式无效。", f"items.{index}.estimate_mode")
+            row["estimate_mode"] = parked
+        park_inputs(row, raw, prior)
+    if prior is not None:
+        for field in ("spec", "supplier", "material_attribute", "product_code"):
+            if field not in raw and field in prior:
+                row[field] = prior[field]
     values = {
         field: number(raw.get(field), f"items.{index}.{field}", allow_negative=mode == "adjustment" and field == "amount")
         for field in NUMERIC_FIELDS
     }
+    base_mode = row.get("estimate_mode") if mode == "estimate" else mode
+    if base_mode == "package" and values["quantity"] is not None:
+        raise CostingValidationError("装箱数与每件用量不能混用。", "units_per_box")
+    if "auto_grade_price" in raw and type(raw["auto_grade_price"]) is not bool:
+        raise CostingValidationError("材料自动单价标记无效。", "auto_grade_price")
+    if raw.get("auto_grade_price") and mode in ("weight", "estimate") and not source and values["unit_price"] is not None:
+        row["auto_grade_price"] = True
     row["source_info"] = source_snapshot(raw.get("source_info"))
     return row, values
 
@@ -244,64 +253,9 @@ def _review_notes(item: dict) -> list[str]:
     return notes
 
 
-def _replace_review_notes(issues: list[str], old: list[str], new: list[str], prefix: str = "") -> list[str]:
-    # Manual notes follow calculated warnings. Remove only their own occurrences
-    # in case a note has exactly the same wording as a numeric warning.
-    remaining = list(reversed(issues))
-    for note in reversed(old):
-        if prefix + note in remaining:
-            remaining.remove(prefix + note)
-    return list(reversed(remaining)) + [prefix + note for note in new]
-
-
-def _metadata_update(before: dict, header: dict, summary: dict, row_inputs: list, raw_items: list) -> dict | None:
-    """Preserve the locked record's financial snapshot when its calculation inputs match."""
-    if (len(before["items"]) != len(row_inputs)
-            or any(before.get(key) != header.get(key) for key in SCRAP_HEADER_FIELDS)):
-        return None
-    for key, value in summary.items():
-        prior_value = before.get(key)
-        if header.get("scrap_mode") == "auto" and key in ("scrap_credit", "theoretical_scrap"):
-            prior_value = Decimal(prior_value) if prior_value is not None else None
-        else:
-            prior_value = number(prior_value, key, allow_negative=key == "theoretical_scrap")
-        if prior_value != value:
-            return None
-    items = []
-    issues = before["issues"]
-    for index, (prior, (row, values), raw) in enumerate(zip(before["items"], row_inputs, raw_items)):
-        mode = row["mode"]
-        if (row["id"] != prior["id"] or mode != text(prior.get("mode", "fixed"), "mode")
-                or any(prior.get(key) != row.get(key) for key in SCRAP_ROW_FIELDS)
-                or ("product_code" in row and row["product_code"] != text(prior.get("product_code"), "product_code"))):
-            return None
-        item = {**prior, **row, "source_info": prior.get("source_info", {})}
-        if "category_id" not in row:
-            item.pop("category_id", None)
-            item.pop("category_group", None)
-        if "quote_role" not in row:
-            item.pop("quote_role", None)
-        for field in ("mode", "product_code"):
-            if field in prior:
-                item[field] = prior[field]
-        for key, value in values.items():
-            if key not in MODE_INPUTS[mode] and key not in raw:
-                continue  # Older editors only submit fields active for the current mode.
-            if number(prior.get(key), key, allow_negative=mode == "adjustment" and key == "amount") != value:
-                if key in MODE_INPUTS[mode]:
-                    return None
-                item[key] = decimal_text(value) if value is not None else None
-        old_notes, new_notes = _review_notes(prior), _review_notes(item)
-        if old_notes != new_notes:
-            item["issues"] = _replace_review_notes(prior["issues"], old_notes, new_notes)
-            issues = _replace_review_notes(issues, old_notes, new_notes, f"第 {index + 1} 项：")
-        items.append(item)
-    status = before["status"] if issues == before["issues"] else ("draft" if issues else "ready")
-    return {**before, **header, "items": items, "issues": issues, "status": status}
-
-
-def calculate_cost(data: Mapping[str, object], *, previous: dict | None = None) -> dict:
-    """Validate inputs and evaluate amounts, retaining financial history on metadata-only edits."""
+def calculate_cost(data: Mapping[str, object], *, previous: dict | None = None,
+                   catalog: CategoryCatalog | None = None, preview: bool = False) -> dict:
+    """Calculate each scope from normalized inputs and the saved source snapshots."""
     if not isinstance(data, Mapping):
         raise CostingValidationError("成本单格式无效。")
     result: dict = {
@@ -320,23 +274,24 @@ def calculate_cost(data: Mapping[str, object], *, previous: dict | None = None) 
         raise CostingValidationError(f"每张成本单最多允许 {MAX_ITEMS} 项明细。", "items")
     previous_items = {row["id"]: row for row in previous["items"]} if previous else {}
     row_inputs = [_item_inputs(raw, index, previous_items) for index, raw in enumerate(raw_items)]
+    if catalog is not None:
+        # Evaluate scrap against the selected group, never a display name such as 冲压材料费.
+        # Snapshots and internal recalculations already contain stable category identities.
+        lines = [row for row, _ in row_inputs]
+        supplied = raw_items if not previous or raw_items is not previous["items"] else None
+        if supplied is not None:
+            apply_categories(lines, supplied, previous, catalog=catalog, preview=preview)
+        if previous:
+            convert_to_bushing(previous, {"kind": kind, "items": lines}, catalog, raw_items=supplied)
+    for index, (row, _) in enumerate(row_inputs, 1):
+        if row["category"] or not preview:
+            validate_line(row, index=index)
     scrap_header, scrap_amounts = prepare_scrap(data, previous, raw_items, row_inputs, previous_items)
     result.update(scrap_header)
-    summary = {
-        key: number(data.get(key), key, allow_negative=key == "theoretical_scrap")
-        for key in ("approved_cost", "scrap_credit", "theoretical_scrap", "suggested_tax_price_override")
-        if key not in scrap_amounts
-    }
+    summary = {key: number(data.get(key), key) for key in ("approved_cost", "suggested_tax_price_override")}
     summary.update(scrap_amounts)
-    if previous is not None:
-        if old_pending_scrap(previous):
-            # Text-only edits must retain the stored line totals even when the old summary was blank.
-            previous = displayed_cost(previous)
-        preserved = _metadata_update(previous, result, summary, row_inputs, raw_items)
-        if preserved is not None:
-            return preserved
     with localcontext() as context:
-        context.prec = SCRAP_PRECISION if scrap_header else LEGACY_PRECISION
+        context.prec = SCRAP_PRECISION
         items = []
         amounts: list[Decimal | Fraction] = []
         for row, values in row_inputs:
@@ -357,8 +312,6 @@ def calculate_cost(data: Mapping[str, object], *, previous: dict | None = None) 
         if abs(subtotal) > MAX_VALUE:
             raise CostingValidationError("成本合计超出允许范围。", "items")
         approved, credit, theoretical = summary["approved_cost"], summary["scrap_credit"], summary["theoretical_scrap"]
-        if theoretical is not None and theoretical < 0:
-            issues.append("理论废料金额为负，请核对毛重、净重及原表来源")
         calculated = subtotal if items and all(row["line_total"] is not None for row in items) else None
         effective = approved if approved is not None else calculated
         net = effective - (credit or Decimal(0)) if effective is not None else None

@@ -9,42 +9,44 @@ from flask import flash, jsonify, redirect, render_template, request, url_for
 
 from app.security import actor_name as actor, can, wants_json_response
 
+from .cost_basis import manufacturing_cost
 from .domain import COST_KIND_LABELS, CostingConflict, CostingValidationError
 from .editor_choices import editor_choices
-from .historical_categories import BUSHING_EXCLUDED_TERMS, bushing_convert_ids, suggested_line_category
+from .historical_categories import bushing_convert_ids
 from .grid import (
     COLUMN_FILTER_FIELDS, FULL_LIST_RECORD_FIELDS, PRICE_LIST_COLUMNS, PRICE_LIST_RECORD_FIELDS, normalize_column_filters,
 )
-from .line_categories import can_edit_quote_role
-from .pair_codes import mirror_code
 from .quote_scenarios import OPTIONS, Scope
-from .scrap_detail import scrap_detail
-from .web_support import costing_endpoint, import_owner, imports, service, weights
+from .web_support import costing_endpoint, service, weights
 
 
-EDIT_FIELDS = {"code", "kind", "name", "brand", "models", "remark", "approved_cost", "scrap_credit", "theoretical_scrap",
-               "items", "suggested_tax_price_override", "create_pair", "peer_version",
+EDIT_FIELDS = {"code", "kind", "name", "brand", "models", "remark", "approved_cost",
+               "items", "suggested_tax_price_override",
                "scrap_mode", "scrap_unit_price", "scrap_credit_override"}
-ITEM_FIELDS = {"quote_role", "id", "category", "category_key", "category_version", "name",
-               "product_code", "material_attribute", "part_code", "supplier", "remark", "mode", "amount", "unit_price",
-               "quantity", "weight", "processing_fee", "length", "width", "height", "strap_rate", "review_note", "pair_kind",
-               "peer_product_code", "peer_part_code", "weight_choice", "scrap_expected", "selected_part_code"}
+ITEM_FIELDS = {"id", "category", "category_key", "category_version", "name", "estimate_mode", "estimate_amount", "grade_choice",
+               "product_code", "material_attribute", "spec", "units_per_box", "grade_price_action", "supplier", "remark", "mode", "amount", "unit_price", "auto_grade_price",
+               "quantity", "weight", "processing_fee", "length", "width", "height", "strap_rate", "review_note",
+               "weight_choice", "scrap_expected", "cost_source", "part_price_mode", "confirm_component_use"}
 
 
 def _body() -> tuple[dict, dict]:
     raw = request.get_json(silent=True)
     if not isinstance(raw, dict):
         raise CostingValidationError("请提交有效的成本单。")
+    # A cached old page must not promise changes to another document.
+    if {"create_pair", "peer_version", "peer_code", "pair"} & raw.keys():
+        raise CostingConflict("成本单已改为独立维护。请保留输入并刷新页面后重新提交。")
     data = {key: value for key, value in raw.items() if key in EDIT_FIELDS}
+    if "copy_credit" in raw or "theoretical_scrap" in raw or "scrap_credit" in raw:
+        raise CostingConflict("成本明细格式已更新，请刷新后按新格式填写。")
     if "items" in data:
         if not isinstance(data["items"], list):
             raise CostingValidationError("成本明细格式不正确。", "items")
+        if any(isinstance(row, dict) and {"quote_role", "part_code", "pair_kind", "peer_item_id", "estimate_link"} & row.keys()
+               for row in data["items"]):
+            raise CostingConflict("请刷新后使用单一类别和编码，规格单独填写。")
         data["items"] = [{key: value for key, value in item.items() if key in ITEM_FIELDS}
                          if isinstance(item, dict) else item for item in data["items"]]
-        if request.endpoint not in ("costing.update", "costing.preview") and any(
-            isinstance(item, dict) and "selected_part_code" in item for item in data["items"]
-        ):
-            raise CostingValidationError("只有正式成本单已配对的明细才能联动选件。")
         # Only existing rows support partial edits from an older editor.
         updating = request.endpoint in ("costing.update", "costing_trial.update") or (
             request.endpoint in ("costing.preview", "costing_trial.preview") and raw.get("id")
@@ -52,14 +54,19 @@ def _body() -> tuple[dict, dict]:
         for item in data["items"]:
             if isinstance(item, dict) and not (updating and item.get("id")):
                 item.setdefault("category", "")
+        if costing_endpoint() == "costing_trial" and any(
+                isinstance(row, dict) and row.get("cost_source") for row in data["items"]):
+            raise CostingValidationError("试用环境不能选择正式资料来源。")
         weights().apply(data["items"])
     return raw, data
 
 
 def weight_lookup():
     lookup = weights()
-    return jsonify(ok=True, available=lookup.available,
-                   candidates=lookup.candidates(request.args.get("code"), request.args.get("kind", "")))
+    candidates = lookup.candidates(request.args.get("code"), request.args.get("kind", ""))
+    if costing_endpoint() == "costing" and can("view_cost_details") and candidates:
+        service().add_stamping_rates(candidates)
+    return jsonify(ok=True, available=lookup.available, candidates=candidates)
 
 
 def _canonical_list_url(full_list):
@@ -122,45 +129,46 @@ def new():
     catalog = service().category_catalog()
     copy_id = request.args.get("copy", "")
     if copy_id:
-        original = service().get(copy_id)
-        # A copy is priced as a new record, even when its source has historical totals.
-        record = service().calculate(original)
-        for key in ("source_info", "pair", "peer_code", "peer_version", "peer_has_manual_price"):
-            record.pop(key, None)
-        record["code"] = ""
+        try:
+            record, copy_from = service().copy_draft(copy_id, catalog)
+        except CostingConflict as exc:
+            if wants_json_response():
+                raise
+            flash(exc.message, "error")
+            return redirect(url_for(costing_endpoint() + ".edit", record_id=copy_id))
         for item in record["items"]:
-            item["category"] = suggested_line_category(item, catalog=catalog, kind=record["kind"])
-            for key in ("id", "source_info", "pair_kind", "peer_item_id", "quote_role", "category_id", "category_group"):
-                item.pop(key, None)
-            item.setdefault("material_attribute", "")
+            # A parked stamping row needs the full signed weight for either
+            # immediate restoration or saving the new sheet as an estimate.
+            parked = item.get("estimate_weight")
+            grade = parked if parked and parked["kind"] == "stamping" else item.get("grade_source")
+            if grade:
+                item["grade_choice"] = weights().copy_token(grade, item=item)
             if item.get("weight_source"):
                 item["weight_choice"] = weights().copy_token(item["weight_source"])
-        copy_from = original["code"]
     else:
         record = {"code": "", "kind": "arm", "name": "", "brand": "", "models": "", "remark": "",
                   "approved_cost": None, "scrap_credit": "0", "theoretical_scrap": None, "items": [],
                   "scrap_mode": "auto", "scrap_unit_price": "2", "scrap_credit_override": None}
         copy_from = ""
     return render_template("costing_edit.html", record=record, is_new=True, can_edit=True,
-                           copy_from=copy_from, revisions=[], scrap=scrap_detail(record.get("source_info")),
-                           references=editor_choices(imports().references(), catalog))
+                           copy_from=copy_from, revisions=[],
+                           references=editor_choices(service().references(), catalog))
 
 
 def edit(record_id: str):
     record = service().get(record_id)
     if wants_json_response():
-        return jsonify(ok=True, record=record)
+        return jsonify(ok=True, record=record, manufacturing_cost=manufacturing_cost(record))
+    record["manufacturing_cost"] = manufacturing_cost(record)
     catalog = service().category_catalog()
-    references = editor_choices(imports().references(), catalog)
+    references = editor_choices(service().references(), catalog)
     references["bushing_convert_ids"] = bushing_convert_ids(record)
-    references["bushing_excluded_terms"] = BUSHING_EXCLUDED_TERMS
-    references["editable_role_ids"] = [item["id"] for item in record["items"] if can_edit_quote_role(item)]
     references["category_context_by_id"] = {item["id"]: catalog.context_name(item) for item in record["items"]}
     for item in record["items"]:
         item["category"] = catalog.display_name(item)
     return render_template("costing_edit.html", record=record, is_new=False, can_edit=can("manage_costs"),
-                           revisions=service().revisions(record_id), candidate_code=mirror_code(record["code"]), copy_from="",
-                           scrap=scrap_detail(record.get("source_info")), references=references)
+                           revisions=service().revisions(record_id), copy_from="",
+                            references=references)
 
 
 def preview():
@@ -180,16 +188,10 @@ def preview():
     return jsonify(ok=True, record=result)
 
 
-def _warn_peer_weight(record):
-    if record.get("peer_missing_weight"):
-        flash(f"对侧 {record['peer_code']} 的配对零件缺少重量，请打开对侧重新取重或核对后手填。", "warning")
-
-
 def create():
     _raw, data = _body()
     record = service().create(data, actor=actor())
-    _warn_peer_weight(record)
-    return jsonify(ok=True, record=record, url=url_for(costing_endpoint() + ".edit", record_id=record["id"])), 201
+    return jsonify(ok=True, record=record, manufacturing_cost=manufacturing_cost(record), url=url_for(costing_endpoint() + ".edit", record_id=record["id"])), 201
 
 
 def update(record_id: str):
@@ -198,29 +200,4 @@ def update(record_id: str):
     if type(version) is not int or version < 1:
         raise CostingValidationError("请提供当前成本单版本。", "version")
     record = service().update(record_id, data, expected_version=version, actor=actor())
-    _warn_peer_weight(record)
-    return jsonify(ok=True, record=record, url=url_for(costing_endpoint() + ".edit", record_id=record["id"]))
-
-
-def import_page():
-    return render_template("costing_import.html", preview=None, preview_token="")
-
-
-def preview_import():
-    preview, token = imports().preview(request.files.get("file"), owner=import_owner())
-    if wants_json_response():
-        return jsonify(ok=True, preview=preview, preview_token=token)
-    return render_template("costing_import.html", preview=preview, preview_token=token)
-
-
-def apply_import():
-    raw = request.get_json(silent=True) if request.is_json else request.form
-    if request.is_json and not isinstance(raw, dict):
-        raise CostingValidationError("请提交有效的导入预览凭证。")
-    token = raw.get("preview_token", "") if raw else ""
-    selected = raw.get("replace_references", []) if request.is_json and raw else request.form.getlist("replace_references")
-    result = imports().apply(token, owner=import_owner(), actor=actor(), replace_references=selected)
-    if wants_json_response() or request.is_json:
-        return jsonify(ok=True, **result)
-    flash(f"已导入 {result['imported']} 个型号。", "success")
-    return redirect(url_for(costing_endpoint() + ".index"))
+    return jsonify(ok=True, record=record, manufacturing_cost=manufacturing_cost(record), url=url_for(costing_endpoint() + ".edit", record_id=record["id"]))

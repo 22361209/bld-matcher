@@ -114,7 +114,7 @@ PERMISSION_DEFINITIONS: tuple[PermissionDefinition, ...] = (
         requires=("view_costs",),
     ),
     PermissionDefinition(
-        "view_cost_details", "查看成本明细", "需有完整成本列表权限，可查看成本明细、左右件关系和修改记录。", "成本核算",
+        "view_cost_details", "查看成本明细", "需有完整成本列表权限，可查看成本明细和修改记录。", "成本核算",
         requires=("view_costs", "view_cost_list_full"),
     ),
     PermissionDefinition(

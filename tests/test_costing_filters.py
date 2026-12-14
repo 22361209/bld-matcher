@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import json
 import html
 import re
-import sqlite3
 import sys
 import tempfile
 import unittest
@@ -16,6 +14,11 @@ from app.modules.costing.grid import COLUMN_FILTER_FIELDS, EMPTY_FILTER_VALUE, f
 from app.modules.costing.repository import SQLiteCostingUnitOfWork, initialize_costing_database
 from app.modules.costing.service import CostingService
 from app.modules.costing.trial_app import create_trial_app, initialize_trial
+
+
+def seed(service, records):
+    for record in records:
+        service.create(record, actor="tester")
 
 
 class CostingFiltersTest(unittest.TestCase):
@@ -34,9 +37,9 @@ class CostingFiltersTest(unittest.TestCase):
                 "items": [{"category": "焊接组件", "name": "已核定明细", "mode": "fixed", "amount": amount}], **overrides}
 
     def test_filters_scan_full_dataset_before_pagination_and_keep_code_order(self):
-        self.service.import_records([
+        seed(self.service, [
             self.sheet(f"K{index:03}", "80" if index % 2 else "160") for index in range(125)
-        ], actor="tester")
+        ])
         result = self.service.list(column_filters={"minimum_price": ["110"]}, page=2)
         self.assertEqual((result["total"], result["pages"], result["page"]), (62, 2, 2))
         self.assertEqual([row["code"] for row in result["records"]], [f"K{index:03}" for index in range(101, 125, 2)])
@@ -47,7 +50,7 @@ class CostingFiltersTest(unittest.TestCase):
         self.assertEqual([row["code"] for row in descending["records"]], ["K123", "K121"])
 
     def test_each_business_column_and_combination_filter(self):
-        target = self.service.create(self.sheet("K001", "80", approved_cost="100", scrap_credit="20",
+        target = self.service.create(self.sheet("K001", "80", approved_cost="100", scrap_credit_override="20",
                                                suggested_tax_price_override="130"), actor="tester")
         self.service.create(self.sheet("Q001", "32", kind="ball", name="球头", models="车型 B"), actor="tester")
         expected = {"code": "K001", "name": "摆臂 / 车型 A", "kind": "arm", "calculated": "80",
@@ -64,16 +67,15 @@ class CostingFiltersTest(unittest.TestCase):
         self.assertEqual(self.service.list(column_filters={"kind": ["arm", "ball"]})["total"], 2)
 
     def test_same_displayed_vehicle_groups_all_matching_sheets_and_accepts_old_filter_urls(self):
-        self.service.import_records([self.sheet("GROUP1", models="活动胶套"), self.sheet("GROUP2", name="", models="活动胶套")],
-                                    actor="tester")
+        seed(self.service, [self.sheet("GROUP1", models="活动胶套"), self.sheet("GROUP2", name="", models="活动胶套")])
         self.assertEqual(self.service.filter_options()["name"], [{"value": "活动胶套", "label": "活动胶套", "count": 2}])
         for value in ("活动胶套", "摆臂 / 活动胶套"):
             self.assertEqual(self.service.list(column_filters={"name": [value]})["total"], 2)
 
     def test_facets_honor_other_columns_and_include_full_dataset(self):
-        self.service.import_records([
+        seed(self.service, [
             self.sheet(f"K{index:03}", "80" if index % 2 else "160") for index in range(61)
-        ] + [self.sheet("Q001", "32", kind="ball")], actor="tester")
+        ] + [self.sheet("Q001", "32", kind="ball")])
         options = self.service.filter_options(column_filters={"kind": ["arm"], "minimum_price": ["110"]})
         self.assertEqual(options["minimum_price"], [
             {"value": "220.0000", "label": "220.0000", "count": 31}, {"value": "110.0000", "label": "110.0000", "count": 30},
@@ -89,7 +91,7 @@ class CostingFiltersTest(unittest.TestCase):
 
     def test_empty_values_are_selectable_and_zero_is_distinct(self):
         empty = self.service.create(self.sheet("EMPTY", name="", models="", items=[]), actor="tester")
-        zero = self.service.create(self.sheet("ZERO", "0", approved_cost="0", scrap_credit="0"), actor="tester")
+        zero = self.service.create(self.sheet("ZERO", "0", approved_cost="0", scrap_credit_override="0"), actor="tester")
         for field in ("name", "calculated", "approved", "net", "minimum_price", "suggested_price"):
             with self.subTest(field=field):
                 result = self.service.list(column_filters={field: [EMPTY_FILTER_VALUE]})
@@ -102,35 +104,28 @@ class CostingFiltersTest(unittest.TestCase):
         self.assertEqual(self.service.list(column_filters={"status": ["draft"]})["total"], 1)
 
     def test_amount_filters_use_same_rounding_and_grouping_as_display(self):
-        self.service.import_records([
+        seed(self.service, [
             self.sheet("A", "1234.5678901"), self.sheet("B", "1234.5678902"), self.sheet("C", "1234.5749999999999999"), self.sheet("D", "1234.575"),
-        ], actor="tester")
+        ])
         displayed = format_cost_money("1234.5678901")
         self.assertEqual(displayed, "1,234.5679")
         result = self.service.list(column_filters={"net": [displayed]})
         self.assertEqual([row["code"] for row in result["records"]], ["A", "B"])
         self.assertIn({"value": displayed, "label": displayed, "count": 2}, self.service.filter_options()["net"])
 
-    def test_legacy_prices_are_derived_without_writes_and_manual_prices_filter_effective_value(self):
-        legacy = self.service.create(self.sheet("LEGACY", "80.001"), actor="tester")
+    def test_automatic_prices_are_derived_without_writes_and_manual_prices_filter_effective_value(self):
+        automatic = self.service.create(self.sheet("AUTOMATIC", "80.001"), actor="tester")
         manual = self.service.create(self.sheet("MANUAL", "80.001", suggested_tax_price_override="123.45"), actor="tester")
-        # This fixture represents a pre-price record. Read operations must not rewrite it or add a revision.
-        old_payload = {key: value for key, value in legacy.items()
-                       if key not in {"minimum_tax_price", "suggested_tax_price", "suggested_tax_price_override"}}
-        with sqlite3.connect(self.path) as connection:
-            connection.execute("UPDATE costing_records SET payload_json=? WHERE id=?", (json.dumps(old_payload), legacy["id"]))
-        reopened = self.service.get(legacy["id"])
+        reopened = self.service.get(automatic["id"])
         self.assertEqual((reopened["minimum_tax_price"], reopened["suggested_tax_price"]), ("110.01", "110.01"))
-        self.assertEqual(reopened["updated_at"], legacy["updated_at"])
+        self.assertEqual(reopened["updated_at"], automatic["updated_at"])
         self.assertEqual(self.service.list(column_filters={"minimum_price": ["110.01"]})["total"], 2)
         result = self.service.list(column_filters={"suggested_price": ["123.45"]})
         self.assertEqual([row["id"] for row in result["records"]], [manual["id"]])
         self.assertEqual(self.service.list(column_filters={"suggested_price": ["110.01"]})["total"], 1)
-        self.assertEqual(self.service.list(q="LEGACY")["records"][0]["minimum_tax_price"], "110.01")
-        self.assertEqual(len(self.service.revisions(legacy["id"])), 1)
-        with sqlite3.connect(self.path) as connection:
-            unchanged = json.loads(connection.execute("SELECT payload_json FROM costing_records WHERE id=?", (legacy["id"],)).fetchone()[0])
-        self.assertEqual(unchanged, old_payload)
+        self.assertEqual(self.service.list(q="AUTOMATIC")["records"][0]["minimum_tax_price"], "110.01")
+        self.assertEqual(len(self.service.revisions(automatic["id"])), 1)
+        self.assertEqual(self.service.get(automatic["id"]), automatic)
 
     def test_summary_projection_excludes_details_but_preserves_decimal_precision(self):
         self.service.create(self.sheet("A", "12.34567890123456789"), actor="tester")
@@ -178,10 +173,10 @@ class CostingFilterWebTest(unittest.TestCase):
             ("SPECIFIC", "下摆臂", "雅绅特", "现代", "下摆臂", "雅绅特"),
             ("BALL", "球头", "ix35", "现代", "球头", "ix35"),
         )
-        self.service.import_records([
+        seed(self.service, [
             CostingFiltersTest.sheet(code, name=name, models=models, brand=brand)
             for code, name, models, brand, _, _ in cases
-        ], actor="tester")
+        ])
         for code, name, models, brand, primary, secondary in cases:
             with self.subTest(code=code):
                 # Previously bookmarked column values still select the same records.
@@ -205,8 +200,8 @@ class CostingFilterWebTest(unittest.TestCase):
             ("车型叫摆臂", "", "摆臂", "摆臂"), ("未填", "摆臂", "", "（空）"),
             ("保留字", "", EMPTY_FILTER_VALUE, EMPTY_FILTER_VALUE),
         ]
-        self.service.import_records([CostingFiltersTest.sheet(code, name=name, models=models)
-                                     for code, name, models, _ in records], actor="tester")
+        seed(self.service, [CostingFiltersTest.sheet(code, name=name, models=models)
+                                     for code, name, models, _ in records])
         choices = {option["label"]: option["value"] for option in self.service.filter_options()["name"]}
         self.assertEqual(set(choices), {row[3] for row in records})
         for code, _, _, label in records:
@@ -219,9 +214,9 @@ class CostingFilterWebTest(unittest.TestCase):
             self.assertEqual([row["code"] for row in result["records"]], [expected])
 
     def test_filter_query_survives_search_pagination_and_json_refresh(self):
-        self.service.import_records([
+        seed(self.service, [
             CostingFiltersTest.sheet(f"K{index:03}", "80" if index % 2 else "160") for index in range(55)
-        ] + [CostingFiltersTest.sheet("Q001", "80", kind="ball")], actor="tester")
+        ] + [CostingFiltersTest.sheet("Q001", "80", kind="ball")])
         query = [("q", "车型"), ("kind", "arm"), ("cf_minimum_price", "110"), ("cf_minimum_price", "220")]
         response = self.client.get("/", query_string=query, follow_redirects=True)
         self.assertEqual(response.status_code, 200)
@@ -255,8 +250,8 @@ class CostingFilterWebTest(unittest.TestCase):
                "suggested_tax_price_override": "120"}
         created = self.client.post("/costs/new", json=raw, headers=headers).get_json()["record"]
         self.assertEqual((created["minimum_tax_price"], created["suggested_tax_price"]), ("110", "120"))
-        preview = self.client.post("/costs/preview", json={**created, "suggested_tax_price_override": "125"},
-                                   headers=headers).get_json()["record"]
+        changes = {"id": created["id"], "version": created["version"], "suggested_tax_price_override": "125"}
+        preview = self.client.post("/costs/preview", json=changes, headers=headers).get_json()["record"]
         self.assertEqual(preview["suggested_tax_price"], "125")
         self.assertEqual(self.service.get(created["id"])["suggested_tax_price"], "120")
         updated = self.client.post(f"/costs/{created['id']}", json={"version": 1, "suggested_tax_price_override": "",

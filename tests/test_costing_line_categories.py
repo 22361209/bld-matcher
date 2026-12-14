@@ -26,21 +26,25 @@ class CostingCategoriesTest(TestCase):
             self.assertEqual(match_category(keyword), "", keyword)
 
     def test_template_and_references_supply_only_fixed_categories(self):
-        choices = editor_choices({"cartons": [{"name": "32*12*42"}], "rates": [{"name": "电泳"}]})
+        choices = editor_choices({"cartons": [{"name": "32*12*42"}], "rates": [
+            {"name": "电泳"}, {"name": "焊接管", "category": "本体表面处理"}]})
         self.assertEqual(choices["category_aliases"], CATEGORY_ALIASES)
         for rows in choices["templates"].values():
             self.assertTrue(all(row["category"] in CATEGORY_ROLES for row in rows))
-        self.assertEqual(choices["rates"][0]["category"], "本体表面处理")
+        arm = {row["name"]: row for row in choices["templates"]["arm"]}
+        for names, mode in [(("主板", "电泳"), "weight"), (("焊接管", "衬套"), "unit"),
+                            (("运费",), "freight"), (("纸箱",), "package"),
+                            (("安装工费", "焊接工费", "焊接物料", "冲压工费", "包装工费"), "fixed")]:
+            self.assertTrue(all(arm[name]["mode"] == mode for name in names))
+        self.assertEqual(arm["纸箱"]["units_per_box"], "")
+        self.assertEqual(arm["焊接管"]["material_attribute"], "")
+        self.assertEqual([r["category"] for r in choices["rates"]], ["", "本体表面处理"])
         self.assertEqual(choices["cartons"][0]["category"], "外包装")
 
-    def test_legacy_suggestions_preserve_quote_scope(self):
-        for category, name, expected in [
-            ("", "主板", "焊接组件"), ("焊接组件", "电泳", "本体表面处理"),
-            ("球头", "内袋", "内包装"), ("衬套", "压装工费", "衬套组件"),
-            ("包装", "包装费", ""), ("包装", "内盒+纸箱", ""), ("安装", "安装工费", ""),
-            ("未知", "项目", ""), ("成品总装", "球头及衬套", ""),
-        ]:
-            self.assertEqual(suggested_line_category({"category": category, "name": name}), expected, (category, name))
+    def test_copy_uses_the_saved_group_even_if_the_name_could_suggest_another(self):
+        for category, name in [("焊接组件", "球头支架"), ("衬套组件", "电泳"), ("成品总装", "安装工费")]:
+            self.assertEqual(suggested_line_category({"category": category, "name": name}), category)
+        self.assertEqual(suggested_line_category({"category": "", "name": "主板"}), "")
 
 
 class CostingCategoriesWebTest(WebAppTestBase):
@@ -65,6 +69,9 @@ class CostingCategoriesWebTest(WebAppTestBase):
             self.assertEqual(response.get_json()["field"], "items.0.category")
         self.assertEqual(self.service.list(q=self.code)["total"], 0)
         response = self.post("/costs/new", [{**item, "category": "焊", "quote_role": "freight"}])
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(self.service.list(q=self.code)["total"], 0)
+        response = self.post("/costs/new", [{**item, "category": "焊"}])
         self.assertEqual(response.status_code, 201)
         record = response.get_json()["record"]
         row, = record["items"]
@@ -85,31 +92,17 @@ class CostingCategoriesWebTest(WebAppTestBase):
             self.assertIn(f'<option value="{stage}" selected>', page)
             self.assertIn(f"{self.code} 组合含税价 {price}", page)
 
-    def test_old_categories_retained_by_id_only_and_reclassified_without_repricing(self):
-        old = self.service.create({"code": self.code, "items": [
-            {"category": "韩姐组件", "name": "主板", "amount": "12.345678", "quote_role": "weld"},
-            {"category": "包装", "name": "包装费", "amount": "1"},
-        ]}, actor="旧表", source="excel")
+    def test_reorder_and_reclassification_preserve_line_identity_and_amounts(self):
+        first = {"category": "焊接组件", "name": "主板", "amount": "12.345678"}
+        second = {"category": "外包装", "name": "纸箱", "amount": "1"}
+        old = self.post("/costs/new", [first, second]).get_json()["record"]
         url = "/costs/" + old["id"]
         first, second = old["items"]
-        copy = self.client.get("/costs/new?copy=" + old["id"]).get_data(as_text=True)
-        draft = json.loads(unescape(re.findall(r'data-record="([^"]+)"', copy)[0]))
-        self.assertEqual([item["category"] for item in draft["items"]], ["焊接组件", ""])
-        self.assertNotIn("quote_role", draft["items"][0])
-        rules = self.client.get("/costs/rules").get_data(as_text=True)
-        self.assertIn('/costs/transfer/line-codes#category-review', rules)
-        preview = self.client.get("/costs/transfer/line-codes").get_data(as_text=True)
-        self.assertIn("成本类别核对", preview)
-        self.assertIn("<td>韩姐组件</td><td>焊接组件</td><td>1</td>", preview)
+        self.assertEqual(self.post(url, [first, first], version=1).status_code, 409)
         self.assertEqual(self.service.get(old["id"]), old)
-        for rows in ([first, first], [second, {**first, "id": ""}]):
-            self.assertEqual(self.post(url, rows, version=1).status_code, 422)
-        saved = self.post(url, [second, first], version=1).get_json()["record"]
-        self.assertEqual(saved["items"][1]["category"], "韩姐组件")
-        self.assertEqual(saved["items"][1]["quote_role"], "weld")
-        updated = self.post(url, [second, {**first, "category": "球销"}], version=2).get_json()["record"]
-        self.assertEqual(updated["items"][1]["category"], "球头组件")
-        self.assertNotIn("quote_role", updated["items"][1])
+        updated = self.post(url, [second, {**first, "category": "衬套组件"}], version=1).get_json()["record"]
+        self.assertEqual(updated["items"][1]["category"], "衬套组件")
+        self.assertEqual(updated["items"][1]["id"], first["id"])
         self.assertEqual(updated["net_cost"], old["net_cost"])
         self.assertEqual(updated["items"][1]["line_total"], first["line_total"])
 
@@ -132,15 +125,13 @@ class ComponentOwnershipTest(WebAppTestBase):
 
     def test_convert_one_existing_bushing_only_and_preserve_original_amounts_and_history(self):
         rows = [{"name": name, "category": category, "amount": "1.2345678"} for name, category in (
-            ("内管-中球管", "衬套"), ("垫片", "球头"), ("球座", "球头"), ("防尘罩", "球头"),
-            ("冲压焊接件", "焊接组件"), ("管件", "其他"), ("焊接工费", "焊接组件"),
-            ("电泳", "本体表面处理"), ("安装制造费", "安装"),
-            ("内袋", "球头1"), ("纸箱", "外包装"), ("运费", "运费"), ("打包带", "其他"),
+            ("内管-中球管", "焊接组件"), ("垫片", "球头"), ("球座", "球头"), ("防尘罩", "球头"),
+            ("冲压焊接件", "焊接组件"), ("管件", "焊接组件"), ("焊接工费", "焊接组件"),
+            ("电泳", "本体表面处理"), ("安装制造费", "成品总装"),
+            ("内袋", "内包装"), ("纸箱", "外包装"), ("运费", "运费"), ("打包带", "外包装"),
         )]
-        rows[6]["quote_role"] = "weld"
-        rows[-1]["quote_role"] = "outer"
-        old = self.service.create({"code": self.code, "items": rows}, actor="test", source="excel")
-        other = self.service.create({"code": self.code + "-2", "items": rows}, actor="test", source="excel")
+        old = self.service.create({"code": self.code, "items": rows}, actor="test")
+        other = self.service.create({"code": self.code + "-2", "items": rows}, actor="test")
         url = "/costs/" + old["id"]
         refs = self.page_data(url, "references")
         self.assertEqual(refs["bushing_convert_ids"], [row["id"] for row in old["items"][:9]])
@@ -157,12 +148,21 @@ class ComponentOwnershipTest(WebAppTestBase):
         self.assertEqual(self.service.revisions(old["id"])[0]["before"]["items"], old["items"])
         self.assertEqual(self.service.list(kind="bushing", q=self.code)["total"], 1)
 
+    def test_only_explicit_category_input_determines_matches(self):
+        for kind in ("arm", "ball", "bushing"):
+            rows = [{"name": label, "category": term, "amount": "1"} for label, term in (
+                ("球座", "衬"), ("运费", "焊接工费"), ("主板", "电泳"), ("包装", "球座"), ("焊接管", "纸箱"))]
+            sheet = self.service.create({"code": self.code + kind, "kind": kind, "items": rows}, actor="test")
+            self.assertEqual([row["category"] for row in sheet["items"]],
+                             ["衬套组件", "焊接组件", "本体表面处理", "球头组件", "外包装"])
+
     def test_standalone_component_costs_do_not_need_an_extra_body_coating(self):
         from app.modules.costing.quote_scenarios import Scope, scope_quote
 
         for kind, own in (("bushing", "衬套组件"), ("ball", "球头组件")):
-            rows = [{"name": term, "category": term, "amount": "2"} for term in
-                    ("焊接工费", "电泳", "管件", "冲压焊接件", "球座", "内袋", "纸箱", "成品运费")]
+            rows = [{"name": term, "category": own, "amount": "2"}
+                    for term in ("焊接工费", "电泳", "管件", "冲压焊接件", "球座")]
+            rows.extend({"name": term, "category": term, "amount": "2"} for term in ("内袋", "纸箱", "成品运费"))
             record = self.service.create({"code": self.code + kind, "kind": kind, "items": rows}, actor="test")
             self.assertEqual([row["category"] for row in record["items"]], [own] * 5 + ["内包装", "外包装", "成品运费"])
             for ecoat in (False, True):
@@ -182,8 +182,8 @@ class ComponentOwnershipTest(WebAppTestBase):
         entry = self.directory.change("create", {"name": "胶芯支架", "keywords": "支架组、支撑座",
                                                   "group_key": "衬套组件"}, actor="test")
         lines = [{"category": term, "name": name, "amount": str(price)} for term, name, price in (
-            ("焊", "焊接工费", 10), ("表面", "电泳", 2), ("支架组", "冲压件", 6), ("焊接工费", "焊接工费", 3),
-            ("电泳", "电泳", 1), ("球座", "球座", 4), ("球", "球座", 5), ("总装", "装配", 2))]
+            ("焊", "焊接工费", 10), ("表面", "电泳", 2), ("支架组", "冲压件", 6), ("支架组", "焊接工费", 3),
+            ("支架组", "电泳", 1), ("支架组", "球座", 4), ("球", "球座", 5), ("总装", "装配", 2))]
         old = self.service.create({"code": self.code, "items": lines}, actor="test")
         url = "/costs/" + old["id"]
         for row in old["items"][2:6]:

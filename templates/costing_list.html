@@ -24,8 +24,11 @@
 {% block page_type %}list{% endblock %}
 {% block page_class %}shell wide app-surface costing-page{% endblock %}
 {% block navigation %}{% if costing_trial_mode %}{% include '_costing_nav.html' %}{% else %}{{ super() }}{% endif %}{% endblock %}
-{% block page_head %}<link rel="stylesheet" href="{{ url_for('static', filename='pages/costing.css', v=static_version('pages/costing.css')) }}"><link rel="stylesheet" href="{{ url_for('static', filename='pages/costing_quote_controls.css', v=static_version('pages/costing_quote_controls.css')) }}">{% endblock %}
+{% block page_head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='pages/costing_refresh.css', v=static_version('pages/costing_refresh.css')) }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='pages/costing.css', v=static_version('pages/costing.css')) }}"><link rel="stylesheet" href="{{ url_for('static', filename='pages/costing_quote_controls.css', v=static_version('pages/costing_quote_controls.css')) }}">{% endblock %}
 {% block page_content %}
+{% if not costing_trial_mode and can('manage_costs') and can('view_cost_details') %}{% include '_costing_refresh.html' %}{% endif %}
 <section class="data-section" id="costing-results" data-table-results>
   <div class="workspace-command costing-list-command">
     <form class="search-form costing-list-search" method="get" action="{{ url_for(costing_endpoint ~ '.index') }}" data-costing-list-form>
@@ -34,7 +37,7 @@
       <input type="hidden" name="sort" value="{{ current_sort }}">
       {% include '_costing_quote_controls.html' %}
     </form>
-    <div class="command-actions"><a class="linear-button subtle costing-tablet-rules" href="{{ url_for(costing_endpoint ~ '.rules') }}">核算规则</a><button class="linear-button subtle" type="button" data-reset-list-for="costing-list" title="清除列头筛选并恢复默认列序和列宽">重置列表</button><a class="linear-button subtle" href="{{ url_for(costing_endpoint ~ '.index') }}">清除筛选</a>{% if details %}<a class="linear-button subtle" href="{{ url_for(costing_endpoint ~ '.pairs') }}">左右件配对</a>{% endif %}{% if can('manage_costs') %}{% if not costing_trial_mode %}<a class="linear-button subtle" href="{{ url_for('costing_material_prices.page') }}">冲压材料调价</a>{% endif %}<a class="linear-button primary" href="{{ url_for(costing_endpoint ~ '.new') }}">新建成本</a>{% endif %}</div>
+    <div class="command-actions"><a class="linear-button subtle costing-tablet-rules" href="{{ url_for(costing_endpoint ~ '.rules') }}">核算规则</a><button class="linear-button subtle" type="button" data-reset-list-for="costing-list" title="清除列头筛选并恢复默认列序和列宽">重置列表</button><a class="linear-button subtle" href="{{ url_for(costing_endpoint ~ '.index') }}">清除筛选</a>{% if details and not costing_trial_mode %}<a class="linear-button subtle" href="{{ url_for('tube_costs.index') }}">管件成本</a>{% if can('manage_costs') %}<button type="button" class="linear-button subtle" data-cost-refresh="all">更新全部成本单</button>{% endif %}{% endif %}{% if can('manage_costs') %}{% if not costing_trial_mode %}<a class="linear-button subtle" href="{{ url_for('costing_material_prices.page') }}">冲压材料单价</a>{% endif %}<a class="linear-button primary" href="{{ url_for(costing_endpoint ~ '.new') }}">新建成本</a>{% endif %}</div>
   </div>
   <div class="data-grid" data-resizable-grid data-grid-key="costing-list" data-costing-current-page="{{ result.page }}">
     <span class="data-grid-controls-visually-hidden" aria-live="polite" data-column-order-status></span>
@@ -75,4 +78,6 @@
   </div>
 </section>
 {% endblock %}
-{% block page_scripts %}<script type="module" src="{{ url_for('static', filename='pages/costing_list.js', v=static_version('pages/costing_list.js')) }}"></script>{% endblock %}
+{% block page_scripts %}
+{% if not costing_trial_mode and can('manage_costs') and can('view_cost_details') %}<script type="module" src="{{ url_for('static', filename='pages/costing_refresh.js', v=static_version('pages/costing_refresh.js')) }}"></script>{% endif %}
+<script type="module" src="{{ url_for('static', filename='pages/costing_list.js', v=static_version('pages/costing_list.js')) }}"></script>{% endblock %}
