@@ -2,9 +2,10 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation
 from typing import Mapping
 
+from app.modules.exact_money import exact_real, fraction, quantize
 from app.product_status import canonical_product_status
 
 
@@ -310,7 +311,7 @@ def build_product_filters(values: Mapping[str, object] | ProductFilters) -> Prod
 
 
 def _round_catalog_price(number: Decimal) -> Decimal:
-    return number.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return quantize(fraction(number), 2)
 
 
 def catalog_price_text(value: object) -> str:
@@ -320,7 +321,7 @@ def catalog_price_text(value: object) -> str:
         if not number.is_finite():
             return ""
         return format(_round_catalog_price(number), "f")
-    except InvalidOperation:
+    except (InvalidOperation, ValueError):
         return ""
 
 
@@ -335,4 +336,4 @@ def validated_price_value(value: object, *, previous: float | None = None) -> fl
     # product fields must not be treated as consent to round the stored price.
     if previous is not None and number == Decimal(str(previous)):
         return previous
-    return float(_round_catalog_price(number))
+    return exact_real(_round_catalog_price(number), "含税单价")

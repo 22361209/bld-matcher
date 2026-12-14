@@ -1,12 +1,11 @@
 """Authenticated operational pages for adopting a reviewed ledger."""
 from __future__ import annotations
 
-import json
-
 from flask import Blueprint, Response, current_app, flash, jsonify, redirect, render_template, request, url_for
 
 from app.security import actor_name, permission_required, wants_json_response
 
+from .transfer_codec import transfer_chunks
 from .transfer_preview_service import CostingTransferPreviewService
 from .transfer_service import CostingTransferService
 from .trial_security import permission_required as trial_permission_required
@@ -25,7 +24,7 @@ def register_transfer_routes(app, *, trial: bool = False) -> None:
     @protect
     def export():
         snapshot = CostingTransferService(service().db_path).export_snapshot()
-        response = Response(json.dumps(snapshot, ensure_ascii=False, allow_nan=False, separators=(",", ":")), mimetype="application/json")
+        response = Response(transfer_chunks(snapshot), mimetype="application/json")
         response.headers["Content-Disposition"] = 'attachment; filename="costing-trial-transfer.json"'
         response.headers["Cache-Control"] = "no-store"
         return response

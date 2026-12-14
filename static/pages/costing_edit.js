@@ -68,9 +68,16 @@ export const editableCostPayload = (record, values = {}, categories) => {
     if (!["weight", "estimate"].includes(item.mode)) delete row.grade_choice;
     if ("cost_source" in item) row.cost_source = item.cost_source;
     if (item.cost_source && item.part_price_mode) row.part_price_mode = item.part_price_mode;
+    if (row.part_price_mode === "selected" && "picked_price_fraction" in item) {
+      row.picked_price_fraction = item.picked_price_fraction;
+    }
     if (item.mode === "estimate") {
+      if (item.copy_price_from && item.cost_source) row.copy_price_from = item.copy_price_from;
       if (item.estimate_mode) row.estimate_mode = item.estimate_mode;
       if (item.estimate_amount != null) row.estimate_amount = item.estimate_amount;
+      if (item.estimate_mode === "weight" && "estimate_scrap_expected" in item) {
+        row.estimate_scrap_expected = item.estimate_scrap_expected;
+      }
       // Explicitly detached weights must not be restored from the previous
       // revision or a price token, even when the typed number is identical.
       if (item.estimate_weight === null) row.weight_choice = null;
@@ -158,6 +165,7 @@ export const initializeCostEditor = (form) => {
   }
   const savedOrSelectedAttributes = new WeakSet(record.items.filter((item) => "material_attribute" in item));
   const editable = form.dataset.editable === "true";
+  const copying = form.dataset.new === "true" && record.items.length > 0;
   const partPanel = editable && document.querySelector("[data-part-lookup-url]");
   const tbody = form.querySelector("[data-costing-items]");
   const attributeOptions = [["", "—"], ...JSON.parse(tbody.dataset.materialAttributes).map((value) => [value, value])];
@@ -258,7 +266,8 @@ export const initializeCostEditor = (form) => {
     });
     issues.push(...checks.sheet);
     firstIssueRow = record.items.findIndex((item) => item.issues.length);
-    const complete = !issues.length && modelCode.value.trim() && modelCode.validity.valid;
+    const complete = !issues.length && modelCode.value.trim() && modelCode.validity.valid &&
+      record.items.every(item => text(item.category).trim());
     form.querySelector("[data-costing-completeness]").textContent = complete ? "资料完整" : "待补充 / 核对";
     issueTrigger.textContent = `待核对 ${issues.length} 项`;
     issueTrigger.hidden = !issues.length;
@@ -272,10 +281,11 @@ export const initializeCostEditor = (form) => {
     scrapSummary.update(calculated);
     form.querySelectorAll("[data-costing-total]").forEach((node) => {
       const key = node.dataset.costingTotal;
-      const value = calculated[key];
+      const value = key === "manufacturing_cost" ? calculated.manufacturing_cost_display ?? calculated[key] : calculated[key];
       node.textContent = costAmountLabel(value, key === "manufacturing_cost" ? "—" : undefined);
     });
-    form.querySelector("[data-costing-known]").textContent = calculated.calculated_cost == null ? `已知项目小计：${costAmountLabel(calculated.known_subtotal)} 元` : "";
+    form.querySelector("[data-costing-known]").textContent = calculated.calculated_cost == null &&
+      calculated.known_subtotal != null ? `已知项目小计：${costAmountLabel(calculated.known_subtotal)} 元` : "";
     const manualPrice = calculated.suggested_tax_price_override != null && calculated.suggested_tax_price_override !== "";
     form.querySelector("[data-costing-price-mode]").textContent = manualPrice ? "手动定价，成本变化时保留。" : "自动跟随最低售价。";
     compactPriceMode.textContent = manualPrice ? "手动" : "自动";
@@ -351,6 +361,7 @@ export const initializeCostEditor = (form) => {
     } catch (error) {
       if (!gate.accepts(token) || saving) return;
       status.textContent = "核算未完成";
+      form.querySelector("[data-costing-completeness]").textContent = "待补充 / 核对";
       form.querySelectorAll("[data-costing-total], [data-line-total]").forEach((node) => { node.textContent = "未计算"; });
       showError(error.message);
     }
@@ -425,7 +436,8 @@ export const initializeCostEditor = (form) => {
       input.step = "any"; input.inputMode = "decimal";
       if (!(key === "amount" && item.mode === "adjustment")) input.min = "0";
     } else input.maxLength = key === "remark" ? 2000 : 240;
-    input.dataset.itemField = key; input.dataset.itemIndex = index; setCostInput(input, item[key]);
+    input.dataset.itemField = key; input.dataset.itemIndex = index;
+    setCostInput(input, item[key], key === "unit_price" && readOnlyUnitPrice(item) ? item.unit_price_display : undefined);
     input.setAttribute("aria-label", `第 ${index + 1} 项 ${label}`);
     input.disabled = !editable;
     if (key === "unit_price" && readOnlyUnitPrice(item)) {
@@ -676,6 +688,9 @@ export const initializeCostEditor = (form) => {
     if (key === "category") {
       target.removeAttribute("aria-invalid");
       target.dataset.categoryEdited = "true";
+      gate.invalidate();
+      clearTimeout(timer);
+      pendingTotals();
     }
     if (key === "name") updateRemoveLabel(target.closest("[data-costing-row]"), index, target.value);
     if (key === "mode") {
@@ -709,14 +724,14 @@ export const initializeCostEditor = (form) => {
         input.removeAttribute("aria-invalid");
       });
     }
-    if (isCostCalculationField(key, showsManufacturing)) scheduleCalculation();
+    if (key === "code") {
+      const code = modelCode.value.trim();
+      modelCode.setCustomValidity(!code ? "请填写型号。" : /\s/.test(code) ? "型号中不能含空格。" : "");
+    }
+    if (isCostCalculationField(key, showsManufacturing) || (copying && key === "code")) scheduleCalculation();
     else {
       markEdited();
-      if (key === "code") {
-        const code = modelCode.value.trim();
-        modelCode.setCustomValidity(!code ? "请填写型号。" : /\s/.test(code) ? "型号中不能含空格。" : "");
-        updateReview();
-      }
+      if (key === "code") updateReview();
     }
   };
   form.addEventListener("input", (event) => {
@@ -732,10 +747,14 @@ export const initializeCostEditor = (form) => {
     }
   });
   form.addEventListener("focusout", ({target}) => {
-    if (target.dataset.exactDecimal != null && target.validity.valid) setCostInput(target, target.dataset.exactDecimal);
+    if (!target.readOnly && target.dataset.exactDecimal != null && target.validity.valid) setCostInput(target, target.dataset.exactDecimal);
   });
   const commitCategory = input => {
-    if (!categories.commit(input)) return false;
+    if (!categories.commit(input)) {
+      status.textContent = "请核对成本类别";
+      form.querySelectorAll("[data-costing-total], [data-line-total]").forEach(node => { node.textContent = "待核对类别"; });
+      return false;
+    }
     const item = record.items[input.dataset.itemIndex];
     if (input.dataset.categoryEdited) {
       weights.reclassify(item);

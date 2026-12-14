@@ -1,9 +1,27 @@
-const MAX_INQUIRY_PRICE = 99999999.99;
-const centsFormatter = new Intl.NumberFormat("en-US", {
-  useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 2,
-});
+// Keep all input digits. The numerator is expressed in cents, with no tolerance.
+const parseCents = (text) => {
+  const match = /^([+-]?)([0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:e([+-]?[0-9]+))?$/i.exec(text);
+  if (!match) return null;
+  const [whole, fraction = ""] = match[2].split(".");
+  const digits = (whole + fraction).replace(/^0+/, "");
+  if (!digits) return { numerator: 0n, denominator: 1n };
+  const scale = fraction.length - Number(match[3] ?? 0);
+  if (digits.length > 2048 || Math.abs(scale) > 2048) return null;
+  const coefficient = BigInt(digits) * (match[1] === "-" ? -100n : 100n);
+  return {
+    numerator: coefficient * 10n ** BigInt(Math.max(0, -scale)),
+    denominator: 10n ** BigInt(Math.max(0, scale)),
+  };
+};
 
-export const formatCatalogPrice = (price) => centsFormatter.format(price);
+const formatCents = (cents) => `${cents / 100n}.${String(cents % 100n).padStart(2, "0")}`;
+
+export const formatCatalogPrice = (price) => {
+  const ratio = parseCents(String(price).trim());
+  if (!ratio || ratio.numerator < 0n) return "";
+  const { numerator, denominator } = ratio;
+  return formatCents((numerator + denominator / 2n) / denominator);
+};
 
 export const validateInquiryPrice = (rawValue, { allowBlank = false } = {}) => {
   const text = String(rawValue ?? "").trim();
@@ -12,22 +30,22 @@ export const validateInquiryPrice = (rawValue, { allowBlank = false } = {}) => {
       ? { valid: true, normalized: "", error: "" }
       : { valid: false, normalized: "", error: "请填写本次报价含税单价。" };
   }
-  const value = Number(text);
-  if (!Number.isFinite(value)) {
+  const ratio = parseCents(text);
+  if (!ratio) {
     return { valid: false, normalized: "", error: "含税单价必须是有效数字。" };
   }
-  if (value < 0 || value > MAX_INQUIRY_PRICE) {
+  const { numerator, denominator } = ratio;
+  if (numerator < 0n || numerator > 9999999999n * denominator) {
     return {
       valid: false,
       normalized: "",
-      error: `含税单价必须在 0 到 ${MAX_INQUIRY_PRICE.toFixed(2)} 之间。`,
+      error: "含税单价必须在 0 到 99999999.99 之间。",
     };
   }
-  const cents = value * 100;
-  if (Math.abs(cents - Math.round(cents)) > 1e-7) {
+  if (numerator % denominator !== 0n) {
     return { valid: false, normalized: "", error: "含税单价最多保留两位小数。" };
   }
-  return { valid: true, normalized: (Math.round(cents) / 100).toFixed(2), error: "" };
+  return { valid: true, normalized: formatCents(numerator / denominator), error: "" };
 };
 
 export const inquiryPriceAdjustment = (rawValue, catalogPrice, { allowBlank = false } = {}) => {

@@ -1,8 +1,26 @@
 from __future__ import annotations
 
 from datetime import datetime
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
+from decimal import InvalidOperation
 from zoneinfo import ZoneInfo
+
+from app.modules.exact_money import fraction, quantize
+
+from .cost_basis import manufacturing_fraction
+from .values import decimal_text, read_amount
+
+
+def editor_manufacturing(record: dict) -> None:
+    """Render the exact amount once. The 18-place reference is a separate projection."""
+    exact = manufacturing_fraction(record)
+    record["manufacturing_cost"] = None if exact is None else decimal_text(quantize(exact, 18))
+    if exact is not None:
+        record["manufacturing_cost_display"] = format(quantize(exact, 4), "f")
+
+
+def editor_unit_price(row: dict) -> None:
+    if row.get("unit_price_fraction"):
+        row["unit_price_display"] = format(quantize(read_amount(row, "unit_price"), 4), "f")
 
 
 def cost_time(value: object) -> str:
@@ -21,12 +39,6 @@ def format_cost_money(value: object) -> str:
     if value is None or value == "":
         return "—"
     try:
-        with localcontext() as context:
-            context.prec = 64
-            amount = Decimal(str(value))
-            if not amount.is_finite():
-                return "—"
-            amount = amount.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
-            return format(amount if amount else Decimal(0), ",.4f")
+        return format(quantize(fraction(value), 4), ",.4f")
     except (InvalidOperation, ValueError):
         return "—"

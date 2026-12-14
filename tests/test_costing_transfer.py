@@ -13,7 +13,7 @@ from app.modules.costing.domain import CostingConflict, CostingValidationError
 from scripts.prepare_costing_baseline import build_baseline
 from app.modules.costing.repository import initialize_costing_database
 from app.modules.costing.service import CostingService
-from app.modules.costing import transfer_repository, transfer_service
+from app.modules.costing import transfer_codec, transfer_repository
 from app.modules.costing.transfer_service import CostingTransferService, snapshot_digest
 
 
@@ -415,7 +415,7 @@ class CostingTransferTest(unittest.TestCase):
 
     def test_size_nonfinite_values_and_missing_actor_are_rejected(self):
         snapshot = self.seed()
-        with patch.object(transfer_service, "MAX_TRANSFER_BYTES", 10):
+        with patch.object(transfer_codec, "MAX_ROW_BYTES", 10):
             with self.assertRaises(CostingValidationError):
                 self.apply(snapshot)
         corrupted = deepcopy(snapshot)

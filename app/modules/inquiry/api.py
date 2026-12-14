@@ -15,6 +15,7 @@ from app.platform.api_auth import (
 )
 from app.platform.api_errors import ApiError, register_api_error_handlers, success_response
 from app.platform.api_schemas import api_schema
+from app.platform.exact_json import money_json
 from app.platform.idempotency import idempotency_required
 from app.platform.openapi import OpenApiOperation, register_openapi_operation
 
@@ -90,7 +91,7 @@ def export_inquiry_v1(*, payload: InquiryExportRequest):
 
 
 def _legacy_payload() -> dict:
-    data = request.get_json(silent=True)
+    data = money_json(request)
     if isinstance(data, dict):
         return data
     form_payload: dict[str, object] = {}

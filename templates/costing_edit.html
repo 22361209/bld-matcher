@@ -88,7 +88,7 @@
   <section class="data-section costing-summary-section" aria-label="成本汇总、废料抵减和含税售价">
     <div class="costing-summary-heading"><strong>成本汇总</strong><span class="muted-text">元/件</span></div>
     <div class="costing-summary-grid costing-cost-totals" role="group" aria-label="成本汇总（元/件）">
-      <div><span>制造成本</span><strong data-costing-total="manufacturing_cost">{{ record.manufacturing_cost|default(none)|cost_money }}</strong><small>已扣废料，不含包装、包装工费和运费</small></div>
+      <div><span>制造成本</span><strong data-costing-total="manufacturing_cost">{{ record.manufacturing_cost_display|default(none)|cost_money }}</strong><small>已扣废料，不含包装、包装工费和运费</small></div>
       <div><span>明细汇总成本</span><strong data-costing-total="calculated_cost">—</strong><small data-costing-known></small></div>
       <label>人工核定成本 <input name="approved_cost" inputmode="decimal" type="number" min="0" step="any" {{ decimal_input(record.approved_cost|default(none)) }} placeholder="留空采用计算成本" {% if not can_edit %}readonly{% endif %}></label>
       <div><span>废料抵减金额</span><strong data-costing-total="scrap_credit">—</strong></div>

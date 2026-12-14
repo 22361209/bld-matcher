@@ -37,14 +37,14 @@ const rmbUpper = (totalCents) => {
   const digits = "零壹贰叁肆伍陆柒捌玖";
   const units = ["", "拾", "佰", "仟"];
   const sections = ["", "万", "亿", "兆"];
-  let yuan = Number(totalCents / 100n);
-  const fraction = Number(totalCents % 100n);
+  let yuan = totalCents / 100n;
+  const fraction = totalCents % 100n;
 
   const sectionToUpper = (section) => {
     let result = "";
     let zeroPending = false;
     for (let index = 0; index < 4; index += 1) {
-      const digit = section % 10;
+      const digit = section % 10n;
       if (digit) {
         if (zeroPending) {
           result = digits[0] + result;
@@ -54,34 +54,34 @@ const rmbUpper = (totalCents) => {
       } else if (result) {
         zeroPending = true;
       }
-      section = Math.floor(section / 10);
+      section /= 10n;
     }
     return result;
   };
 
   let yuanText = "零元";
-  if (yuan > 0) {
+  if (yuan > 0n) {
     const parts = [];
     let sectionIndex = 0;
     let zeroPending = false;
-    while (yuan > 0) {
-      const section = yuan % 10000;
+    while (yuan > 0n) {
+      const section = yuan % 10000n;
       if (section) {
         const separator = zeroPending ? digits[0] : "";
         parts.push(sectionToUpper(section) + sections[sectionIndex] + separator);
-        zeroPending = section < 1000;
+        zeroPending = section < 1000n;
       } else if (parts.length) {
         zeroPending = true;
       }
-      yuan = Math.floor(yuan / 10000);
+      yuan /= 10000n;
       sectionIndex += 1;
     }
     yuanText = parts.reverse().join("") + "元";
   }
 
   if (!fraction) return `${yuanText}整`;
-  const jiao = Math.floor(fraction / 10);
-  const fen = fraction % 10;
+  const jiao = fraction / 10n;
+  const fen = fraction % 10n;
   let fractionText = "";
   if (jiao) {
     fractionText += `${digits[jiao]}角`;

@@ -1,5 +1,5 @@
-import { setupInquiryResultOptions } from "./inquiry_result_options.js?v=20261213-3";
-import { formatCatalogPrice } from "./inquiry_result_rules.js?v=20261213-3";
+import { setupInquiryResultOptions } from "./inquiry_result_options.js?v=20261214-1";
+import { formatCatalogPrice } from "./inquiry_result_rules.js?v=20261214-1";
 
 const send = async (form, data) => {
   const body = new FormData(form);
@@ -113,7 +113,7 @@ const syncCatalogPrices = (root, result, adjustments) => {
     const input = row.querySelector("[data-inquiry-tax-price]");
     if (!input) return;
     row.dataset.catalogPrice = String(result.price);
-    if (row.dataset.priceTouched !== "1") input.value = result.price.toFixed(2);
+    if (row.dataset.priceTouched !== "1") input.value = formatCatalogPrice(result.price);
     adjustments.updatePrice(row);
   });
 };

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from decimal import Decimal
 from pathlib import Path
 
 from app.drawings import check_drawing_ownership, drawing_storage_name, product_drawing_path
@@ -181,7 +182,7 @@ class ProductWriteRepositoryMixin(ProductRepositoryContext):
         self,
         product_id: int,
         *,
-        price_cny: float,
+        price_cny: Decimal | float,
         expected_updated_at: str,
         actor: str,
         inquiry_product: ProductRecord | None = None,

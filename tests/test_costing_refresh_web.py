@@ -16,7 +16,13 @@ class CostRefreshWebTest(WebAppTestBase):
         lookup = "/costs/references/lookup?q=BJ1"
         candidate, = self.client.get(lookup, headers=headers).get_json()["candidates"]
         row = {**candidate, "category": "球头组件", "mode": "unit", "product_code": "BJ1", "quantity": "2"}
-        parent = self.client.post("/costs/new", json={"code": "ARM", "items": [row]}, headers=headers).get_json()["record"]
+        payload = {"code": "ARM", "items": [row]}
+        self.assertEqual(self.client.post("/costs/new", json=payload, headers=headers).status_code, 409)
+        self.assertEqual(costs.list(q="ARM")["total"], 0)
+        row.update(part_price_mode="selected", picked_price_fraction=candidate.get("unit_price_fraction"))
+        response = self.client.post("/costs/new", json=payload, headers=headers)
+        self.assertEqual(response.status_code, 201, response.get_json())
+        parent = response.get_json()["record"]
         costs.update(child["id"], {"items": [{**child["items"][0], "amount": "12"}]}, actor="007", expected_version=1)
         with self.client.session_transaction() as state:
             admin_id = state["user_id"]

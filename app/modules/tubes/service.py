@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_EVEN
 from pathlib import Path
 from typing import cast
+
+from app.modules.exact_money import fraction, quantize
 
 from .domain import tolerance_only
 from .importer import load_tube_rows
@@ -83,7 +85,7 @@ class TubeService:
                 continue
             exponent = weight.as_tuple().exponent
             if isinstance(exponent, int) and exponent < -18:
-                weight = round(weight, 18)
+                weight = quantize(fraction(weight), 18, rounding=ROUND_HALF_EVEN)
             if weight:
                 candidates.append({"code": row["code"], "source_code": row["source_code"], "name": row["tube_type"],
                                    "spec": row["spec_text"], "gross_weight": format(weight, "f")})

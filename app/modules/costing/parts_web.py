@@ -5,6 +5,8 @@ from flask import Blueprint, flash, jsonify, render_template, request
 
 from app.security import actor_name, permission_required, wants_json_response
 
+from app.platform.exact_json import money_json
+
 from .part_categories import SimilarCategories
 from .part_suppliers import SimilarSuppliers
 from .parts_service import PartsService, today
@@ -94,6 +96,6 @@ def detail(part_id: int):
 @parts.post("")
 @permission_required("manage_costs")
 def save():
-    part = _catalog().save(request.get_json(silent=True), actor=actor_name())
+    part = _catalog().save(money_json(request), actor=actor_name())
     flash(f"零件 {part['code']} 已保存。", "success")
     return jsonify(ok=True, part=part), 201 if part["version"] == 1 else 200

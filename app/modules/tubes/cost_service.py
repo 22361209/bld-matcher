@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from app.platform.audit_store import log_event
 from app.platform.record_revision import EditConflict, record_revision, revision_time
 
-from .costing import PURCHASED, SUBCONTRACTED, cost_rows, price_input, unit_cost
+from .costing import PURCHASED, SUBCONTRACTED, apply_unit_cost, cost_rows, price_input
 from .domain import normalize_spec_search
 
 
@@ -48,7 +48,7 @@ def _pricing(row: dict, form: Mapping) -> dict:
         result["processing_fee"] = price_input(form.get("processing_fee"), "委外加工费")
     else:
         raise ValueError("请选择外购成品或自购毛坯管委外加工。")
-    result["unit_price"] = unit_cost(result)
+    apply_unit_cost(result)
     if not result["unit_price"]:
         raise ValueError(f"请核对 {row['code']} 的单根耗料重量和单价，单件成本暂时无法计算。")
     return result

@@ -273,6 +273,7 @@ class CostingFormalWebTest(WebAppTestBase):
                  "weight_choice": stamp["token"]},
                 {"name": tube["name"], "supplier": tube["supplier"], "category": "焊接组件",
                  "product_code": alias, "mode": "unit", "quantity": "2",
+                 "picked_price_fraction": tube.get("unit_price_fraction"),
                  "unit_price": tube["unit_price"], "cost_source": tube["cost_source"]}]
         draft = self.payload(items=rows)
         csrf = self.csrf()

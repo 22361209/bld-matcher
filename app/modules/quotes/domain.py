@@ -6,8 +6,10 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation
 from typing import TypedDict
+
+from app.modules.exact_money import exact_real, fraction, quantize
 
 
 QUOTE_CURRENCIES = frozenset({"CNY", "USD", "EUR"})
@@ -249,7 +251,7 @@ def _value(data: Mapping[str, object], field: str, existing: QuoteRecord | None,
 
 
 def rounded_quote_price(value: Decimal) -> Decimal:
-    return value.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+    return quantize(fraction(value), 4)
 
 
 def quote_price_text(value: object) -> str:
@@ -260,7 +262,7 @@ def quote_price_text(value: object) -> str:
         price = Decimal(str(value))
         if price.is_finite():
             return format(rounded_quote_price(price), "f")
-    except InvalidOperation:
+    except (InvalidOperation, ValueError):
         pass
     return "无效单价"
 
@@ -286,7 +288,10 @@ def _optional_price(data: Mapping[str, object], field: str, existing: QuoteRecor
     # The web edit dialog submits all fields, including unchanged legacy prices.
     if previous is not None and parsed == Decimal(str(previous)):
         return previous
-    return float(rounded_quote_price(parsed))
+    try:
+        return exact_real(rounded_quote_price(parsed), "报价单价")
+    except ValueError as exc:
+        raise QuoteValidationError(f"quote.invalid_{field}", str(exc), field=field) from exc
 
 
 def _moq(value: object) -> int | None:

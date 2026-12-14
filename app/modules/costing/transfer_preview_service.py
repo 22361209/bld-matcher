@@ -1,17 +1,18 @@
 """Session-bound previews for the one-time adoption of a reviewed cost ledger."""
 from __future__ import annotations
 
-import json
 import logging
+import os
 import secrets
+import tempfile
 import time
 from pathlib import Path
 
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
 from .domain import CostingConflict, CostingValidationError
-from .transfer_service import MAX_TRANSFER_BYTES, MAX_TRANSFER_MIB, CostingTransferService
-from .trial_support import atomic_json
+from .transfer_codec import read_transfer, transfer_chunks
+from .transfer_service import CostingTransferService
 
 
 logger = logging.getLogger(__name__)
@@ -27,13 +28,7 @@ class CostingTransferPreviewService:
     def preview(self, upload, *, owner: str) -> tuple[dict, str]:
         if not upload or not str(upload.filename or "").lower().endswith(".json"):
             raise CostingValidationError("请选择已核对的新版成本 .json 接入包。")
-        raw = upload.stream.read(MAX_TRANSFER_BYTES + 1)
-        if len(raw) > MAX_TRANSFER_BYTES:
-            raise CostingValidationError(f"成本接入包不能超过 {MAX_TRANSFER_MIB} MiB。")
-        try:
-            snapshot = json.loads(raw)
-        except (ValueError, UnicodeError, RecursionError) as exc:
-            raise CostingValidationError("成本接入包格式无效，请重新导出。") from exc
+        snapshot = read_transfer(upload.stream)
         result = self.service.preview(snapshot)
         self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         for path in self.directory.glob("*.json"):
@@ -43,7 +38,16 @@ class CostingTransferPreviewService:
             except FileNotFoundError:
                 continue
         identifier = secrets.token_hex(16)
-        atomic_json(self.directory / f"{identifier}.json", {"owner": owner, "snapshot": snapshot})
+        # The signed token binds this private file to the exact account, session and digest.
+        fd, name = tempfile.mkstemp(prefix=".costing-", dir=self.directory)
+        try:
+            with os.fdopen(fd, "wb") as output:
+                output.writelines(transfer_chunks(snapshot))
+                output.flush()
+                os.fsync(output.fileno())
+            os.replace(name, self.directory / f"{identifier}.json")
+        finally:
+            Path(name).unlink(missing_ok=True)
         token = self.signer.dumps({"id": identifier, "owner": owner, "digest": result["digest"]})
         return result, token
 
@@ -66,10 +70,9 @@ class CostingTransferPreviewService:
         except FileNotFoundError as exc:
             raise CostingConflict("该接入预览已提交或失效，请查看成本列表。") from exc
         try:
-            payload = json.loads(claimed.read_text(encoding="utf-8"))
-            if payload.get("owner") != owner:
-                raise CostingValidationError("接入预览不属于当前登录。")
-            result = self.service.apply(payload["snapshot"], actor=actor, expected_digest=value.get("digest", ""))
+            with claimed.open("rb") as stored:
+                snapshot = read_transfer(stored)
+            result = self.service.apply(snapshot, actor=actor, expected_digest=value.get("digest", ""))
         except Exception:
             logger.exception("Cost ledger adoption failed", extra={"preview_id": identifier})
             claimed.replace(path)

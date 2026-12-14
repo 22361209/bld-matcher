@@ -14,12 +14,12 @@ export function costQuantityLabel(value, empty = "待补充") {
   return label === "-0.00" ? "0.00" : label;
 }
 
-export function setCostInput(input, value) {
+export function setCostInput(input, value, display) {
   const raw = String(value ?? "");
   if (input.type === "number") {
     input.dataset.exactDecimal = raw;
     const format = ["quantity", "units_per_box", "length", "width", "height"].includes(input.dataset.itemField) ? costQuantityLabel : costAmountLabel;
-    input.value = format(raw, "").replaceAll(",", "");
+    input.value = format(display ?? raw, "").replaceAll(",", "");
   } else {
     input.value = raw;
   }

@@ -36,6 +36,7 @@ class TubeReferenceTest(TestCase):
         self.assertEqual(candidate["cost_source"]["kind"], "tube")
         self.assertEqual(candidate["cost_source"]["id"], candidate["source_id"])
         return {"product_code": code, "category": "焊接组件", "mode": "unit", "quantity": "3",
+                "picked_price_fraction": candidate.get("unit_price_fraction"),
                 **{key: candidate[key] for key in ("name", "supplier", "unit_price", "material_attribute", "cost_source")}}
 
     def test_borrowed_weight_and_batch_price_wait_for_explicit_cost_refresh(self):
@@ -137,7 +138,8 @@ class TubeReferenceTest(TestCase):
                                     weight_kg=".2", weight_mode="manual", borrowed_codes="X13"), actor="qa")
         self.pricing.save(tube, {**self.pricing.get(tube), "purchase_price": "99"}, actor="qa")
         candidate = next(row for row in self.costing.lookup_prices("X12") if row["code"] == "X12")
-        old = {**candidate, "product_code": "X12", "category": "焊接组件", "quantity": "1", "mode": "unit"}
+        old = {**candidate, "product_code": "X12", "category": "焊接组件", "quantity": "1", "mode": "unit",
+               "picked_price_fraction": candidate.get("unit_price_fraction")}
         sheet = self.costing.create({"code": "ARM", "items": [old]}, actor="qa")
         parts = PartsService(self.costing.db_path)
         supplier = parts.save_supplier({"name": "甲厂"}, actor="qa")
@@ -163,6 +165,7 @@ class TubeReferenceTest(TestCase):
                          [("part", "2.0000"), ("component", "3")])
         self.assertEqual([r["cost_source"]["kind"] for r in exact("x13")], ["part"])
         selected = [{"product_code": "X12", "category": "球头组件", "quantity": "1", "mode": "unit",
+                     "picked_price_fraction": row.get("unit_price_fraction"),
                      **{k: row[k] for k in ("name", "supplier", "unit_price", "material_attribute", "cost_source")}}
                     for row in rows]
         self.assertEqual(self.costing.create({"code": "VALID", "items": selected}, actor="qa")["net_cost"], "5")

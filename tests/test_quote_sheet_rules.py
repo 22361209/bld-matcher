@@ -56,6 +56,23 @@ class TestQuoteSheetRules(WebAppTestBase):
                 payload = self.quotes.encode_import_rows(preview["rows"])
                 self.assertEqual(self.quotes.apply_import_payload(payload, actor="tester"), (2, 1))
 
+    def test_import_preserves_fractional_digits_until_quote_settlement(self):
+        for suffix in (".xls", ".xlsx"):
+            with self.subTest(suffix=suffix):
+                path = self.root / ("exact-quotes" + suffix)
+                path.write_bytes(source_workbook(suffix, {"报价": [
+                    ("BLD号", "含税单价"),
+                    ("KQQ1", "2.675049999999999999999"),
+                    ("KQQ2", "2.67505"),
+                    ("UNKNOWN", "12.3"),
+                ]}))
+                preview = self.quotes.preview_import(path, customer_name="批量报价", currency="CNY")
+                self.assertEqual(preview["counts"], {"total": 3, "valid": 2, "invalid": 1})
+                payload = self.quotes.encode_import_rows(preview["rows"])
+                number, _, _, _ = self.quotes.confirm_import(payload, actor="tester")
+                rows = self.quotes.records_by_quote_no(number)
+                self.assertEqual([row.tax_price for row in rows], [2.675, 2.6751])
+
     def test_repeated_aliases_stop_before_offering_apply(self):
         for suffix in (".xls", ".xlsx"):
             for headers, coordinates in (

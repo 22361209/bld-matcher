@@ -4,7 +4,7 @@ import {
   inquiryProductDisplay,
   inquiryTargetAdjustment,
   validateInquiryPrice,
-} from "./inquiry_result_rules.js?v=20261213-3";
+} from "./inquiry_result_rules.js?v=20261214-1";
 
 export const parseInquiryRowOptions = (row, key) => {
   try {

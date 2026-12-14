@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-import math
 import re
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation
 from typing import Mapping, SupportsIndex, SupportsInt
 
 from app.matcher import (
@@ -14,6 +13,7 @@ from app.matcher import (
     psa_352x_key,
     split_codes,
 )
+from app.modules.exact_money import exact_real, fraction, quantize
 from app.product_status import (
     format_product_status,
     product_status_language_for_price_mode,
@@ -50,7 +50,7 @@ class CatalogUnavailableError(RuntimeError):
 @dataclass(frozen=True, slots=True)
 class PriceOptions:
     price_mode: str
-    exchange_rate: float | None = None
+    exchange_rate: Decimal | float | None = None
     exchange_rate_text: str = ""
 
     def as_kwargs(self) -> dict[str, object]:
@@ -156,14 +156,15 @@ def parse_match_columns(payload: Mapping[str, object]) -> object:
     return parse_match_column(payload_value(payload, "match_column", "column"))
 
 
-def parse_exchange_rate(value: object) -> float:
+def parse_exchange_rate(value: object) -> Decimal:
     try:
-        rate = float(str(value).strip())
-    except (ValueError, OverflowError):
+        rate = Decimal(str(value).strip())
+        fraction(rate)  # Bound expansion of untrusted exponents.
+    except (InvalidOperation, ValueError):
         raise InquiryValidationError(
             "inquiry.invalid_exchange_rate", "选择美金价时，请填写有效汇率（exchange_rate）。",
         ) from None
-    if not math.isfinite(rate) or rate <= 0:
+    if rate <= 0 or not -324 <= rate.adjusted() <= 308:
         raise InquiryValidationError(
             "inquiry.invalid_exchange_rate", "美金价汇率（exchange_rate）必须为大于 0 的有限数字。",
         )
@@ -230,19 +231,25 @@ def export_price(value: object, options: PriceOptions) -> int | float | None:
     price = decimal_price(value)
     if price is None or options.price_mode == "none":
         return None
+    try:
+        exact = fraction(price)
+    except ValueError:
+        return None
     if options.price_mode == "tax":
-        return float(price.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+        return exact_real(quantize(exact, 2), "含税单价")
+    # The tax-inclusive price is 110% of net. USD must use the unrounded net.
+    net = exact * 10 / 11
     if options.price_mode == "net":
-        return int((price / Decimal("1.1")).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+        return int(quantize(net, 0))
     if options.price_mode == "usd":
-        rate = Decimal(str(parse_exchange_rate(options.exchange_rate)))
+        rate = fraction(parse_exchange_rate(options.exchange_rate))
+        settled = quantize(net / rate, 2)
         try:
-            usd = price / (Decimal("1.1") * rate)
-            return float(usd.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
-        except InvalidOperation:
+            return exact_real(settled, "美金价")
+        except ValueError as exc:
             raise InquiryValidationError(
                 "inquiry.invalid_exchange_rate", "美金价超出可计算范围，请核对汇率和单价。",
-            ) from None
+            ) from exc
     return None
 
 
@@ -404,7 +411,7 @@ def format_rows(
                 "match_reason": row.get("reason") or "",
                 "match_note": row.get("match_note") or row.get("reason") or "",
                 "score": row.get("score", 0),
-                "price_cny": row.get("price_cny"),
+                "price_cny": float(row["price_cny"]) if isinstance(row.get("price_cny"), Decimal) else row.get("price_cny"),
                 "product_status": format_product_status(
                     row.get("product_status"),
                     product_status_language_for_price_mode(options.price_mode),

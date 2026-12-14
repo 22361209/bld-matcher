@@ -8,13 +8,15 @@ import tempfile
 import uuid
 from collections.abc import Callable
 from datetime import datetime
+from decimal import Decimal, InvalidOperation
 from pathlib import Path, PurePosixPath
 
 from app.database import connect
 from app.modules.costing.business_sync import export_costing, validate_costing
-from app.modules.costing.transfer_service import MAX_TRANSFER_BYTES
+from app.modules.costing.transfer_codec import read_transfer, transfer_chunks
 from app.modules.development.worksheet import LEGACY_MATERIALS
 from app.modules.materials.plate_codes import normalize_package_plate_codes
+from app.modules.exact_money import exact_real
 from app.platform.audit_store import log_event
 from app.product_image_processing import PRODUCT_IMAGE_LARGE_MAX_BYTES, validate_synced_product_image
 
@@ -78,7 +80,7 @@ def _members(archive: tarfile.TarFile) -> dict[str, tarfile.TarInfo]:
         if member.name in {"manifest.json", "data.json"}:
             limit = MAX_PACKAGE_METADATA_SIZE
         elif member.name == COSTING_MEMBER:
-            limit = MAX_TRANSFER_BYTES
+            limit = MAX_PACKAGE_TOTAL_SIZE  # Costing reads one bounded revision at a time.
         if (len(members) >= MAX_PACKAGE_MEMBER_COUNT or member.name in members or not member.isfile()
                 or not 0 <= member.size <= limit or total > MAX_PACKAGE_TOTAL_SIZE):
             raise ValueError("业务数据包格式或文件大小无效。")
@@ -93,7 +95,35 @@ def _json_member(archive: tarfile.TarFile, member: tarfile.TarInfo):
     if stream is None:
         raise ValueError("业务数据包内容不完整。")
     with stream:
-        return json.loads(stream.read().decode("utf-8"))
+        text = stream.read().decode("utf-8")
+    if member.name == "data.json":
+        # Retain the original numeric token until the REAL round-trip check.
+        return json.loads(text, parse_float=exact_real, parse_constant=exact_real)
+    return json.loads(text)
+
+
+_BLANK_INPUTS = ("thickness", "width", "length", "pieces")
+_REAL_INPUTS = {
+    "materials": _BLANK_INPUTS, "bom_parts": _BLANK_INPUTS,
+    "bom_links": ("qty",), "bom_removed_links": ("qty",),
+    "tubes": ("weight_kg", "weight_length_mm", "outer_diameter_mm", "inner_diameter_mm", "tolerance_mm", "consumption_mm"),
+    "products": ("price_cny",), "quotes": ("tax_price", "net_price"),
+}
+
+
+def _normalize_real_inputs(key: str, row: dict) -> None:
+    # Old packages can also carry numeric strings and integers. Bind a checked
+    # float so that SQLite does not round text a second time via column affinity.
+    for field in _REAL_INPUTS.get(key, ()):
+        value = row.get(field)
+        if value is None or isinstance(value, float):
+            continue
+        if isinstance(value, str):
+            try:
+                value = Decimal(value)
+            except InvalidOperation:
+                continue  # Preserve nonnumeric legacy descriptions for the domain validators.
+        row[field] = exact_real(value, f"{DATASETS[key][2]} {field}")
 
 
 def _manifest_datasets(manifest: object) -> tuple[str, ...]:
@@ -221,8 +251,11 @@ def read_package(package_path: Path) -> tuple[Manifest, Payload]:
             if has_grades and version < PRICE_CONDITIONS_VERSION:
                 raise ValueError("含材料牌号的业务包需使用新版格式。")
             if "costing" in selected:
-                snapshot = _json_member(archive, members[COSTING_MEMBER])
-                payload["costing"] = [validate_costing(snapshot)]
+                stream = archive.extractfile(members[COSTING_MEMBER])
+                if stream is None:
+                    raise ValueError("业务数据包缺少成本资料。")
+                with stream:
+                    payload["costing"] = [validate_costing(read_transfer(stream))]
             if version == PRICE_CONDITIONS_VERSION and not has_grades:
                 raise ValueError("业务包版本与材料牌号或报价归类不一致。")
             if version >= 4:
@@ -296,6 +329,7 @@ def read_package(package_path: Path) -> tuple[Manifest, Payload]:
         for row in rows:
             if not isinstance(row, dict) or not str(row.get(identity) or "").strip():
                 raise ValueError(f"{DATASETS[key][2]}包含无效编号。")
+            _normalize_real_inputs(key, row)
             # A date subset must never activate the full-package "disable local-only" option.
             if version != DATE_PACKAGE_VERSION and key in DATE_DATASETS and ("change_at" in row or "change_kind" in row):
                 raise ValueError("日期变更明细不能按完整数据包导入，请重新导出。")
@@ -509,8 +543,8 @@ def export_package(
             with tarfile.open(temporary, "w:gz") as archive:
                 archive.add(root / "data.json", arcname="data.json")
                 if costing is not None:
-                    with (root / COSTING_MEMBER).open("w", encoding="utf-8") as output:
-                        json.dump(costing, output, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+                    with (root / COSTING_MEMBER).open("wb") as output:
+                        output.writelines(transfer_chunks(costing))
                     archive.add(root / COSTING_MEMBER, arcname=COSTING_MEMBER)
                     del costing
                 add_archive_files(archive, development_file_dir, payload.get("development", []))

@@ -79,6 +79,27 @@ test("same-code rows carry the exact selected source and only tube and component
   }
 });
 
+test("a read-only selection carries its exact fraction only until replaced or released", () => {
+  const item = blankCostItem();
+  for (const kind of ["component", "tube"]) {
+    pick(item, {...reference(kind, "0.333333333333333333"), unit_price_fraction: "1/3"});
+    assert.equal(row(item).picked_price_fraction, "1/3");
+    changeCostMode(item, "estimate");
+    assert.equal(row(item).picked_price_fraction, "1/3");
+    changeCostMode(item, "unit");
+    pick(item, reference(kind, "2"));
+    assert.equal(row(item).picked_price_fraction, null);
+    releaseSource(item);
+    assert.ok(!("picked_price_fraction" in row(item)));
+  }
+  pick(item, {...reference("component", "0.333333333333333333"), unit_price_fraction: "1/3"});
+  pick(item, reference("part", "2"));
+  assert.ok(!("picked_price_fraction" in row(item)));
+  assert.ok(!("picked_price_fraction" in row({
+    mode: "unit", cost_source: reference("component").cost_source, unit_price_fraction: "1/3",
+  })));
+});
+
 test("estimate keeps the chosen source and usage without sending a stale weight choice or scrap request", () => {
   assert.equal(MODES.estimate, "暂估");
   for (const kind of ["part", "tube", "component"]) {

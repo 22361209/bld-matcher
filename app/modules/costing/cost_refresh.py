@@ -1,7 +1,6 @@
 """Explicit repricing. Build one consistent projection, then verify it again under the write lock."""
 from __future__ import annotations
 
-from decimal import Decimal
 from graphlib import CycleError, TopologicalSorter
 import hashlib
 import json
@@ -9,6 +8,7 @@ from typing import NamedTuple
 
 from .stamping_identity import stamping_price_issue
 from .cost_basis import manufacturing_cost
+from .component_prices import refresh_basis
 from .domain import CostingNotFound, calculate_cost, displayed_cost
 from .price_sources import PriceSources, dependencies
 from .service import CostingService, _timestamp
@@ -20,6 +20,8 @@ class _ResolvedPrice(NamedTuple):
     source: str
     identity: dict
     master: str | None
+    ratio: str | None
+    component_price: dict | None
 
 
 def _reprice(before, changes, resolved):
@@ -30,6 +32,11 @@ def _reprice(before, changes, resolved):
         edit = changes.get(row["id"])
         if edit:
             row = {**row, "unit_price": edit["price"]}
+            row.pop("unit_price_fraction", None)
+            if resolved[row["id"]].ratio is not None:
+                row["unit_price_fraction"] = resolved[row["id"]].ratio
+            if edit["kind"] == "component":
+                row["source_info"] = {**row["source_info"], "component_price": resolved[row["id"]].component_price}
             if edit["kind"] == "stamping":
                 row["auto_grade_price"] = True
                 if not row.get("weight_source") and not row.get("grade_source"):
@@ -40,19 +47,20 @@ def _reprice(before, changes, resolved):
         rows.append(row)
     if all(e["kind"] == "stamping" and e["price"] == e["old"] for e in changes.values()):
         return {**before, "items": rows}
-    evaluated = calculate_cost({**before, "items": rows}, previous=before)
+    evaluated = calculate_cost({**before, "items": rows})
     for i, (row, updated) in enumerate(zip(rows, evaluated["items"], strict=True), 1):
         if row["id"] in changes:
             if updated["line_total"] is None:
                 raise CostingValidationError(f"第 {i} 行缺少用量或重量，无法重算。")
-            row.update(line_total=updated["line_total"], issues=updated["issues"])
         else:
             old, new = row.get("line_total"), updated.get("line_total")
-            if (Decimal(old) if old is not None else None) != (Decimal(new) if new is not None else None):
+            if (old != new or row.get("line_total_fraction") != updated.get("line_total_fraction")):
                 raise CostingValidationError(f"第 {i} 行未参与更新，复算会改变历史金额，请先核对。")
-    if Decimal(evaluated.get("scrap_credit") or "0") != Decimal(before.get("scrap_credit") or "0"):
+    if (evaluated.get("scrap_credit") != before.get("scrap_credit")
+            or evaluated.get("scrap_credit_fraction") != before.get("scrap_credit_fraction")):
         raise CostingValidationError("复算会改变原废料抵减额，请先核对。")
-    return {**before, **evaluated, "items": rows}
+    # Replace all derived fields together, including the removal of a former ratio.
+    return {**{k: v for k, v in before.items() if not k.endswith("_fraction")}, **evaluated}
 
 
 def _detail(before, after, edits):
@@ -107,7 +115,8 @@ class _Plan:
             candidate = self.prices[cache_key]
             if not candidate["unit_price"]:
                 raise CostingValidationError(f"{src['code']} 缺少有效单价或无法拆分制造成本。")
-            return candidate["unit_price"], src["code"], src, candidate["material_attribute"], None
+            return (candidate["unit_price"], src["code"], src, candidate["material_attribute"], None,
+                    candidate.get("unit_price_fraction"))
         if mode == "weight":
             material, reason = self.sources.stamps.lookup(row)
             if material and not all(text(material[key], "grade_source", 500) for key in ("code", "sync_id")):
@@ -116,7 +125,7 @@ class _Plan:
                 grade = material["material_grade"]
                 if grade in self.sources.rates:
                     stamp = {"kind": "stamping", "source_id": material["sync_id"], "product_code": material["code"]}
-                    return self.sources.rates[grade], grade, stamp, None, material.get("master")
+                    return self.sources.rates[grade], grade, stamp, None, material.get("master"), None
                 reason = f"{grade or '未识别牌号'} 未维护材料单价"
             if reason and (row.get("weight_source") or row.get("grade_source") or row.get("auto_grade_price")):
                 raise CostingValidationError(reason)
@@ -137,16 +146,23 @@ class _Plan:
                 raise CostingValidationError(f"{sheet['code']} 第 {i} 行，{exc.message}") from exc
             if not choice:
                 continue
-            price, source, identity, attribute, master = choice
+            price, source, identity, attribute, master, ratio = choice
             kind = identity["kind"]
             value = number(price, "unit_price")
             if value is None:
                 raise CostingValidationError(f"{source} 未提供有效单价。")
             price = decimal_text(value)
-            resolved[row["id"]] = _ResolvedPrice(price, source, identity, master)
+            proof = None
+            if kind == "component":
+                key = identity["id"]
+                proof = refresh_basis(self.sheets[key], self.projected[key], writing_child=key in self.targets)
+            resolved[row["id"]] = _ResolvedPrice(price, source, identity, master, ratio, proof)
             changed_type = kind == "tube" and attribute != row.get("material_attribute")
             bind_grade = kind == "stamping" and not row.get("weight_source") and not row.get("grade_source")
-            same_price = value == number(row.get("unit_price"), "unit_price")
+            same_display = value == number(row.get("unit_price"), "unit_price")
+            same_price = same_display and ratio == row.get("unit_price_fraction")
+            if same_display and not same_price:
+                source += "（精确单价变化）"
             if same_price and not changed_type and not bind_grade:
                 continue
             if bind_grade:

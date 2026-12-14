@@ -2,15 +2,18 @@
 from __future__ import annotations
 
 import sqlite3
-from decimal import Decimal, DecimalException, ROUND_HALF_UP, localcontext
+from decimal import Decimal, DecimalException
+from fractions import Fraction
 from uuid import NAMESPACE_URL, uuid5
 
+from app.modules.exact_money import fraction, quantize
+
+from .weights import exact_single_weight
 from .bom_catalog import resolve_tube_code
 from .domain import TubeCodeConflict, normalize_spec_search
 
 
 _MAX = Decimal("1000000000000")
-_QUANTUM = Decimal("1e-18")
 PURCHASED = "外购"
 SUBCONTRACTED = "委外加工"
 
@@ -58,26 +61,34 @@ def price_input(value: object, label: str) -> str:
     return _text(amount)
 
 
-def unit_cost(row: dict) -> str:
+def _unit_fraction(row: dict) -> Fraction | None:
     if row["material_attribute"] == PURCHASED:
-        return row["purchase_price"] or ""
+        return fraction(row["purchase_price"]) if row["purchase_price"] else None
     if row["weight_kg"] is None:
-        return ""
-    # Tube weights are stored as SQLite REAL. Round only the final unit cost,
-    # never the input weight displayed by the three-decimal catalogue column.
-    with localcontext() as context:
-        context.prec = 80
-        try:
-            weight = Decimal(str(row["weight_kg"]))
-            if not weight.is_finite() or not 0 < weight <= _MAX:
-                return ""
-            amount = weight * Decimal(row["raw_price"]) + Decimal(row["processing_fee"])
-            if amount > _MAX:
-                return ""
-            rounded = amount.quantize(_QUANTUM, rounding=ROUND_HALF_UP)
-            return "" if amount and not rounded else _text(rounded)
-        except DecimalException:
-            return ""
+        return None
+    try:
+        weight = exact_single_weight(row) if row.get("weight_mode") == "auto" else fraction(row["weight_kg"])
+        if weight is None or not 0 < weight <= _MAX:
+            return None
+        amount = weight * fraction(row["raw_price"]) + fraction(row["processing_fee"])
+        return amount if 0 <= amount <= _MAX else None
+    except (DecimalException, ValueError):
+        return None
+
+
+def apply_unit_cost(row: dict) -> None:
+    row.pop("unit_price_fraction", None)
+    amount = _unit_fraction(row)
+    displayed = quantize(amount, 18) if amount is not None else None
+    row["unit_price"] = "" if displayed is None or (amount and not displayed) else _text(displayed)
+    if row["unit_price"] and displayed != amount:
+        row["unit_price_fraction"] = str(amount)
+
+
+def unit_cost(row: dict) -> str:
+    data = dict(row)
+    apply_unit_cost(data)
+    return data["unit_price"]
 
 
 def cost_rows(connection: sqlite3.Connection, *, code: str | None = None,
@@ -96,7 +107,8 @@ def cost_rows(connection: sqlite3.Connection, *, code: str | None = None,
     cursor = connection.execute(f"""
         SELECT t.id, t.code, t.created_at, s.id AS source_row_id, s.code AS source_code,
                s.created_at AS source_created_at, s.tube_type AS name, s.spec_text AS spec,
-               s.weight_kg, s.updated_at AS tube_updated_at,
+               s.weight_kg, s.weight_mode, s.outer_diameter_mm, s.inner_diameter_mm, s.weight_length_mm,
+               s.tolerance_mm, s.consumption_mm, s.updated_at AS tube_updated_at,
                COALESCE(c.material_attribute, '外购') AS material_attribute, c.purchase_price,
                c.raw_price, c.processing_fee, COALESCE(c.version, 0) AS version
         FROM tube_items t
@@ -109,7 +121,7 @@ def cost_rows(connection: sqlite3.Connection, *, code: str | None = None,
     result = []
     for data in cursor:
         row = dict(zip(columns, data, strict=True))
-        row["unit_price"] = unit_cost(row)
+        apply_unit_cost(row)
         result.append(row)
     return result
 
@@ -148,6 +160,7 @@ def tube_cost_candidates(connection: sqlite3.Connection, query: str, *, exact: b
         # deleting and recreating it produces a different price source.
         identity = f"{row['id']}/{row['created_at']}/{row['source_row_id']}/{row['source_created_at']}"
         candidates.append({**{key: row[key] for key in ("code", "name", "spec", "unit_price", "material_attribute")},
+                           **({"unit_price_fraction": row["unit_price_fraction"]} if "unit_price_fraction" in row else {}),
                            "supplier": "", "source_id": uuid5(NAMESPACE_URL, "bld:tube/" + identity).hex})
     candidates.sort(key=lambda row: row["code"].casefold() != needle)
     return candidates

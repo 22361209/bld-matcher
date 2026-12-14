@@ -27,6 +27,9 @@ export function setManualUnitPrice(item, value) {
 export function releaseSource(item) {
   item.cost_source = null;
   delete item.part_price_mode;
+  delete item.picked_price_fraction;
+  delete item.copy_price_from;
+  delete item.unit_price_display;
   item.unit_price = "";
   identity.delete(item);
 }

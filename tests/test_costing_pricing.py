@@ -92,7 +92,7 @@ class CostingPricingTest(unittest.TestCase):
                     sheet["items"].append(dict(name="纸箱", category="外包装", mode="package", unit_price=carton, units_per_box="11", strap_rate="0"))
                     result = calculate_cost(sheet)
                     self.assertEqual(result["minimum_tax_price"], expected)
-                    summary = {"net_cost": result["net_cost"], "scrap_mode": "auto"}
+                    summary = {"net_cost": result["net_cost"], "net_cost_fraction": result.get("net_cost_fraction")}
                     self.assertEqual(with_pricing(summary)["suggested_tax_price"], expected)
 
     def test_multiple_cartons_are_summed_before_rounding_in_both_cost_and_supply_scope(self):

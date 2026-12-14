@@ -136,6 +136,7 @@ items.push({...blankCostItem(),name:"装箱费",amount:"2"}, {...blankCostItem()
         self.check_price("finished", [1], "7.76", "10.67")
         parent = self.service.create({"code": "ARM-" + self.code, "scrap_mode": "auto", "items": [
             {"name": "衬套", "category": "衬套组件", "mode": "unit", "quantity": "2", "product_code": self.code,
+             "picked_price_fraction": candidate.get("unit_price_fraction"),
              "cost_source": candidate["cost_source"], "unit_price": candidate["unit_price"]},
         ]}, actor="qa")
         self.assertEqual((parent["net_cost"], parent["scrap_credit"]), ("15.52", "0"))

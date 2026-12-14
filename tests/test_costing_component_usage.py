@@ -26,6 +26,7 @@ class ComponentUsageTest(_EditorCase):
         if reference:
             part = self.parts[reference]
             row = dict(category=category, mode="unit", quantity="1", name=part["name"],
+                       picked_price_fraction=part.get("unit_price_fraction"),
                        product_code=part["code"], cost_source=part["cost_source"], unit_price=part["unit_price"])
         sheet = self.service.create({"code": self.code, "items": [
             {"category": "焊接组件", "name": "主板", "amount": "10"}, row,
@@ -168,6 +169,7 @@ applyCostPart(item, PART, {categoryGroup:choices.itemGroup(item), matchCategory:
         parent = self.service.create({"code": "TOP-" + code, "items": [
             {"name": candidate["name"], "product_code": code, "category": "球头组件",
              "cost_source": candidate["cost_source"], "unit_price": candidate["unit_price"],
+             "picked_price_fraction": candidate.get("unit_price_fraction"),
              "mode": "unit", "quantity": "2"}]}, actor="qa")
         self.assertEqual(parent["net_cost"], expected)
 

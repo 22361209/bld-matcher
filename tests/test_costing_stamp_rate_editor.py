@@ -1,5 +1,6 @@
 """Submit actual browser payloads against signed steel selections in an isolated app."""
 import json
+from unittest.mock import patch
 
 from tests.test_costing_editor_roundtrip import _EditorCase
 
@@ -41,6 +42,26 @@ const weights = createWeightLookup({items, categoryGroup:i=>choices.itemGroup(i)
 await weights.resolve(item,true);
 if (await weights.settle()) throw Error("unresolved stamp");
 """.replace("OPTION", json.dumps(option)).replace("MODEL", json.dumps(self.code)).replace("CATEGORY", json.dumps(category)) + after)
+
+    def test_material_change_between_signed_selection_and_write_lock_requires_reselection(self):
+        draft = self.pick()
+        weights = self.web.app.extensions["costing_weights"]
+        apply = weights.apply
+
+        def change_material_after_selection(rows):
+            apply(rows)
+            self.materials.save_item({
+                "id": self.material_id, "code": self.material, "model": self.code, "part": "主板",
+                "material_grade": "SPHC", "spec_text": "2×400×1000", "pieces": "1", "net_weight": "4",
+            }, actor="qa")
+
+        with patch.object(weights, "apply", side_effect=change_material_after_selection):
+            response = self.client.post("/costs/new", json=draft, headers={"Accept": "application/json"})
+        self.assertEqual(response.status_code, 409, response.get_json())
+        self.assertIn("重新按编码取重", response.get_json()["error"])
+        self.assertEqual(self.service.list(q=self.code)["records"], [])
+        current = self.post("/costs/new", self.pick(), 201)["record"]
+        self.assertEqual((current["version"], current["net_cost"]), (1, "27.84"))
 
     def test_grade_prices_and_scrap_use_the_resolved_group_before_first_save(self):
         from app.modules.costing.transfer_service import CostingTransferService

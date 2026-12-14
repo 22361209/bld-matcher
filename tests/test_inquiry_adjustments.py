@@ -223,7 +223,7 @@ class WorkbookInquiryAdjustmentTest(unittest.TestCase):
                 summary = generate(source, output, self.catalog, write_output=write, adjustments=edits, price_mode="tax")
                 self.assertEqual(summary["unmatched"], 1)
                 self.assertEqual(summary["rows"][0]["bld_no"], "")
-                self.assertEqual(summary["rows"][1]["price_cny"], 42.35)
+                self.assertEqual(summary["rows"][1]["price_cny"], Decimal("42.35"))
                 self.assertEqual(summary["rows"][2]["bld_no"], "K8053LA / K9999A")
             if fmt == "xls":
                 sheet = xlrd.open_workbook(str(output)).sheet_by_index(0)

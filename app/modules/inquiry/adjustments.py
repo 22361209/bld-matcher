@@ -5,6 +5,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Mapping
 
 from app.matcher import CatalogMatch, ProductCatalog, compact_text
+from app.modules.exact_money import fraction, quantize
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,8 +60,8 @@ def parse_adjustments(value: object) -> dict[str, InquiryAdjustment]:
             if not tax_price.is_finite() or tax_price < 0 or tax_price > Decimal("99999999.99"):
                 raise ValueError("报价含税单价必须在 0 到 99999999.99 之间。")
             try:
-                quantized_price = tax_price.quantize(Decimal("0.01"))
-            except InvalidOperation:
+                quantized_price = quantize(fraction(tax_price), 2)
+            except (InvalidOperation, ValueError):
                 raise ValueError("报价含税单价必须是有效数字。") from None
             if tax_price != quantized_price:
                 raise ValueError("报价含税单价最多保留两位小数。")

@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import io
-import json
 import re
 import time
 from unittest.mock import patch
 from uuid import uuid4
 
+from app.modules.costing.transfer_codec import read_transfer, transfer_chunks
 from tests.web_app_test_base import WebAppTestBase
 
 
@@ -47,7 +47,7 @@ class CostingTransferWebTest(WebAppTestBase):
         if json_response:
             headers["Accept"] = "application/json"
         return (client or self.client).post("/costs/transfer/preview", headers=headers,
-            data={"file": (io.BytesIO(json.dumps(self.snapshot).encode()), "costing-transfer.json")})
+            data={"file": (io.BytesIO(b"".join(transfer_chunks(self.snapshot))), "costing-transfer.json")})
 
     def apply(self, token, *, client=None, csrf=None):
         return (client or self.client).post("/costs/transfer/apply", json={"preview_token": token}, headers={
@@ -71,12 +71,14 @@ class CostingTransferWebTest(WebAppTestBase):
         export = self.client.get("/costs/transfer/export")
         self.assertEqual(export.get_json()["digest"], self.snapshot["digest"])
         self.assertIn("no-store", export.headers["Cache-Control"])
+        self.assertEqual(read_transfer(io.BytesIO(export.data)), self.snapshot)
+        self.assertTrue(self.preview(csrf=csrf).get_json()["preview"]["already_imported"])
         self.assertEqual(self.apply(payload["preview_token"], csrf=csrf).status_code, 409)
 
     def test_csrf_is_required_for_preview_and_apply(self):
         self.web.app.config["TESTING"] = False
         preview = self.client.post("/costs/transfer/preview", headers={"Accept": "application/json"},
-            data={"file": (io.BytesIO(json.dumps(self.snapshot).encode()), "costing-transfer.json")})
+            data={"file": (io.BytesIO(b"".join(transfer_chunks(self.snapshot))), "costing-transfer.json")})
         self.assertEqual(preview.status_code, 400)
         token = self.preview().get_json()["preview_token"]
         self.assertEqual(self.client.post("/costs/transfer/apply", json={"preview_token": token},
@@ -197,5 +199,5 @@ class CostingTransferWebTest(WebAppTestBase):
         result = client.get("/costs/transfer/export", headers={"Accept": "application/json"})
         self.assertEqual(result.status_code, 200)
         self.assertEqual(client.get("/costs/transfer/line-codes").status_code, 404)
-        self.assertEqual(result.get_json()["records"], [record])
+        self.assertEqual(read_transfer(io.BytesIO(result.data))["records"], [record])
         self.assertEqual(result.get_json()["revisions"][0]["actor"], "original")

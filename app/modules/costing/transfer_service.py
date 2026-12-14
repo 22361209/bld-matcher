@@ -1,7 +1,6 @@
 """Validated, non-overwriting transfer between authenticated cost workspaces."""
 from __future__ import annotations
 
-from collections import defaultdict
 from datetime import datetime
 from graphlib import CycleError, TopologicalSorter
 import hashlib
@@ -13,28 +12,20 @@ import re
 
 from .component_usage import component_origin, record_component_uses
 from .cost_basis import component_group, manufacturing_cost
+from .component_prices import check_component_prices
 from .stamping_identity import stamping_price_issue
 from .price_sources import dependencies
 from .domain import (
     CostingConflict, CostingValidationError, calculate_cost,
     reference_snapshot, text,
 )
+from .transfer_codec import RebuiltLedger, encoded as _encoded, transfer_chunks
+from .transfer_rows import DiskRows, by_id, histories
 from .transfer_repository import LEDGER_VERSION, CostingTransferRepository
 
 
-MAX_TRANSFER_MIB = 128
-MAX_TRANSFER_BYTES = MAX_TRANSFER_MIB * 1024 * 1024
-MAX_RECORDS = 5000
-MAX_REVISIONS = 100000
 SNAPSHOT_FIELDS = {"format_version", "records", "revisions", "references", "digest"}
 REVISION_FIELDS = {"id", "record_id", "version", "action", "actor", "created_at", "before", "after"}
-
-
-def _encoded(value: object) -> bytes:
-    try:
-        return json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False, separators=(",", ":")).encode("utf-8")
-    except (TypeError, ValueError, UnicodeError, RecursionError) as exc:
-        raise CostingValidationError("成本迁移包必须是有效的 JSON 资料。") from exc
 
 
 def snapshot_digest(content: dict) -> str:
@@ -46,7 +37,7 @@ def snapshot_digest(content: dict) -> str:
     for key in ("records", "revisions"):
         if key == "revisions":
             digest.update(b'],"references":' + _encoded(content["references"]) + b',"revisions":[')
-        for index, row in enumerate(sorted(content[key], key=lambda row: row["id"])):
+        for index, row in enumerate(by_id(content[key])):
             if index:
                 digest.update(b",")
             digest.update(_encoded(row))
@@ -54,25 +45,14 @@ def snapshot_digest(content: dict) -> str:
     return digest.hexdigest()
 
 
-def _bounded_content(snapshot: dict, limit_mib: int, detach: bool) -> dict:
-    metadata = _encoded({**snapshot, "records": [], "revisions": []})
-    size = len(metadata)
-    limit = min(MAX_TRANSFER_BYTES, limit_mib * 1024 * 1024)
-    if size > limit:
-        raise CostingValidationError(f"成本迁移包不能超过 {limit_mib} MiB。")
-    result = json.loads(metadata) if detach else snapshot
-    for key, max_count in (("records", MAX_RECORDS), ("revisions", MAX_REVISIONS)):
+def _content(snapshot: dict, detach: bool) -> dict:
+    result = json.loads(_encoded({**snapshot, "records": [], "revisions": []})) if detach else snapshot
+    for key in ("records", "revisions"):
         rows = snapshot[key]
-        if not isinstance(rows, list) or len(rows) > max_count:
-            raise CostingValidationError("成本迁移包的型号或修订数量无效。")
-        size += max(0, len(rows) - 1)  # JSON array separators.
-        for row in rows:
-            encoded = _encoded(row)
-            size += len(encoded)
-            if size > limit:
-                raise CostingValidationError(f"成本迁移包不能超过 {limit_mib} MiB。")
-            if detach:
-                result[key].append(json.loads(encoded))
+        if not isinstance(rows, (list, DiskRows)):
+            raise CostingValidationError("成本迁移包的型号或修订格式无效。")
+        if detach:
+            result[key] = rows if isinstance(rows, DiskRows) else [json.loads(_encoded(row)) for row in rows]
     return result
 
 
@@ -119,52 +99,16 @@ def check_category_groups(*snapshots: dict, local_groups: dict[str, str] | None 
 def check_component_graph(records):
     """A set of independent updates can form a new cycle only after merging."""
     graph = {r["id"]: dependencies(r) for r in records}
+    _check_graph(graph)
+
+
+def _check_graph(graph):
     if any(child not in graph for children in graph.values() for child in children):
         raise CostingValidationError("成本单缺少引用的子单，不能导入。")
     try:
         TopologicalSorter(graph).prepare()
     except CycleError as exc:
         raise CostingValidationError("成本单存在循环引用，不能导入。") from exc
-
-
-def component_lines(record):
-    """Parked bindings also need the original child to be present when restored."""
-    for line in record["items"]:
-        source = line.get("cost_source")
-        if source and source["kind"] == "component":
-            yield line, source
-
-
-def _check_component_history(revisions: list[dict]) -> None:
-    # A rename or type change can leave an older, valid price in another sheet.
-    # Verify the recorded identity against history without repricing that snapshot.
-    identities = set()
-    baseline = {}
-    for revision in revisions:
-        child = revision["after"]
-        if component_group(child):
-            origin = component_origin(child["kind"], child["id"])
-            identities.add((child["id"], child["code"], origin))
-        if child["source"] == "normalized" and child["version"] == 1:
-            baseline[child["id"]] = child
-    check_component_graph(baseline.values())
-    prices = {}
-    for revision in revisions:
-        parent = revision["after"]
-        initial = parent["source"] == "normalized" and parent["version"] == 1
-        for line, source in component_lines(parent):
-            key = source["id"]
-            if (key, source["code"], source["origin"]) not in identities:
-                raise CostingValidationError(f"型号 {parent['code']} 引用的子单编号、型号或类型与修订历史不符。")
-            if initial:
-                child = baseline.get(key)
-                if (not child or not component_group(child) or child["code"] != source["code"]
-                        or component_origin(child["kind"], key) != source["origin"] or line["mode"] != "unit"):
-                    raise CostingValidationError(f"型号 {parent['code']} 的首次整理记录须按件引用同批子单。")
-                if key not in prices:
-                    prices[key] = manufacturing_cost(child)
-                if prices[key] is None or line["unit_price"] != prices[key]:
-                    raise CostingValidationError(f"型号 {parent['code']} 引用单价与子单 {child['code']} 的首版制造成本不一致。")
 
 
 def _validate_record(record: object) -> dict:
@@ -200,7 +144,10 @@ def _validate_record(record: object) -> dict:
         seen.add(key)
         if issue := stamping_price_issue(row):
             raise CostingValidationError(issue)
-        if set(row["source_info"]) - {"component_use"}:
+        if "component_price" in row["source_info"] and (
+                (row.get("cost_source") or {}).get("kind") != "component" or row.get("unit_price") is None):
+            raise CostingValidationError("明细含不适用的子单取价版本。")
+        if set(row["source_info"]) - {"component_use", "component_price"}:
             raise CostingValidationError("明细含非规范来源资料。")
     record_component_uses(calculated, [{} for _ in calculated["items"]])
     metadata = ("id", "version", "created_at", "updated_at", "created_by", "updated_by", "source")
@@ -218,12 +165,12 @@ def _validated_snapshot(snapshot: object, *, allow_empty: bool = False, detach: 
         raise CostingValidationError("成本包版本无效，仅支持新版规范成本包，请先整理旧资料。")
     # The standalone transfer owns a detached input; business sync already owns
     # the parsed archive tree. Neither path mutates the supplied snapshot.
-    content = _bounded_content(snapshot, MAX_TRANSFER_MIB, detach)
+    content = _content(snapshot, detach and not isinstance(snapshot, RebuiltLedger))
     records, revisions = content["records"], content["revisions"]
     minimum = 0 if allow_empty else 1
-    if not isinstance(records, list) or not minimum <= len(records) <= MAX_RECORDS:
-        raise CostingValidationError("成本迁移包需要包含 1 至 5000 个型号。")
-    if not isinstance(revisions, list) or not minimum <= len(revisions) <= MAX_REVISIONS:
+    if len(records) < minimum:
+        raise CostingValidationError("成本迁移包至少需要包含一个型号。")
+    if len(revisions) < minimum:
         raise CostingValidationError("成本迁移包的修订数量无效。")
     if content["references"] is not None:
         refs = reference_snapshot(content["references"])
@@ -234,23 +181,24 @@ def _validated_snapshot(snapshot: object, *, allow_empty: bool = False, detach: 
                 options = content["references"][key]
                 if not isinstance(options, list) or any(not isinstance(option, dict) for option in options):
                     raise CostingValidationError("成本参考候选资料必须是对象数组。")
-    record_map = {}
+    record_ids = set()
     codes = set()
     item_owners = {}
     for row in records:
         record = _validate_record(row)
-        if record["id"] in record_map or record["code"].casefold() in codes:
+        if record["id"] in record_ids or record["code"].casefold() in codes:
             raise CostingValidationError("成本迁移包存在重复型号或编号。")
-        record_map[record["id"]] = record
+        record_ids.add(record["id"])
         codes.add(record["code"].casefold())
-    histories = defaultdict(list)
+    identities = set()
+    baseline = {}
     revision_ids = set()
     for revision in revisions:
         if not isinstance(revision, dict) or set(revision) != REVISION_FIELDS:
             raise CostingValidationError("成本修订字段无效。")
         revision_id = _positive_integer(revision["id"], "修订编号")
         record_id = _identity(revision["record_id"])
-        if revision_id in revision_ids or record_id not in record_map:
+        if revision_id in revision_ids or record_id not in record_ids:
             raise CostingValidationError("成本修订存在重复编号或无对应成本单。")
         revision_ids.add(revision_id)
         _positive_integer(revision["version"], "修订版本")
@@ -261,10 +209,14 @@ def _validated_snapshot(snapshot: object, *, allow_empty: bool = False, detach: 
         if (after["id"] != record_id or after["version"] != revision["version"]
                 or after["updated_at"] != revision["created_at"] or after["updated_by"] != revision["actor"]):
             raise CostingValidationError("成本修订与其记录快照不一致。")
-        histories[record_id].append(revision)
+        if component_group(after):
+            identities.add((record_id, after["code"], component_origin(after["kind"], record_id)))
+        if after["source"] == "normalized" and after["version"] == 1:
+            baseline[record_id] = dependencies(after)
     check_component_graph(records)
-    for record_id, record in record_map.items():
-        history = sorted(histories[record_id], key=lambda row: row["version"])
+    grouped = histories(revisions)
+    for record in records:
+        history = grouped.get(record["id"], [])
         if len(history) != record["version"]:
             raise CostingValidationError("成本修订历史不完整。")
         previous = None
@@ -283,13 +235,17 @@ def _validated_snapshot(snapshot: object, *, allow_empty: bool = False, detach: 
             previous = revision["after"]
         if _encoded(previous) != _encoded(record):
             raise CostingValidationError("成本单与最后一版修订不一致。")
-    _check_component_history(revisions)
+    _check_graph(baseline)
+    for revision in revisions:
+        check_component_prices(revision["after"], grouped, identities)
     check_category_groups(content)
     digest = content["digest"]
     if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest) or not hmac.compare_digest(digest, snapshot_digest(content)):
         raise CostingValidationError("成本迁移包校验失败，资料可能已被修改。")
-    return {**content, "records": sorted(records, key=lambda row: row["id"]),
-            "revisions": sorted(revisions, key=lambda row: row["id"])}
+    # Check the same per-row framing on output before a response can start.
+    for _ in transfer_chunks(content):
+        pass
+    return {**content, "records": by_id(records), "revisions": by_id(revisions)}
 
 
 class CostingTransferService:
@@ -309,11 +265,11 @@ class CostingTransferService:
         empty = not target["records"] and not target["revisions"] and target["references"] is None
         if not empty and not already:
             raise CostingConflict("正式成本资料已存在且与迁移包不完全一致，不能覆盖或部分合并。")
+        totals = [dict(code=row["code"], net_cost=row["net_cost"], manufacturing_cost=manufacturing_cost(row),
+                       minimum_tax_price=row["minimum_tax_price"]) for row in snapshot["records"]]
         return {"digest": snapshot["digest"], "records": len(snapshot["records"]),
                 "revisions": len(snapshot["revisions"]), "items": sum(len(row["items"]) for row in snapshot["records"]),
-                "totals": [dict(code=row["code"], net_cost=row["net_cost"], manufacturing_cost=manufacturing_cost(row),
-                                minimum_tax_price=row["minimum_tax_price"])
-                           for row in sorted(snapshot["records"], key=lambda r: r["code"])],
+                "totals": sorted(totals, key=lambda row: str(row["code"])),
                 "already_imported": already, "can_apply": True}
 
     def preview(self, snapshot: object) -> dict:

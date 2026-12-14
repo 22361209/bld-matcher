@@ -1,10 +1,12 @@
 from __future__ import annotations
 
-from typing import Literal
+from decimal import Decimal
+from typing import Annotated, Literal
 
-from pydantic import Field
+from pydantic import Field, WithJsonSchema, field_validator
 
-from app.platform.api_schemas import StrictApiModel
+from app.platform.api_schemas import ExactMoneyRequest, StrictApiModel
+from app.modules.exact_money import fraction
 
 from .domain import MAX_CATALOG_PRICE
 
@@ -48,9 +50,17 @@ class ProductSearchEnvelope(StrictApiModel):
     warnings: list[str] = Field(default_factory=list)
 
 
-class ProductPriceUpdateRequest(StrictApiModel):
-    price_cny: float = Field(ge=0, le=MAX_CATALOG_PRICE, allow_inf_nan=False)
+class ProductPriceUpdateRequest(ExactMoneyRequest):
+    price_cny: Annotated[
+        Decimal, WithJsonSchema({"type": "number", "minimum": 0, "maximum": MAX_CATALOG_PRICE}),
+    ] = Field(ge=0, le=MAX_CATALOG_PRICE, allow_inf_nan=False)
     expected_updated_at: str = Field(min_length=1, max_length=64)
+
+    @field_validator("price_cny")
+    @classmethod
+    def validate_price_precision(cls, value: Decimal) -> Decimal:
+        fraction(value)  # Reject excessive exponents before writing a price.
+        return value
 
 
 class ProductPriceUpdateData(StrictApiModel):

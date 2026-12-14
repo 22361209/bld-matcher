@@ -4,6 +4,7 @@ from flask import Blueprint, jsonify, request
 from app.security import actor_name, permission_required
 
 from .cost_refresh import CostRefreshService
+from .formatters import editor_unit_price
 from .values import CostingValidationError
 from .web_support import register_error_handlers, service
 
@@ -16,7 +17,10 @@ register_error_handlers(refresh_routes)
 @permission_required("manage_costs")
 @permission_required("view_cost_details")
 def reference_lookup():
-    return jsonify(ok=True, candidates=service().lookup_prices(request.args.get("q")))
+    candidates = service().lookup_prices(request.args.get("q"))
+    for item in candidates:
+        editor_unit_price(item)
+    return jsonify(ok=True, candidates=candidates)
 
 
 @refresh_routes.post("/refresh/<action>")

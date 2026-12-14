@@ -13,7 +13,6 @@ from .domain import COST_KIND_LABELS, MATERIAL_ATTRIBUTES, CostingConflict, Cost
 from .grid import PRICE_LIST_COLUMNS, vehicle_parts
 from .quote_scenarios import OPTIONS, STAGES
 from .service import CostingService
-from .transfer_service import MAX_TRANSFER_MIB
 from .weight_lookup import CostWeightLookup
 
 
@@ -86,7 +85,7 @@ def register_error_handlers(blueprint: Blueprint) -> None:
 
     @blueprint.errorhandler(HTTPException)
     def http_error(error):
-        too_large = f"成本接入包不能超过 {MAX_TRANSFER_MIB} MiB。" if request.blueprint == "costing_transfer" else "提交内容过大。"
+        too_large = "本次上传超过服务器单次请求大小限制。" if request.blueprint == "costing_transfer" else "提交内容过大。"
         messages = {400: "请求格式不正确。", 413: too_large, 404: "页面不存在。"}
         return error_response(messages.get(error.code, "请求无法完成。"), error.code or 500)
 

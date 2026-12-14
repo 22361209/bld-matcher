@@ -22,13 +22,13 @@ from .domain import (
     attach_product_details,
     augment_summary_with_bld_fragments,
     bld_fragment_summary,
-    export_price,
     looks_like_bld_shorthand,
 )
 from .adjustments import InquiryAdjustment
 from .excel.analysis import analyze_number_rows, analyze_xlsx_with_bld
 from .excel.cleanup import WorkbookCleanupResult
 from .excel.preview import PREVIEW_WINDOW_ROWS, preview_inquiry_rows
+from .excel.pricing import xlsx_export_price
 
 
 ALLOWED_WORKBOOK_SUFFIXES = frozenset({".xls", ".xlsx"})
@@ -121,7 +121,7 @@ class WorkbookInquiryEngine:
         for row in summary.get("rows", []):
             values = [row.get("oe") or row.get("name") or "", row.get("bld_no") or ""]
             if price_label:
-                values.append(export_price(row.get("price_cny"), options))
+                values.append(xlsx_export_price(row.get("price_cny"), options))
                 values.append(
                     format_product_status(
                         row.get("product_status"),

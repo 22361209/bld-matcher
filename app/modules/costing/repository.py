@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from contextlib import closing
+from datetime import datetime
 from pathlib import Path
 
 from .category_repository import CategoryRepository
@@ -15,7 +16,7 @@ SCHEMA_VERSION = 8
 TRIAL_ARCHIVE_NOTICE = "成本试用库格式不受支持。请保留原目录和备份，在新目录初始化后导入已核对的资料。"
 LIST_ORDER = {"updated": "updated_at DESC, code ASC", "code": "code ASC", "code_desc": "code DESC"}
 SUMMARY_COLUMNS = ("id", "code", "kind", "name", "brand", "models", "status")
-SUMMARY_FIELDS = ("calculated_cost", "approved_cost", "scrap_credit", "net_cost", "suggested_tax_price_override",
+SUMMARY_FIELDS = ("calculated_cost", "approved_cost", "scrap_credit", "net_cost", "net_cost_fraction", "suggested_tax_price_override",
                   "scrap_mode", "scrap_complete", "scrap_credit_override", "theoretical_scrap")
 
 
@@ -62,6 +63,12 @@ def initialize_costing_database(path: Path) -> None:
 
 def _json(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+
+
+def _check_time(previous: str, updated: str) -> None:
+    # Imported timestamps can use a different offset. Compare instants, not ISO text.
+    if datetime.fromisoformat(updated) < datetime.fromisoformat(previous):
+        raise CostingConflict("本机时间早于成本单上一版的修改时间，请校准两端时钟后再保存或更新。")
 
 
 def _filters(q: str, kind: str, status: str) -> tuple[str, list[str]]:
@@ -141,6 +148,11 @@ class SQLiteCostingRepository:
             raise CostingConflict(f"型号 {record['code']} 已有成本单，不能重复新建。") from exc
 
     def update(self, record: dict, *, expected_version: int) -> bool:
+        prior = self.connection.execute("SELECT updated_at FROM costing_records WHERE id=? AND version=?",
+                                        (record["id"], expected_version)).fetchone()
+        if not prior:
+            return False
+        _check_time(prior[0], record["updated_at"])
         try:
             cursor = self.connection.execute(
                 """UPDATE costing_records SET code=:code, kind=:kind, name=:name, brand=:brand,
@@ -153,6 +165,7 @@ class SQLiteCostingRepository:
             raise CostingConflict(f"型号 {record['code']} 已有成本单，不能覆盖。") from exc
 
     def add_revision(self, before: dict | None, after: dict, *, actor: str, action: str) -> None:
+        _check_time(before["updated_at"] if before else after["created_at"], after["updated_at"])
         self.connection.execute(
             """INSERT INTO costing_revisions
             (record_id,version,action,actor,created_at,before_json,after_json) VALUES (?,?,?,?,?,?,?)""",

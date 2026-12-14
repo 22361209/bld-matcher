@@ -3,13 +3,13 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Mapping, Sequence
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
 from typing import cast
 
 from .document_values import (
-    MONEY_QUANT,
     _contract_line_amount,
     _contract_total_amount,
+    _contract_total_quantity,
     _parse_unit_price,
     _rmb_upper,
 )
@@ -188,7 +188,7 @@ class QuoteContractSource:
             unit_price = _parse_unit_price(source.get("unit_price"), f"第 {index} 行来源报价单价")
             amount = _contract_line_amount(quantity, unit_price, f"第 {index} 行")
             total = _contract_total_amount(total, amount)
-            total_quantity += quantity
+            total_quantity = _contract_total_quantity(total_quantity, quantity)
             items.append(
                 {
                     "source_quote_id": int(source["quote_id"]),
@@ -214,7 +214,7 @@ class QuoteContractSource:
         contract["currency"] = currency
         contract["price_basis"] = str(source_draft.get("price_basis") or "")
         contract["items"] = items
-        contract["total_amount"] = total.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+        contract["total_amount"] = total
         contract["total_quantity"] = total_quantity
         contract["total_amount_upper"] = _rmb_upper(contract["total_amount"]) if currency == "CNY" else ""
 

@@ -45,6 +45,7 @@ class PriceSourcesTest(TestCase):
         candidate, = [row for row in self.costs.lookup_prices(code) if row["cost_source"]["kind"] == kind]
         return {"name": candidate["name"], "supplier": candidate["supplier"], "category": "球头组件",
                 "mode": "unit", "product_code": code, "cost_source": candidate["cost_source"],
+                "picked_price_fraction": candidate.get("unit_price_fraction"),
                 "unit_price": candidate["unit_price"], "quantity": quantity, **overrides}
 
     def sheet(self, code, rows, **fields):
@@ -242,6 +243,40 @@ class PriceSourcesTest(TestCase):
         fresh = self.row(kind="component", id=row["id"])
         saved = self.update(arm, items=[fresh])
         self.assertEqual(saved["net_cost"], "17.5")
+
+    def test_component_version_follows_the_validated_price_only(self):
+        self.component()
+        fake = {"component_price": {"version": 99}}
+        parent = self.sheet("ARM", [self.row(kind="component", source_info=fake, **fake)])
+        row, = parent["items"]
+        self.assertEqual(row["source_info"], {"component_price": {"version": 1}})
+        for index, edit in enumerate((
+                {"mode": "estimate", "unit_price": "", "amount": "3"},
+                {"cost_source": None, "unit_price": "4"},
+                self.row(),
+        )):
+            source = self.sheet("CHECK" + str(index), [self.row(kind="component")])
+            changed = self.update(source, items=[{**source["items"][0], **edit, "source_info": fake}])
+            self.assertNotIn("component_price", changed["items"][0]["source_info"])
+            self.assertEqual(self.costs.revisions(source["id"])[0]["before"], source)
+        CostingTransferService(self.costs.db_path).export_snapshot()
+
+    def test_copy_can_park_a_projected_price_without_claiming_the_child_was_updated(self):
+        child = self.component()
+        arm = self.sheet("ARM", [self.row(kind="component")])
+        self.quote("3")
+        self.apply(arm)
+        projected = self.current(arm)["items"][0]
+        self.assertEqual(projected["unit_price"], "17.5")
+        self.assertIn("projection", projected["source_info"]["component_price"])
+        draft, _ = self.costs.copy_draft(arm["id"], self.costs.category_catalog())
+        draft["code"] = "COPY"
+        draft["items"][0].update(mode="estimate", estimate_mode="unit", amount="9")
+        saved = self.costs.create(draft, actor="核算")
+        self.assertEqual(saved["net_cost"], "9")
+        self.assertEqual(saved["items"][0]["source_info"], projected["source_info"])
+        self.assertEqual(self.current(child), child)
+        CostingTransferService(self.costs.db_path).export_snapshot()
 
     def test_transferred_estimate_cannot_reactivate_a_foreign_price(self):
         tubes = TubeService(lambda: TubeUnitOfWork(self.costs.db_path))

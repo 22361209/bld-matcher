@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from .values import decimal_text, number, text
+from .values import CostingValidationError, decimal_text, number, text
 from .weight_cost import weight_snapshot
 
 
@@ -11,6 +11,8 @@ def park_inputs(row: dict, raw: Mapping, prior: Mapping | None) -> None:
     """Numeric inputs already survive on the row, except for the reused amount cell."""
     saved = prior or {}
     mode = row.get("estimate_mode")
+    if "estimate_scrap_expected" in raw and mode != "weight":
+        raise CostingValidationError("只有按重暂估行可保留冲压件待核对标记。", "estimate_scrap_expected")
     if mode in ("fixed", "adjustment"):
         value = saved.get("amount") if saved and saved.get("mode", "fixed") == mode else None
         value = raw.get("estimate_amount", saved.get("estimate_amount", value))
@@ -18,6 +20,13 @@ def park_inputs(row: dict, raw: Mapping, prior: Mapping | None) -> None:
         if amount is not None:
             row["estimate_amount"] = decimal_text(amount)
     if mode == "weight":
+        # An unresolved stamping still needs scrap review after resuming.
+        # Its saved weight may be entirely manual, just like a non-stamping fee.
+        saved_flag = saved.get("estimate_scrap_expected", saved.get("scrap_expected", raw.get("scrap_expected", False)))
+        expected = raw.get("estimate_scrap_expected", saved_flag)
+        if not isinstance(expected, bool):
+            raise CostingValidationError("暂估前的冲压件待核对标记必须为布尔值。", "estimate_scrap_expected")
+        row["estimate_scrap_expected"] = expected
         source = raw.get("estimate_weight", saved.get("estimate_weight") or saved.get("weight_source"))
         if source:
             snapshot = weight_snapshot(source)
@@ -55,6 +64,9 @@ def restored_inputs(raw_items: list, before: dict) -> list:
                     # The editor drops estimate_mode on exit. Its explicit amount always wins.
                     if "amount" not in raw or ("estimate_mode" in raw and raw["amount"] == old.get("amount")):
                         raw["amount"] = old["estimate_amount"]
+                if mode == "weight" and "estimate_mode" in raw and "estimate_scrap_expected" in old:
+                    # A full parked snapshot always has scrap_expected=False while suspended.
+                    raw["scrap_expected"] = old["estimate_scrap_expected"]
                 if mode == "weight" and "weight_source" not in raw and old.get("estimate_weight"):
                     source = old["estimate_weight"]
                     code = text(raw.get("product_code", old.get("product_code")), "product_code")

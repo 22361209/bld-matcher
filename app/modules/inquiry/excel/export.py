@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from decimal import Decimal
 from pathlib import Path
 
 from openpyxl import load_workbook
@@ -11,7 +12,7 @@ from app.product_status import (
 )
 
 from ..adjustments import InquiryAdjustment, match_inquiry_row, ensure_adjustments_consumed, workbook_row_adjustment_key
-from ..domain import PriceOptions, export_price
+from ..domain import PriceOptions
 from .analysis import SheetLayout, analyze_xlsx_with_bld, annotate_row_summary_with_match_columns, summary_row
 from .cleanup import trim_unused_row_dimensions
 from .headerless_export import (
@@ -20,7 +21,7 @@ from .headerless_export import (
 from .header_rows import xls_manual_headers
 from .output_style import match_column_fonts, write_result_row
 from .output_columns import prepare_xls_output_columns, prepare_xlsx_output_columns, xls_source_columns, xlsx_source_cells
-from .pricing import match_export_price, match_export_status, price_export_header
+from .pricing import match_export_price, match_export_status, price_export_header, xlsx_export_price
 from .source_columns import SourceSheetColumns, xls_source_values
 from .reader import (
     _combined_match_text,
@@ -40,7 +41,7 @@ def generate_xls_with_bld(
     match_column: object = None,
     write_output: bool = True,
     price_mode: str = "none",
-    exchange_rate: float | None = None,
+    exchange_rate: Decimal | float | None = None,
     customer_code_column: int | None = None,
     adjustments: dict[str, InquiryAdjustment] | None = None,
     include_source_columns: bool = False,
@@ -156,7 +157,7 @@ def generate_xls_with_bld(
                     match,
                 )
                 if tax_price_override is not None:
-                    row_summary["price_cny"] = float(tax_price_override)
+                    row_summary["price_cny"] = tax_price_override
                 if adjustment_note:
                     row_summary["match_note"] = (
                         f"{row_summary['match_note']}；{adjustment_note}"
@@ -198,7 +199,7 @@ def generate_xlsx_with_bld(
     match_column: object = None,
     write_output: bool = True,
     price_mode: str = "none",
-    exchange_rate: float | None = None,
+    exchange_rate: Decimal | float | None = None,
     customer_code_column: int | None = None,
     adjustments: dict[str, InquiryAdjustment] | None = None,
     include_source_columns: bool = False,
@@ -227,7 +228,7 @@ def generate_xlsx_with_bld(
             values = [row["bld_no"]]
             if price_header:
                 values.extend([
-                    export_price(row["price_cny"], options),
+                    xlsx_export_price(row["price_cny"], options),
                     format_product_status(row["product_status"], language),
                 ])
             values.append(row["match_note"])
@@ -274,7 +275,7 @@ def generate_excel_with_bld(
     match_column: object = None,
     write_output: bool = True,
     price_mode: str = "none",
-    exchange_rate: float | None = None,
+    exchange_rate: Decimal | float | None = None,
     customer_code_column: int | None = None,
     adjustments: dict[str, InquiryAdjustment] | None = None,
     include_source_columns: bool = False,

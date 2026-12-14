@@ -55,6 +55,7 @@ class CostingExamplesTest(TestCase):
         row, = [r for r in self.costs.lookup_prices(code)
                 if r["code"] == code and r["cost_source"]["kind"] == source]
         return {"category": group, "product_code": code, "quantity": quantity, "mode": "unit",
+                "picked_price_fraction": row.get("unit_price_fraction"),
                 **{k: row[k] for k in ("name", "unit_price", "supplier", "material_attribute", "cost_source")}}
 
     def check_parent(self, example, sheet):

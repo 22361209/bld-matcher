@@ -1,22 +1,25 @@
 """Cost-sheet stamping scrap and the source evidence for each selected weight."""
 from __future__ import annotations
 
-from decimal import Decimal, localcontext
+from decimal import Decimal, ROUND_HALF_EVEN
+from fractions import Fraction
+
+from app.modules.exact_money import fraction, quantize
 
 from .material_price_match import is_stamping_charge_excluded
-from .values import MAX_VALUE, CostingValidationError, decimal_text, number, text
+from .values import MAX_VALUE, CostingValidationError, decimal_text, number, read_amount, set_amount, text
 
 
 WEIGHT_SOURCE_FIELDS = {"kind", "product_code", "name", "model", "spec", "source_id", "pieces",
                         "gross_weight", "net_weight", "scrap_weight"}
 
 
-def automatic_scrap_credit(theoretical: Decimal | None) -> Decimal:
-    return max(Decimal(0), theoretical - 1) if theoretical is not None else Decimal(0)
+def automatic_scrap_credit(theoretical: Fraction | None) -> Fraction:
+    return max(Fraction(), theoretical - 1) if theoretical is not None else Fraction()
 
 
 def weight_snapshot(value: object) -> dict[str, str | None]:
-    if not isinstance(value, dict) or set(value) != WEIGHT_SOURCE_FIELDS:
+    if not isinstance(value, dict) or set(value) - {"gross_fraction"} != WEIGHT_SOURCE_FIELDS:
         raise CostingValidationError("重量来源快照字段不完整。", "weight_source")
     source = {key: text(value[key], key, 500) for key in ("kind", "product_code", "name", "model", "spec", "source_id")}
     if source["kind"] != "stamping":
@@ -25,9 +28,18 @@ def weight_snapshot(value: object) -> dict[str, str | None]:
         raise CostingValidationError("冲压件编码或记录编号无效。", "weight_source")
     amounts = {key: number(value[key], key) for key in ("pieces", "gross_weight", "net_weight", "scrap_weight")}
     gross, net, scrap = amounts["gross_weight"], amounts["net_weight"], amounts["scrap_weight"]
-    if not gross or (net is not None and (net <= 0 or net > gross)):
+    if not gross:
+        raise CostingValidationError("来源下料重量无效。", "weight_source")
+    exact = read_amount(value, "gross_weight", ratio_key="gross_fraction")
+    if "gross_fraction" in value:
+        if (exact == gross or exact <= 0 or exact > MAX_VALUE
+                or quantize(exact, 18, rounding=ROUND_HALF_EVEN) != gross):
+            raise CostingValidationError("来源下料重量与精确分数不符。", "weight_source")
+        source["gross_fraction"] = value["gross_fraction"]
+    if net is not None and (net <= 0 or net > exact):
         raise CostingValidationError("来源下料重量或净重无效。", "weight_source")
-    if not amounts["pieces"] or (gross - net if net is not None else None) != scrap:
+    expected = quantize(exact - fraction(net), 18, rounding=ROUND_HALF_EVEN) if net is not None else None
+    if not amounts["pieces"] or expected != scrap:
         raise CostingValidationError("冲压件下料只数或废料重量与净重不符。", "weight_source")
     return {**source, **{key: decimal_text(v) if v is not None else None for key, v in amounts.items()}}
 
@@ -79,7 +91,10 @@ def _retain_rate_source(row, raw, prior):
 def _prepare_weight(row, values, raw, prior):
     existing = prior.get("weight_source")
     supplied = raw.get("weight_source", existing)
-    expected = raw.get("scrap_expected", prior.get("scrap_expected", False))
+    saved = prior.get("scrap_expected", False)
+    if prior.get("mode") == "estimate" and prior.get("estimate_mode") == "weight" and row["mode"] == "weight":
+        saved = prior.get("estimate_scrap_expected", saved)
+    expected = raw.get("scrap_expected", saved)
     if not isinstance(expected, bool):
         raise CostingValidationError("冲压件待核对标记必须为布尔值。", "scrap_expected")
     source = weight_snapshot(supplied) if supplied is not None else None
@@ -100,8 +115,10 @@ def _prepare_weight(row, values, raw, prior):
             raise CostingValidationError("费用行请手动填写重量，不能引用材料重量。", "weight_source")
         expected = False
     row.update(weight_source=source, scrap_expected=expected)
-    each = Decimal(source["scrap_weight"]) if expected and source and source["scrap_weight"] is not None else None
-    qty = values["quantity"] if values["quantity"] is not None else Decimal(1)
+    each = None
+    if expected and source and source["net_weight"] is not None:
+        each = read_amount(source, "gross_weight", ratio_key="gross_fraction") - fraction(source["net_weight"])
+    qty = fraction(values["quantity"]) if values["quantity"] is not None else Fraction(1)
     extended = each * qty if each is not None else None
     issue = ""
     if expected and each is None:
@@ -111,34 +128,31 @@ def _prepare_weight(row, values, raw, prior):
             issue = "冲压件重量来源待确认，废料待核算"
         else:
             issue = "冲压件缺净重，废料待核算"
-    row.update(scrap_weight=decimal_text(each) if each is not None else None,
-               scrap_total_weight=decimal_text(extended) if extended is not None else None, scrap_issue=issue)
+    row.update(scrap_weight=decimal_text(each) if each is not None else None, scrap_issue=issue)
+    set_amount(row, "scrap_total_weight", extended)
 
 
 def prepare_scrap(data, previous, raw_items, row_inputs, previous_items):
     if data.get("scrap_mode", "auto") != "auto":
         raise CostingValidationError("请按新规则核算废料，人工抵减使用手动实际额。", "scrap_mode")
-    with localcontext() as context:
-        # One result may multiply three 18-place inputs and add up to 500 rows.
-        context.prec = 100
-        for raw, (row, values) in zip(raw_items, row_inputs, strict=True):
-            _prepare_weight(row, values, raw, previous_items.get(row["id"], {}))
-        price = number(data.get("scrap_unit_price"), "scrap_unit_price")
-        if price is None:
-            price = Decimal(2)
-        override = number(data.get("scrap_credit_override"), "scrap_credit_override")
-        rows = [row for row, _ in row_inputs]
-        complete = not any(row["scrap_issue"] for row in rows)
-        weight = sum((Decimal(row["scrap_total_weight"]) for row in rows if row["scrap_total_weight"] is not None), Decimal(0))
-        known = weight * price
-        if weight > MAX_VALUE or known > MAX_VALUE:
-            raise CostingValidationError("冲压件废料合计超出允许范围。", "scrap_unit_price")
-        theory = known if complete else None
-        credit = override
-        if credit is None:
-            credit = automatic_scrap_credit(theory)
-        return {
-            "scrap_mode": "auto", "scrap_unit_price": decimal_text(price),
-            "scrap_credit_override": decimal_text(override) if override is not None else None,
-            "scrap_complete": complete, "scrap_known_weight": decimal_text(weight), "scrap_known_amount": decimal_text(known),
-        }, {"theoretical_scrap": theory, "scrap_credit": credit}
+    for raw, (row, values) in zip(raw_items, row_inputs, strict=True):
+        _prepare_weight(row, values, raw, previous_items.get(row["id"], {}))
+    price = number(data.get("scrap_unit_price"), "scrap_unit_price")
+    if price is None:
+        price = Decimal(2)
+    override = number(data.get("scrap_credit_override"), "scrap_credit_override")
+    rows = [row for row, _ in row_inputs]
+    complete = not any(row["scrap_issue"] for row in rows)
+    weight = sum((read_amount(row, "scrap_total_weight") for row in rows if row["scrap_total_weight"] is not None), Fraction())
+    known = weight * fraction(price)
+    if weight > MAX_VALUE or known > MAX_VALUE:
+        raise CostingValidationError("冲压件废料合计超出允许范围。", "scrap_unit_price")
+    theory = known if complete else None
+    credit = fraction(override) if override is not None else None
+    if credit is None:
+        credit = automatic_scrap_credit(theory)
+    return {
+        "scrap_mode": "auto", "scrap_unit_price": decimal_text(price),
+        "scrap_credit_override": decimal_text(override) if override is not None else None,
+        "scrap_complete": complete, "scrap_known_weight": decimal_text(weight), "scrap_known_amount": decimal_text(known),
+    }, {"theoretical_scrap": theory, "scrap_credit": credit}

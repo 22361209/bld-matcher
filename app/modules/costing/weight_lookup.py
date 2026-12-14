@@ -3,8 +3,17 @@ from __future__ import annotations
 
 from itsdangerous import BadData, URLSafeSerializer
 
-from .domain import CostingConflict, CostingValidationError, text
-from .values import number
+from .values import CostingValidationError, number, text
+
+
+def weight_choices(materials) -> list[dict]:
+    return [{
+        "kind": "stamping", "product_code": item["code"], "name": item["name"],
+        "model": item["model"], "spec": item["spec"], "source_id": item["sync_id"],
+        **({"gross_fraction": item["gross_fraction"]} if "gross_fraction" in item else {}),
+        "pieces": item["pieces"], "gross_weight": item["gross_weight"],
+        "net_weight": item["net_weight"], "scrap_weight": item["scrap_weight"],
+    } for item in materials]
 
 
 class CostWeightLookup:
@@ -16,12 +25,7 @@ class CostWeightLookup:
     def _matches(self, code: str) -> list[dict]:
         if self.materials is None:
             return []
-        return [{
-            "kind": "stamping", "product_code": item["code"], "name": item["name"],
-            "model": item["model"], "spec": item["spec"], "source_id": item["sync_id"],
-            "pieces": item["pieces"], "gross_weight": item["gross_weight"],
-            "net_weight": item["net_weight"], "scrap_weight": item["scrap_weight"],
-        } for item in self.materials.costing_candidates(code)]
+        return weight_choices(self.materials.costing_candidates(code))
 
     def candidates(self, code: object, kind: str = "") -> list[dict]:
         code = text(code, "product_code")
@@ -45,7 +49,6 @@ class CostWeightLookup:
         return self.signer.dumps(["copy", snapshot, context])
 
     def apply(self, items: list) -> None:
-        cached: dict[str, list[dict]] = {}
         for row in items:
             if not isinstance(row, dict):
                 continue
@@ -90,15 +93,10 @@ class CostWeightLookup:
                 if not price_only and number(row.get("weight"), "weight") != number(source["gross_weight"], "weight"):
                     raise CostingValidationError("重量已修改，请确认手填重量或重新取重。", "weight")
             if origin == "catalog":
-                key = code.casefold()
-                if key not in cached:
-                    cached[key] = self._matches(code)
-                if price_only:
-                    matched = any(item["source_id"] == source["source_id"] for item in cached[key])
-                else:
-                    matched = source in cached[key]
-                if not matched:
-                    raise CostingConflict("冲压材料资料已变化，请重新按编码取重。")
+                # This verifies only the signed intent. The costing transaction owns the
+                # live catalogue check. Copy tokens keep the original saved evidence.
+                identity_only = price_only and (row["mode"] != "estimate" or manual)
+                row["_catalog_weight_check"] = (source, identity_only)
                 if row.get("auto_grade_price"):
                     # Transient only. A copy token retains the original saved price.
                     row["_selected_grade_rate"] = True

@@ -9,6 +9,8 @@ from app.platform.audit_store import log_event
 
 from .domain import CostingConflict, CostingValidationError
 from .repository import SQLiteCostingRepository
+from .transfer_codec import encoded
+from .transfer_rows import RowBuffer
 
 
 RECORD_COLUMNS = ("id", "code", "kind", "name", "brand", "models", "status", "version", "created_at", "updated_at")
@@ -25,7 +27,7 @@ def read_category_groups(connection: sqlite3.Connection) -> dict[str, str]:
 
 
 def read_content(connection: sqlite3.Connection) -> dict:
-    records = []
+    records = RowBuffer(revisions=False)
     rows = connection.execute(
         "SELECT " + ",".join(RECORD_COLUMNS) + ",payload_json FROM costing_records ORDER BY id",
     )
@@ -33,22 +35,32 @@ def read_content(connection: sqlite3.Connection) -> dict:
         record = json.loads(row[-1])
         if not isinstance(record, dict) or any(record.get(key) != row[index] for index, key in enumerate(RECORD_COLUMNS)):
             raise CostingValidationError("成本索引与记录内容不一致，请先核对资料。")
-        records.append(record)
-    revisions = [
-        {"id": row[0], "record_id": row[1], "version": row[2], "action": row[3], "actor": row[4],
-         "created_at": row[5], "before": json.loads(row[6]) if row[6] is not None else None,
-         "after": json.loads(row[7])}
-        for row in connection.execute(
-            "SELECT id,record_id,version,action,actor,created_at,before_json,after_json FROM costing_revisions ORDER BY id",
-        )
-    ]
+        records.append(record, len(row[-1].encode()))
+    # Verify the actual stored before image before reusing the previous after object.
+    # Business sync may have inserted equivalent JSON with a different key order.
+    revisions = RowBuffer(revisions=True)
+    prior_id = prior_json = previous = None
+    for row in connection.execute(
+        "SELECT id,record_id,version,action,actor,created_at,before_json,after_json "
+        "FROM costing_revisions ORDER BY record_id,version"
+    ):
+        if row[1] != prior_id:
+            previous = prior_json = None
+        if row[6] != prior_json and (
+            row[6] is None or prior_json is None or encoded(json.loads(row[6])) != encoded(previous)
+        ):
+            raise CostingValidationError("成本修订的前后快照不一致，请先核对资料。")
+        after = json.loads(row[7])
+        revisions.append({"id": row[0], "record_id": row[1], "version": row[2], "action": row[3], "actor": row[4],
+                          "created_at": row[5], "after": after}, len(row[7].encode()))
+        prior_id, prior_json, previous = row[1], row[7], after
     references = connection.execute("SELECT name,payload_json FROM costing_reference_data").fetchall()
     if len(references) > 1 or references and references[0][0] != "workbook":
         raise CostingValidationError("成本参考资料格式无效。")
     reference_data = json.loads(references[0][1]) if references else None
     if references and not isinstance(reference_data, dict):
         raise CostingValidationError("已有成本参考行内容无效，不能当作空资料覆盖。")
-    return {"format_version": LEDGER_VERSION, "records": records, "revisions": revisions,
+    return {"format_version": LEDGER_VERSION, "records": records.finish(), "revisions": revisions.finish(),
             "references": reference_data}
 
 

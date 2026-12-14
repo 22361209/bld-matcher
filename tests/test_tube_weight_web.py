@@ -385,6 +385,7 @@ class TubeWeightWebTest(WebAppTestBase):
         self.assertEqual(candidate["unit_price"], "0.932339701875")
         draft = {"code": self.code + "-COST", "kind": "arm", "name": "管件成本快照",
                  "items": [{"category": "焊接组件", "product_code": alias, "mode": "unit", "quantity": "2",
+                            "picked_price_fraction": candidate.get("unit_price_fraction"),
                             **{key: candidate[key] for key in ("name", "supplier", "unit_price", "cost_source")}}]}
         headers = {"Accept": "application/json", "X-CSRF-Token": self.csrf()}
         created = self.client.post("/costs/new", json=draft, headers=headers)

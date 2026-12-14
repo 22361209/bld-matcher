@@ -3,15 +3,18 @@ from __future__ import annotations
 
 from collections import defaultdict
 import hashlib
+from itertools import chain
 import sqlite3
 
 from app.platform.stamping_references import current_stamping_source_ids as current_stamping_source_ids
 
 from .domain import CostingValidationError
+from .component_prices import component_lines
+from .transfer_rows import histories
 from .repository import SQLiteCostingRepository
 from .transfer_repository import read_category_groups, read_content
 from .transfer_service import (
-    _encoded, _validated_snapshot, check_category_groups, check_component_graph, component_lines, snapshot_digest,
+    _encoded, _validated_snapshot, check_category_groups, check_component_graph, snapshot_digest,
 )
 
 
@@ -47,13 +50,6 @@ def costing_state(connection: sqlite3.Connection) -> str:
     return state.hexdigest()
 
 
-def _histories(revisions: list[dict]) -> dict[str, list[dict]]:
-    result = defaultdict(list)
-    for revision in sorted(revisions, key=lambda row: row["version"]):
-        result[revision["record_id"]].append(revision)
-    return result
-
-
 def _history_status(record: dict, local: dict | None, incoming_history: list, local_history: list) -> tuple[str, str]:
     if local is None:
         return "new", ""
@@ -79,11 +75,14 @@ def _plan(connection: sqlite3.Connection, snapshot: dict):
         raise CostingValidationError("已核对的成本数据包发生变化，请重新上传。")
     target = read_content(connection)
     check_category_groups(target, snapshot, local_groups=read_category_groups(connection))
-    local_records = {row["id"]: row for row in target["records"]}
-    codes = {row["code"].casefold(): row for row in local_records.values()}
+    local_records = target["records"]
+    indexes, codes = {}, {}
+    for index, row in enumerate(local_records):
+        indexes[row["id"]] = index
+        codes[row["code"].casefold()] = index
     owners = {item["id"]: revision["record_id"] for revision in target["revisions"] for item in revision["after"]["items"]}
-    local_history = _histories(target["revisions"])
-    incoming_history = _histories(snapshot["revisions"])
+    local_history = histories(target["revisions"])
+    incoming_history = histories(snapshot["revisions"])
     counts = dict(new=0, updated=0, unchanged=0, conflict=0, stale=0, ignored_inactive=0)
     rows, conflicts, writes = [], [], []
 
@@ -100,17 +99,17 @@ def _plan(connection: sqlite3.Connection, snapshot: dict):
     parents = defaultdict(set)
     for record in snapshot["records"]:
         key = record["id"]
-        local = local_records.get(key)
+        local = local_records[indexes[key]] if key in indexes else None
         revisions = incoming_history[key]
         status, reason = _history_status(record, local, revisions, local_history.get(key, []))
         if status in {"new", "updated"}:
             other = codes.get(record["code"].casefold())
-            if other is not None and other["id"] != key:
-                local = other
+            if other is not None and other != indexes.get(key):
+                local = local_records[other]
                 status, reason = "conflict", "本机已有相同型号的另一张成本单。"
             elif any(owners.get(item["id"], key) != key for revision in revisions for item in revision["after"]["items"]):
                 status, reason = "conflict", "明细编号已用于本机另一张成本单的现有或历史明细。"
-        decisions[key] = (status, reason, local)
+        decisions[key] = (status, reason, {k: local[k] for k in ("version", "updated_at")} if local else None)
         if status in {"new", "updated"}:
             for revision in revisions[local["version"] if local else 0:]:
                 for _, source in component_lines(revision["after"]):
@@ -134,10 +133,10 @@ def _plan(connection: sqlite3.Connection, snapshot: dict):
                  incoming_time=record["updated_at"])
         if status in {"new", "updated"}:
             prior_version = local["version"] if local else 0
-            writes.append((record, prior_version, incoming_history[key][prior_version:]))
+            writes.append((prior_version, incoming_history[key][prior_version:]))
 
     if writes:
-        check_component_graph({**local_records, **{r["id"]: r for r, _, _ in writes}}.values())
+        check_component_graph(chain(local_records, (group[-1]["after"] for _, group in writes)))
     refs = snapshot["references"]
     reference_status = None
     if refs is not None:
@@ -170,7 +169,8 @@ def apply_costing(connection: sqlite3.Connection, snapshot: dict, selected_confl
     if not selected_conflicts.issubset(allowed):
         raise CostingValidationError("成本冲突选择无效，请重新预览。")
     repository = SQLiteCostingRepository(connection)
-    for record, prior_version, revisions in writes:
+    for prior_version, revisions in writes:
+        record = revisions[-1]["after"]
         if prior_version == 0:
             repository.insert(record)
         elif not repository.update(record, expected_version=prior_version):

@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from .stamping_identity import stamping_price_issue
 from .component_usage import record_component_uses
-from .cost_basis import manufacturing_cost
+from .formatters import editor_manufacturing
 from .historical_categories import suggested_line_category
 from .domain import (
     COST_KIND_LABELS, DEFAULT_MATERIAL_ATTRIBUTE, CostingConflict, CostingNotFound, CostingValidationError,
@@ -37,19 +37,29 @@ def evaluate(repo, data, *, before=None, preview=False):
     raw = inputs.get("items", [])
     if before and isinstance(data.get("items"), list):
         raw = inputs["items"] = restored_inputs(raw, before)
-    record = calculate_cost(inputs, previous=before, catalog=repo.category_catalog(), preview=preview)
-    if before:
-        record["id"] = before["id"]
-    seen = set()
-    for row in record["items"]:
-        key = row["id"]
-        if key and (key not in prior or key in seen):
-            raise CostingConflict("明细编号重复或已变化，请重新打开成本单。")
-        if key:
-            seen.add(key)
-        row["source_info"] = prior[key].get("source_info", {}) if key else {}
-        row.setdefault("material_attribute", DEFAULT_MATERIAL_ATTRIBUTE)
-    validate_sources(repo, record, before, raw_items=raw, preview=preview)
+    if isinstance(data.get("items"), list):
+        # Editor requests carry a price selection, never an authoritative exact ratio.
+        raw = inputs["items"] = [
+            {k: v for k, v in row.items() if k != "unit_price_fraction"}
+            if isinstance(row, Mapping) and "unit_price_fraction" in row else row for row in raw
+        ]
+
+    def resolve(record):
+        if before:
+            record["id"] = before["id"]
+        seen = set()
+        for row in record["items"]:
+            key = row["id"]
+            if key and (key not in prior or key in seen):
+                raise CostingConflict("明细编号重复或已变化，请重新打开成本单。")
+            if key:
+                seen.add(key)
+            row["source_info"] = prior[key].get("source_info", {}) if key else {}
+            row.setdefault("material_attribute", DEFAULT_MATERIAL_ATTRIBUTE)
+        validate_sources(repo, record, before, raw_items=raw, preview=preview)
+
+    record = calculate_cost(inputs, previous=before, catalog=repo.category_catalog(), preview=preview,
+                            resolve_sources=resolve)
     record_component_uses(record, raw)
     return record
 
@@ -93,26 +103,56 @@ class CostingService:
                 previous = stored
             record = evaluate(work.repository, data, before=previous, preview=True)
         record.pop("id", None)
-        if any(not row["category"] for row in record["items"]):
+        missing = [i for i, row in enumerate(record["items"]) if not row["category"]]
+        if missing:
+            message = "请选择有效的成本类别"
+            for i in missing:
+                record["items"][i]["issues"].insert(0, message)
+                record["issues"].append(f"第 {i + 1} 项：{message}")
             record.update(manufacturing_cost=None, minimum_tax_price=None, suggested_tax_price=None, status="draft")
         else:
-            record["manufacturing_cost"] = manufacturing_cost(record)
+            editor_manufacturing(record)
         return record
 
     def copy_draft(self, record_id: str, catalog: CategoryCatalog) -> tuple[dict, str]:
         original = self.get(record_id)
+        # Copy editable inputs, then validate them as a new sheet. The original's
+        # saved totals cannot certify today's references or a new component use.
+        draft = {key: original.get(key) for key in (
+            "code", "kind", "name", "brand", "models", "remark", "approved_cost", "scrap_unit_price",
+            "scrap_credit_override", "suggested_tax_price_override",
+        )}
+        draft["items"] = []
         for index, item in enumerate(original["items"], 1):
             if issue := stamping_price_issue(item):
                 raise CostingConflict(f"原单第 {index} 行{issue}请保存原单后再复制。")
-        record = calculate_cost({**original, "items": [copy_weight(item) for item in original["items"]]})
-        record.pop("source_info", None)
+            row = dict(copy_weight(item))
+            row["category"] = suggested_line_category(item, catalog=catalog, kind=original["kind"])
+            for key in ("id", "source_info", "category_id", "category_group", "line_total_fraction"):
+                row.pop(key, None)
+            source_kind = (row.get("cost_source") or {}).get("kind")
+            if source_kind == "part":
+                row["part_price_mode"] = "manual"
+            elif source_kind in {"component", "tube"} and row.get("unit_price") is not None:
+                row.update(part_price_mode="selected", picked_price_fraction=row.get("unit_price_fraction"),
+                           copy_price_from={"id": original["id"], "version": original["version"], "item_id": item["id"]})
+            draft["items"].append(row)
+        try:
+            record = self.preview(draft)
+        except (CostingConflict, CostingValidationError) as exc:
+            # Keep the draft editable so an invalid reference can be reselected.
+            record = {**draft, "status": "draft", "issues": [exc.message], "net_cost": None,
+                      "manufacturing_cost": None, "minimum_tax_price": None, "suggested_tax_price": None}
+            for row in record["items"]:
+                row.update(line_total=None, issues=[])
+        else:
+            for row, checked in zip(draft["items"], record["items"], strict=True):
+                row.update(line_total=checked["line_total"], issues=checked["issues"])
+                if "line_total_fraction" in checked:
+                    row["line_total_fraction"] = checked["line_total_fraction"]
+            record["items"] = draft["items"]
+            record.pop("source_info", None)
         record["code"] = ""
-        for item in record["items"]:
-            item["category"] = suggested_line_category(item, catalog=catalog, kind=record["kind"])
-            for key in ("id", "source_info", "category_id", "category_group"):
-                item.pop(key, None)
-            if (item.get("cost_source") or {}).get("kind") == "part":
-                item["part_price_mode"] = "manual"
         return record, original["code"]
 
     def list(self, q: str = "", kind: str = "", status: str = "", page: int = 1,

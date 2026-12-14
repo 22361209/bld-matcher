@@ -2,16 +2,17 @@
 from __future__ import annotations
 
 from dataclasses import asdict
-
 from urllib.parse import urlencode
 
 from flask import flash, jsonify, redirect, render_template, request, url_for
 
+from app.platform.exact_json import money_json
 from app.security import actor_name as actor, can, wants_json_response
 
 from .cost_basis import manufacturing_cost
 from .domain import COST_KIND_LABELS, CostingConflict, CostingValidationError
 from .editor_choices import editor_choices
+from .formatters import editor_manufacturing, editor_unit_price
 from .historical_categories import bushing_convert_ids
 from .grid import (
     COLUMN_FILTER_FIELDS, FULL_LIST_RECORD_FIELDS, PRICE_LIST_COLUMNS, PRICE_LIST_RECORD_FIELDS, normalize_column_filters,
@@ -23,14 +24,16 @@ from .web_support import costing_endpoint, service, weights
 EDIT_FIELDS = {"code", "kind", "name", "brand", "models", "remark", "approved_cost",
                "items", "suggested_tax_price_override",
                "scrap_mode", "scrap_unit_price", "scrap_credit_override"}
-ITEM_FIELDS = {"id", "category", "category_key", "category_version", "name", "estimate_mode", "estimate_amount", "grade_choice",
-               "product_code", "material_attribute", "spec", "units_per_box", "grade_price_action", "supplier", "remark", "mode", "amount", "unit_price", "auto_grade_price",
+ITEM_FIELDS = {"id", "category", "category_key", "category_version", "name", "estimate_mode", "estimate_amount",
+               "estimate_scrap_expected", "grade_choice", "product_code", "material_attribute", "spec", "units_per_box",
+               "grade_price_action", "supplier", "remark", "mode", "amount", "unit_price", "auto_grade_price",
                "quantity", "weight", "processing_fee", "length", "width", "height", "strap_rate", "review_note",
-               "weight_choice", "scrap_expected", "cost_source", "part_price_mode", "confirm_component_use"}
+               "weight_choice", "scrap_expected", "cost_source", "part_price_mode", "picked_price_fraction",
+               "copy_price_from", "confirm_component_use"}
 
 
 def _body() -> tuple[dict, dict]:
-    raw = request.get_json(silent=True)
+    raw = money_json(request)
     if not isinstance(raw, dict):
         raise CostingValidationError("请提交有效的成本单。")
     # A cached old page must not promise changes to another document.
@@ -137,6 +140,7 @@ def new():
             flash(exc.message, "error")
             return redirect(url_for(costing_endpoint() + ".edit", record_id=copy_id))
         for item in record["items"]:
+            editor_unit_price(item)
             # A parked stamping row needs the full signed weight for either
             # immediate restoration or saving the new sheet as an estimate.
             parked = item.get("estimate_weight")
@@ -159,12 +163,13 @@ def edit(record_id: str):
     record = service().get(record_id)
     if wants_json_response():
         return jsonify(ok=True, record=record, manufacturing_cost=manufacturing_cost(record))
-    record["manufacturing_cost"] = manufacturing_cost(record)
+    editor_manufacturing(record)
     catalog = service().category_catalog()
     references = editor_choices(service().references(), catalog)
     references["bushing_convert_ids"] = bushing_convert_ids(record)
     references["category_context_by_id"] = {item["id"]: catalog.context_name(item) for item in record["items"]}
     for item in record["items"]:
+        editor_unit_price(item)
         item["category"] = catalog.display_name(item)
     return render_template("costing_edit.html", record=record, is_new=False, can_edit=can("manage_costs"),
                            revisions=service().revisions(record_id), copy_from="",
@@ -182,6 +187,8 @@ def preview():
         if raw.get("version") != before["version"]:
             raise CostingConflict("成本单已被其他操作修改，请保留输入并重新打开核对。")
     result = service().preview(data, previous=before)
+    for item in result["items"]:
+        editor_unit_price(item)
     if not raw.get("code"):
         result["code"] = ""
         result["status"] = "draft"

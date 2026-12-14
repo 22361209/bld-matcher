@@ -3,7 +3,7 @@ import {costAmountLabel} from "./costing_numbers.js";
 import {MODE_NUMBERS, NUMERIC_FIELDS, rememberSource, sourceName} from "./costing_line_pricing.js";
 
 const trimmed = (value) => String(value ?? "").trim();
-const priceLabel = (part) => trimmed(part.unit_price) ? `${costAmountLabel(part.unit_price)} 元/件` : "未报价";
+const priceLabel = (part) => trimmed(part.unit_price) ? `${costAmountLabel(part.unit_price_display ?? part.unit_price)} 元/件` : "未报价";
 
 // Carton counts, piece usages and prices per kg/box/piece have different units.
 // Keep only inputs from the active formula when parking a row as an estimate.
@@ -22,6 +22,7 @@ export function changeCostMode(item, mode) {
   if (mode === "estimate") {
     item.estimate_mode = previous;
     if (previous === "weight") {
+      if (typeof item.scrap_expected === "boolean") item.estimate_scrap_expected = item.scrap_expected;
       if (item.weight_source) item.estimate_weight = {...item.weight_source, token: item.weight_choice};
       else if (item.weight_choice === null) item.estimate_weight = null;
     }
@@ -35,6 +36,7 @@ export function changeCostMode(item, mode) {
   }
   if (item.mode === "estimate" && previous === "weight" && mode === "weight") {
     const parked = item.estimate_weight;
+    if ("estimate_scrap_expected" in item) item.scrap_expected = item.estimate_scrap_expected;
     delete item.weight_choice;
     if (parked && trimmed(parked.product_code).toLowerCase() === trimmed(item.product_code).toLowerCase() &&
         trimmed(parked.gross_weight) === trimmed(item.weight)) {
@@ -45,6 +47,7 @@ export function changeCostMode(item, mode) {
     } else if (parked !== undefined) item.weight_choice = null;
   }
   delete item.estimate_weight;
+  delete item.estimate_scrap_expected;
   if (item.mode === "estimate" && previous === mode && ["fixed", "adjustment"].includes(mode)) {
     item.amount = item.estimate_amount ?? "";
   }
@@ -87,8 +90,10 @@ export function applyCostPart(item, part, options) {
     if (!confirmReplace(`将${prior}替换为${sourceName(part)}「${part.code} ${part.name}」并按件计算？\n${part.supplier || "未指定供应商"} · ${price}。\n${warning}`)) return false;
   }
   const priorMode = sourceMode(item);
+  delete item.copy_price_from;
   delete item.estimate_amount;
   delete item.estimate_weight;
+  delete item.estimate_scrap_expected;
   delete item.grade_choice;
   delete item.grade_source;
   delete item.auto_grade_price;
@@ -114,6 +119,11 @@ export function applyCostPart(item, part, options) {
   if (item.cost_source) {
     item.part_price_mode = item.cost_source.kind === "part" && !trimmed(part.unit_price) ? "manual" : "selected";
   } else delete item.part_price_mode;
+  if (["tube", "component"].includes(item.cost_source?.kind)) {
+    item.picked_price_fraction = part.unit_price_fraction ?? null;
+  } else delete item.picked_price_fraction;
+  if (part.unit_price_display != null) item.unit_price_display = part.unit_price_display;
+  else delete item.unit_price_display;
   rememberSource(item);
   for (const key of ["weight", "amount", "processing_fee", "strap_rate", "length", "width", "height"]) delete item[key];
   return true;

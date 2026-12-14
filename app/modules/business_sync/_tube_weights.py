@@ -1,10 +1,10 @@
 """Keep legacy weight snapshots and modern calculation inputs consistent in sync."""
 from __future__ import annotations
 
-import math
 from collections.abc import Mapping
 
 from app.modules.tubes.weights import normalize_weight_values
+from app.modules.exact_money import exact_real
 
 
 TUBE_WEIGHT_FIELDS = ("weight_mode", "weight_length_mm")
@@ -44,16 +44,7 @@ def normalize_synced_tube(incoming: dict[str, object], prior: Mapping[str, objec
                 if value is None or isinstance(value, str) and not value.strip():
                     incoming[field] = None
                     continue
-                try:
-                    number = float(str(value).strip())
-                except (ValueError, OverflowError) as exc:
-                    raise ValueError(f"管件{label}必须是有限数字。") from exc
-                if isinstance(value, bool) or not math.isfinite(number):
-                    raise ValueError(f"管件{label}必须是有限数字。")
-                incoming[field] = number
-            incoming.update(normalized)
-            # Compute from exactly the numeric inputs that SQLite will persist.
-            normalized = normalize_weight_values(incoming)
+                incoming[field] = exact_real(value, f"管件{label}")
         incoming.update(normalized)
         return
     if prior is not None and prior.get("weight_mode") == "auto":

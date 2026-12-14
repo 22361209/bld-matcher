@@ -7,10 +7,15 @@ from flask import request
 from pydantic import BaseModel, ConfigDict, Field, RootModel, ValidationError
 
 from .api_errors import ApiError, validation_error
+from .exact_json import money_json
 
 
 class StrictApiModel(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+class ExactMoneyRequest(StrictApiModel):
+    """Decode decimal literals without a binary float round-trip before validation."""
 
 
 class PlatformInfo(StrictApiModel):
@@ -53,7 +58,7 @@ class ApiErrorEnvelope(StrictApiModel):
 def parse_json(model_type: type[StrictApiModel]) -> StrictApiModel:
     if not request.is_json:
         raise ApiError("request.content_type", "请求必须使用 application/json。", 415)
-    payload = request.get_json(silent=True)
+    payload = money_json(request) if issubclass(model_type, ExactMoneyRequest) else request.get_json(silent=True)
     if not isinstance(payload, dict):
         raise ApiError("request.invalid_json", "请求正文必须是 JSON 对象。", 400)
     try:

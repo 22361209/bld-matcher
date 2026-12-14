@@ -15,6 +15,7 @@ from werkzeug.datastructures import FileStorage
 from app.database import connect
 from app.modules.business_sync.infrastructure import BusinessSyncRepository
 from app.modules.costing.service import CostingService
+from app.modules.costing.transfer_codec import read_transfer, transfer_chunks
 from app.modules.costing.transfer_service import snapshot_digest
 from app.modules.development.document_service import DevelopmentDocumentService
 from app.modules.development.file_store import DevelopmentFileStore
@@ -98,7 +99,11 @@ class CostingPackageTest(unittest.TestCase):
         with tarfile.open(self.package) as archive:
             self.assertEqual(read_member(archive, "manifest.json")["version"], 24)
             self.assertNotIn("costing", read_member(archive, "data.json"))
-            self.assertEqual(len(read_member(archive, "costing.json")["records"]), 1)
+            cost_wire = read_member(archive, "costing.json")
+            self.assertNotIn("records", cost_wire)
+            self.assertEqual(len(cost_wire["revisions"]), 2)
+            self.assertTrue(all("before" not in row for row in cost_wire["revisions"]))
+            self.assertEqual({row["record_id"] for row in cost_wire["revisions"]}, {self.sheet["id"]})
         preview = self.preview()
         self.assertEqual(preview["summary"]["costing"]["counts"]["new"], 1)
         self.assertEqual(self.apply(preview["token"], include_images=True)["costing"]["new"], 1)
@@ -357,7 +362,9 @@ class CostingPackageTest(unittest.TestCase):
         self.export("products", "costing")
         token = self.preview()["token"]
         with tarfile.open(self.package) as archive:
-            files = {name: read_member(archive, name) for name in archive.getnames()}
+            files = {name: read_member(archive, name) for name in archive.getnames() if name != "costing.json"}
+            with archive.extractfile("costing.json") as stream:
+                files["costing.json"] = read_transfer(stream)
         old_snapshots = [f"snapshot-{v}" for v in range(1, 8)]
         old_packages = [f"manifest-{v}" for v in range(1, 24)]
         for mode in ("missing", "unexpected", "altered", "inline", *old_packages, *old_snapshots):
@@ -378,7 +385,7 @@ class CostingPackageTest(unittest.TestCase):
                     members["costing.json"] = {**members["costing.json"], "digest": "0" * 64}
                 with tarfile.open(self.package, "w:gz") as archive:
                     for name, data in members.items():
-                        content = json.dumps(data).encode()
+                        content = b"".join(transfer_chunks(data)) if name == "costing.json" else json.dumps(data).encode()
                         entry = tarfile.TarInfo(name)
                         entry.size = len(content)
                         archive.addfile(entry, io.BytesIO(content))

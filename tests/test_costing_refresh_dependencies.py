@@ -13,7 +13,7 @@ from app.modules.costing.material_prices import MaterialPriceService
 from app.modules.costing.parts_service import PartsService
 from app.modules.costing.repository import SQLiteCostingRepository
 from app.modules.costing.service import CostingService
-from app.modules.costing.transfer_service import CostingTransferService
+from app.modules.costing.transfer_service import CostingTransferService, snapshot_digest
 from app.modules.costing.weight_lookup import CostWeightLookup
 from app.modules.materials.item_store import upsert_material_item
 from app.modules.materials.repository import SQLiteMaterialRepository
@@ -29,6 +29,7 @@ def fee(name, amount, category="球头组件"):
 def reference(costs, code="A01", kind="part", quantity="1", **changes):
     source, = [r for r in costs.lookup_prices(code) if r["code"] == code and r["cost_source"]["kind"] == kind]
     return {"mode": "unit", "quantity": quantity, "product_code": code, "category": "球头组件",
+            "picked_price_fraction": source.get("unit_price_fraction"),
             **{key: source[key] for key in ("name", "supplier", "unit_price", "cost_source", "material_attribute")},
             **changes}
 
@@ -95,6 +96,27 @@ class RefreshDependenciesTest(TestCase):
         self.assertEqual([r["version"] for r in saved], [2, 2, 3, 3, 2])
         self.assertEqual(self.confirm()["updated_models"], 0)
         self.assertEqual(CostingTransferService(self.path).export_snapshot()["format_version"], 8)
+
+    def test_detail_projection_is_reproducible_without_rewriting_the_child(self):
+        self.quote("2")
+        child = self.make("BJ", reference(self.costs), fee("外箱", "6", "外包装"))
+        parent = self.make("ARM", reference(self.costs, "BJ", "component", "2"), kind="arm")
+        self.quote("3")
+        self.assertEqual(self.confirm(parent)["updated_models"], 1)
+        self.assertEqual(self.current(child), [child])
+        transfer = CostingTransferService(self.path)
+        snapshot = transfer.export_snapshot()
+        self.assertTrue(transfer.preview(snapshot)["already_imported"])
+        saved, = self.current(parent)
+        self.assertEqual(saved["net_cost"], "6")
+        for row in [*snapshot["records"], *(r["after"] for r in snapshot["revisions"])]:
+            if row["code"] == "ARM" and row["version"] == 2:
+                proof = row["items"][0]["source_info"]["component_price"]
+                self.assertEqual(proof["version"], 1)
+                self.assertEqual(proof.pop("projection"), {child["items"][0]["id"]: {"unit_price": "3"}})
+        snapshot["digest"] = snapshot_digest(snapshot)
+        with self.assertRaisesRegex(CostingValidationError, "制造成本"):
+            transfer.preview(snapshot)
 
     def test_one_way_reference_uses_the_childs_projected_price(self):
         self.quote("2")

@@ -6,14 +6,14 @@ from typing import Literal
 
 from pydantic import Field, model_validator
 
-from app.platform.api_schemas import StrictApiModel
+from app.platform.api_schemas import ExactMoneyRequest, StrictApiModel
 
 
 Currency = Literal["CNY", "USD", "EUR"]
 SourceType = Literal["manual", "api", "excel", "wechat", "pdf", "image"]
 
 
-class QuoteCreateRequest(StrictApiModel):
+class QuoteCreateRequest(ExactMoneyRequest):
     customer_name: str = Field(min_length=1, max_length=300)
     bld_no: str | None = Field(default=None, max_length=100)
     product_model: str | None = Field(default=None, max_length=100)
@@ -47,7 +47,7 @@ class QuoteCreateRequest(StrictApiModel):
         return self
 
 
-class QuotePatchRequest(StrictApiModel):
+class QuotePatchRequest(ExactMoneyRequest):
     customer_name: str | None = Field(default=None, min_length=1, max_length=300)
     bld_no: str | None = Field(default=None, min_length=1, max_length=100)
     customer_product_code: str | None = Field(default=None, max_length=200)

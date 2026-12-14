@@ -64,3 +64,4 @@ ADR 用于记录难以撤销或会影响多个领域的决定。新增框架、�
 - [ADR 0063 成本单的价格来源、制造成本与主动更新](0063-costing-reference-prices.md)
 - [ADR 0064 成本单按型号独立维护](0064-independent-cost-sheets.md)
 - [ADR 0065 成本核算退出历史格式兼容](0065-costing-history-retirement.md)
+- [ADR 0066 金额计算全程保留精确分数](0066-exact-money.md)

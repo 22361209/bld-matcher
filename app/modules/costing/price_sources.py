@@ -5,17 +5,19 @@ from contextlib import contextmanager
 from functools import cached_property
 import sqlite3
 
+from app.modules.materials.bom_query import MaterialBOM
 from app.modules.materials.costing_grades import read_costing_grade_rows
 from app.modules.tubes.costing import tube_cost_candidates
 from app.modules.tubes.domain import TubeCodeConflict
 
 from .component_usage import component_origin
-from .cost_basis import component_group, manufacturing_cost
+from .cost_basis import component_group, manufacturing_fraction
 from .estimate_inputs import restored_stamps
 from .grade_rates import read_grade_rates
 from .material_price_match import MaterialMatches, is_stamping_charge_excluded
 from .parts_repository import PartsRepository
-from .values import CostingConflict, CostingValidationError, number, text
+from .values import CostingConflict, CostingValidationError, number, set_amount, text
+from .weight_lookup import weight_choices
 
 
 @contextmanager
@@ -33,6 +35,24 @@ class PriceSources:
         self.repo = repository
         self.connection = repository.connection
         self.parts = PartsRepository(self.connection)
+        self._copy = None
+
+    def copied_price(self, reference, src):
+        """Only a parked estimate may reuse the original sheet's read-only price."""
+        if not (isinstance(reference, dict) and isinstance(reference.get("id"), str)
+                and type(reference.get("version")) is int and isinstance(reference.get("item_id"), str)):
+            raise CostingConflict("复制来源无效，请重新复制成本单。")
+        if self._copy is None:
+            original = self.repo.get(reference["id"])
+            if not original:
+                raise CostingConflict("复制的原单不存在，请核对来源。")
+            self._copy = original["id"], original["version"], {r["id"]: r for r in original["items"]}
+        key, version, rows = self._copy
+        item = rows.get(reference["item_id"])
+        if (key != reference["id"] or version != reference["version"]
+                or not item or item.get("cost_source") != src):
+            raise CostingConflict("复制的原单或明细已变化，请重新复制或选择最新来源。")
+        return item
 
     @cached_property
     def origin(self):
@@ -91,8 +111,12 @@ class PriceSources:
 
     def _component(self, sheet):
         group = component_group(sheet)
-        return {"code": sheet["code"], "name": sheet["name"] or group, "spec": group, "category_group": group,
-                "material_attribute": "自制", "unit_price": manufacturing_cost(sheet) or "", "supplier": "",
+        price = {}
+        set_amount(price, "unit_price", manufacturing_fraction(sheet), places=18)
+        price["unit_price"] = price["unit_price"] or ""
+        return {**price, "code": sheet["code"], "name": sheet["name"] or group, "spec": group, "category_group": group,
+                "material_attribute": "自制", "supplier": "",
+                "component_price": {"version": sheet["version"]},
                 "cost_source": self._source("component", sheet)}
 
     def search(self, query):
@@ -164,7 +188,28 @@ def _same_saved_rate(prior, row, weight):
             and number(prior.get("unit_price"), "unit_price") == number(row.get("unit_price"), "unit_price"))
 
 
+def _check_weight_choices(repo, raw_items):
+    selected = [row["_catalog_weight_check"] for row in raw_items or () if "_catalog_weight_check" in row]
+    if not selected:
+        return
+    with _named_rows(repo.connection):
+        bom = MaterialBOM(repo.connection)
+        current = {}
+        for source, identity_only in selected:
+            code = source["product_code"]
+            if code not in current:
+                current[code] = weight_choices(bom.costing(code))
+            matches = current[code]
+            if identity_only:
+                valid = any(item["source_id"] == source["source_id"] for item in matches)
+            else:
+                valid = source in matches
+            if not valid:
+                raise CostingConflict("冲压材料资料已变化，请重新按编码取重。")
+
+
 def validate_sources(repo, sheet, before=None, *, raw_items=None, preview=False):
+    _check_weight_choices(repo, raw_items)
     previous = {r["id"]: r for r in before["items"]} if before else {}
     catalog = None
     if restored := restored_stamps(sheet, before, raw_items):
@@ -194,6 +239,8 @@ def validate_sources(repo, sheet, before=None, *, raw_items=None, preview=False)
                 current = number(catalog.stamping_rate(weight), "unit_price")
                 if current is None or current != number(row.get("unit_price"), "unit_price"):
                     raise CostingConflict("冲压材料单价已变化，请重新输入编码取价或手填单价。")
+        if not src or src["kind"] != "component" or row.get("unit_price") is None:
+            row["source_info"] = {k: v for k, v in row["source_info"].items() if k != "component_price"}
         if not src:
             continue
         unchanged = src == prior.get("cost_source")
@@ -208,15 +255,20 @@ def validate_sources(repo, sheet, before=None, *, raw_items=None, preview=False)
             raise CostingValidationError("管件和组件单价只读，请重新选择来源或使用暂估。", "unit_price")
         if selection not in (None, "manual", "selected"):
             raise CostingValidationError("请重新选择价格来源。", "unit_price")
-        check_price = selection == "selected" or (selection is None and not (unchanged and same_amount))
+        picked = src["kind"] != "part" and "picked_price_fraction" in raw
+        check_price = picked or selection == "selected" or (selection is None and not (unchanged and same_amount))
         # Restore a parked price only after rechecking the original source.
         if unchanged and not restoring and not check_price and all(
                 prior.get(k) == row.get(k) for k in ("product_code", "supplier")):
+            if "unit_price_fraction" in prior:
+                row["unit_price_fraction"] = prior["unit_price_fraction"]
             continue
         catalog = catalog or PriceSources(repo)
         candidate = catalog.resolve(src)
         if row["supplier"] != candidate["supplier"]:
             raise CostingConflict("引用资料已变化，请重新选择并核对。")
+        if mode == "estimate" and not before and src["kind"] != "part" and "copy_price_from" in raw:
+            candidate = catalog.copied_price(raw["copy_price_from"], src)
         row["material_attribute"] = candidate["material_attribute"]
         price = number(candidate["unit_price"], "unit_price")
         if src["kind"] == "part":
@@ -229,6 +281,20 @@ def validate_sources(repo, sheet, before=None, *, raw_items=None, preview=False)
                 if unchanged and selection != "selected":
                     raise CostingValidationError("管件和组件单价只读，请重新选择最新来源或使用暂估。", "unit_price")
                 raise CostingConflict("引用的单价缺失或已变化，请重新选择或使用暂估。")
+            ratio = candidate.get("unit_price_fraction")
+            # An explicit null certifies a decimal price. A missing field cannot
+            # distinguish that from a fraction rounded to the same 18 places.
+            if check_price and not picked:
+                raise CostingConflict("缺少精确单价记录，请刷新后重新选择来源。")
+            expected = raw["picked_price_fraction"] if picked else prior.get("unit_price_fraction")
+            if expected != ratio:
+                raise CostingConflict("引用的精确单价已变化，请重新选择或使用暂估。")
+            if ratio is not None:
+                row["unit_price_fraction"] = ratio
+            if src["kind"] == "component":
+                proof = candidate.get("component_price") or candidate.get("source_info", {}).get("component_price")
+                if proof:
+                    row["source_info"] = {**row["source_info"], "component_price": proof}
     if not before:
         return  # Newly allocated IDs cannot be the target of a saved reference.
     changes = dependencies(sheet) - (dependencies(before) if before else set())

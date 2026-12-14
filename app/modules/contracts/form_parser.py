@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
 from typing import Any
 
 from .document_defaults import (
@@ -15,9 +15,9 @@ from .document_defaults import (
     DEFAULT_SALES_QUALITY_TERMS,
 )
 from .document_values import (
-    MONEY_QUANT,
     _contract_line_amount,
     _contract_total_amount,
+    _contract_total_quantity,
     _parse_decimal,
     _parse_unit_price,
     _rmb_upper,
@@ -106,7 +106,7 @@ def purchase_contract_from_form(form: Any) -> dict[str, Any]:
         quantity = _parse_decimal(quantity_text, f"{row_label}数量", positive=True)
         unit_price = _parse_unit_price(price_text, f"{row_label}单价")
         amount = _contract_line_amount(quantity, unit_price, row_label)
-        total_quantity += quantity
+        total_quantity = _contract_total_quantity(total_quantity, quantity)
         total = _contract_total_amount(total, amount)
         contract["items"].append(
             {
@@ -126,7 +126,7 @@ def purchase_contract_from_form(form: Any) -> dict[str, Any]:
     if not contract["items"]:
         raise ValueError("请至少填写一条采购明细。")
 
-    contract["total_amount"] = total.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+    contract["total_amount"] = total
     contract["total_quantity"] = total_quantity
     contract["total_amount_upper"] = _rmb_upper(contract["total_amount"])
     return contract
@@ -253,7 +253,7 @@ def sales_contract_from_form(
         quantity = _parse_decimal(quantity_text, f"{row_label}数量", positive=True)
         unit_price = Decimal("0") if source_controlled else _parse_unit_price(price_text, f"{row_label}单价")
         amount = _contract_line_amount(quantity, unit_price, row_label)
-        total_quantity += quantity
+        total_quantity = _contract_total_quantity(total_quantity, quantity)
         total = _contract_total_amount(total, amount)
         contract["items"].append(
             {
@@ -276,7 +276,7 @@ def sales_contract_from_form(
     if not contract["items"]:
         raise ValueError("请至少填写一条销售明细。")
 
-    contract["total_amount"] = total.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+    contract["total_amount"] = total
     contract["total_quantity"] = total_quantity
     contract["total_amount_upper"] = _rmb_upper(contract["total_amount"]) if currency == "CNY" else ""
     return contract

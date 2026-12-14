@@ -4,9 +4,12 @@ import math
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from .weights import MANUAL_WEIGHT_CODES, calculate_single_weight
+from app.modules.exact_money import exact_real, fraction
+
+from .weights import MANUAL_WEIGHT_CODES, exact_single_weight
 
 
 TUBE_TYPES = ("普通管", "单法兰管", "双法兰管", "双喇叭管", "拉杆轴", "其他管件")
@@ -46,18 +49,17 @@ def clean_text(value: object) -> str:
     return str(value or "").strip()
 
 
-def number_or_none(value: object) -> float | None:
+def number_or_none(value: object, label: str = "管件数值", *, multiplier: int = 1) -> float | None:
     if value is None or isinstance(value, bool):
         return None
-    if isinstance(value, (int, float)):
-        return float(value)
-    text = clean_text(value).replace(",", "")
+    text = str(value).strip().replace(",", "")
     if not text:
         return None
     try:
-        return float(text)
-    except ValueError:
+        parsed = Decimal(text)
+    except InvalidOperation:
         return None
+    return exact_real(fraction(parsed) * multiplier, label)
 
 
 def normalize_code(value: object) -> str:
@@ -96,13 +98,20 @@ def borrowed_source(raw_code: object, note: object) -> str:
 
 
 def _millimetres(value: object) -> float | None:
-    metres = number_or_none(value)
-    return metres * 1000 if metres is not None else None
+    return number_or_none(value, "计重尺寸", multiplier=1000)
+
+
+def _derived_manual_weight(single) -> float:
+    # A legacy workbook writes a manual snapshot, with no exact auto-mode dimensions to reprice from.
+    try:
+        return exact_real(single, "计算单重")
+    except ValueError as exc:
+        raise ValueError("推算单重无法精确保存。请核对 S 列手工单重，或在管件明细按原始尺寸启用自动计重。") from exc
 
 
 def _workbook_weight(code, dimensions, count_cell, weight_cell, source):
     """Return kg per tube and whether the value was derived instead of read directly."""
-    weight = number_or_none(weight_cell)
+    weight = number_or_none(weight_cell, "S 列重量")
     if weight is not None and (not math.isfinite(weight) or weight < 0):
         raise ValueError("请核对 S 列重量。")
     if source:
@@ -117,16 +126,17 @@ def _workbook_weight(code, dimensions, count_cell, weight_cell, source):
     if weight is None:
         if weight_cell not in (None, ""):
             raise ValueError("请核对 S 列重量。")
-        return calculate_single_weight(dimensions), True
+        single = exact_single_weight(dimensions)
+        return (_derived_manual_weight(single) if single is not None else None), True
     if count is None or count == 1:
         return weight, False
     # Some 2026 sheets save kg for the group. Never divide a manual weight by R on a guess.
-    single = calculate_single_weight(dimensions)
+    single = exact_single_weight(dimensions)
     if single is not None:
-        if math.isclose(weight, single):
+        if fraction(weight) == single:
             return weight, False
-        if math.isclose(weight, single * count):
-            return single, True
+        if fraction(weight) == single * fraction(count):
+            return _derived_manual_weight(single), True
     raise ValueError("S 列重量无法按 M 至 Q 列尺寸核对为单根或整组重量，请确认单根重量和 R 列数量。")
 
 
@@ -163,7 +173,7 @@ class TubeImportRow:
             if self.code.upper() in MANUAL_WEIGHT_CODES and (weight != prior or self.borrowed_from):
                 raise ValueError(f"{label} 请在管件编辑页核对特殊手工重量。")
             if self.weight_recomputed:
-                if weight is None or not math.isclose(prior, weight):
+                if weight is None or prior != weight:
                     raise ValueError(f"{label} 无法核对原手工重量，请确认后填写 S 列单重。")
                 return prior
             if self.borrowed_from and weight is None:
@@ -201,14 +211,14 @@ def row_from_2026(values: Sequence[Any], row_number: int) -> TubeImportRow | Non
         if isinstance(value, str) and ("," in value or "，" in value):
             if not re.fullmatch(r"[+-]?[1-9][0-9]{0,2}(?:,[0-9]{3})+(?:\.[0-9]+)?", value.strip()):
                 raise ValueError(f"2026 第 {row_number} 行 {code}：{column} 列数字分组不明确，请核对并使用小数点。")
-    dimensions = {
-        "outer_diameter_mm": number_or_none(values[12]),
-        "inner_diameter_mm": number_or_none(values[13]),
-        "weight_length_mm": _millimetres(values[14]),
-        "tolerance_mm": _millimetres(values[15]),
-        "consumption_mm": _millimetres(values[16]),
-    }
     try:
+        dimensions = {
+            "outer_diameter_mm": number_or_none(values[12]),
+            "inner_diameter_mm": number_or_none(values[13]),
+            "weight_length_mm": _millimetres(values[14]),
+            "tolerance_mm": _millimetres(values[15]),
+            "consumption_mm": _millimetres(values[16]),
+        }
         source = borrowed_source(raw_code, note)
         weight, derived = _workbook_weight(code, dimensions, values[17], values[18], source)
     except ValueError as exc:

@@ -104,6 +104,13 @@ class PartPriceGuardTest(_EditorCase):
             with self.subTest(code=code):
                 selected = self.readonly_pick(code, actions='item.quantity="3";')
                 self.assertEqual(self.post(PREVIEW, selected)["record"]["minimum_tax_price"], "8.25")
+                cached = deepcopy(selected)
+                self.assertIsNone(cached["items"][0].pop("picked_price_fraction"))
+                self.post(PREVIEW, cached, 409)
+                self.post(NEW, cached, 409)
+                cached["items"][0].pop("part_price_mode")
+                self.post(PREVIEW, cached, 409)
+                self.post(NEW, cached, 409)
                 change("7")
                 self.post(PREVIEW, selected, 409)
                 self.post(NEW, selected, 409)
@@ -147,6 +154,51 @@ class PartPriceGuardTest(_EditorCase):
                 self.post(url, restored, 422)
                 self.assertEqual(self.service.get(saved["id"]), parked)
                 self.assertEqual(self.save(url, self.readonly_pick(code, url))["net_cost"], "35")
+
+    def test_copied_old_readonly_prices_can_be_parked_but_not_forged_or_reactivated(self):
+        from app.modules.costing.cost_refresh import CostRefreshService
+
+        mode = 'import {changeCostMode} from "./static/pages/costing_part_picker.js";'
+        park = 'changeCostMode(items[0],"estimate"); items[0].amount="8";'
+        for code, change in self.readonly_prices():
+            with self.subTest(code=code):
+                original = self.post(NEW, self.readonly_pick(code), 201)["record"]
+                copy = NEW + "?copy=" + original["id"]
+                reselected = self.readonly_pick(code, copy, park)
+                self.assertNotIn("copy_price_from", reselected["items"][0])
+                change("7")
+                body = self.editor(copy, mode + park)
+                body["code"] = original["code"] + "-COPY"
+                self.assertEqual(self.post(PREVIEW, body)["record"]["net_cost"], "8")
+                forged = deepcopy(body)
+                forged["items"][0]["unit_price"] = "7"
+                wrong = deepcopy(body)
+                wrong["items"][0]["copy_price_from"]["item_id"] = "a" * 32
+                for invalid in (forged, wrong, reselected):
+                    self.post(PREVIEW, invalid, 409)
+                    self.post(NEW, invalid, 409)
+                saved = self.post(NEW, body, 201)["record"]
+                row, = saved["items"]
+                self.assertEqual((saved["net_cost"], row["unit_price"], row["quantity"]), ("8", "2", "5"))
+                self.assertEqual(row["source_info"], original["items"][0]["source_info"])
+                self.assertNotIn("copy_price_from", row)
+                plan = CostRefreshService(self.service).preview(saved["id"], version=saved["version"])
+                self.assertEqual((plan["estimates"], plan["updated_rows"]), (1, 0))
+                # An already parked row can also be copied without repricing.
+                second = self.editor(NEW + "?copy=" + saved["id"])
+                second["code"] = body["code"] + "-2"
+                self.assertEqual(self.post(NEW, second, 201)["record"]["net_cost"], "8")
+                url = "/costs/" + saved["id"]
+                restored = self.editor(url, mode + 'changeCostMode(items[0],"unit");')
+                self.post(PREVIEW, restored, 422)
+                self.post(url, restored, 422)
+                self.assertEqual(self.service.get(saved["id"]), saved)
+                self.assertEqual(self.save(url, self.readonly_pick(code, url))["net_cost"], "35")
+                # A changed source sheet cannot certify the old copy form.
+                second["code"] += "-STALE"
+                self.post(PREVIEW, second, 409)
+                self.post(NEW, second, 409)
+                self.assertEqual(self.service.get(original["id"]), original)
 
     def test_stale_pick_and_cached_payload_cannot_create_a_sheet(self):
         from app.modules.costing.values import CostingConflict

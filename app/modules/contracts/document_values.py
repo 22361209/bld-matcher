@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import re
-from decimal import Decimal, DecimalException, InvalidOperation, ROUND_HALF_UP, localcontext
+from decimal import Decimal, InvalidOperation
+
+from app.modules.exact_money import fraction, quantize
 
 
 MONEY_QUANT = Decimal("0.01")
-UNIT_PRICE_QUANT = Decimal("0.0001")
+MAX_QUANTITY_SCALE = 1000  # Same limit as the contract preview.
 MAX_DECIMAL_ADJUSTED_EXPONENT = 12
 MAX_CONTRACT_AMOUNT = Decimal("999999999999999.99")
 
@@ -15,12 +17,12 @@ def _text(value: object) -> str:
 
 
 def _money(value: Decimal) -> str:
-    return f"{value.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP):,.2f}"
+    return f"{quantize(fraction(value), 2):,.2f}"
 
 
 def _parse_unit_price(value: object, label: str) -> Decimal:
     price = _parse_decimal(value, label)
-    contract_price = price.quantize(UNIT_PRICE_QUANT, rounding=ROUND_HALF_UP)
+    contract_price = quantize(fraction(price), 4)
     if price != contract_price:
         raise ValueError(f"{label}最多保留 4 位小数。")
     return contract_price or Decimal("0")
@@ -31,7 +33,7 @@ def _unit_price(value: Decimal) -> str:
 
 
 def _quantity(value: Decimal) -> str:
-    text = f"{value.normalize():f}"
+    text = f"{value:f}"
     return text.rstrip("0").rstrip(".") if "." in text else text
 
 
@@ -40,7 +42,7 @@ def _rmb_upper(value: Decimal) -> str:
         raise ValueError("金额必须是有限数字。")
     if value > MAX_CONTRACT_AMOUNT:
         raise ValueError("金额数值过大。")
-    value = value.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+    value = quantize(fraction(value), 2)
     if value < 0:
         raise ValueError("金额不能为负数。")
     digits = "零壹贰叁肆伍陆柒捌玖"
@@ -62,8 +64,7 @@ def _rmb_upper(value: Decimal) -> str:
             number //= 10
         return result
 
-    yuan = int(value)
-    fraction = int((value - Decimal(yuan)) * 100)
+    yuan, minor = divmod(int(fraction(value) * 100), 100)
     if yuan == 0:
         yuan_text = "零元"
     else:
@@ -81,8 +82,8 @@ def _rmb_upper(value: Decimal) -> str:
                 zero_pending = True
             section_index += 1
         yuan_text = "".join(reversed(parts)) + "元"
-    jiao, fen = divmod(fraction, 10)
-    if not fraction:
+    jiao, fen = divmod(minor, 10)
+    if not minor:
         return yuan_text + "整"
     fraction_text = ""
     if jiao:
@@ -95,31 +96,32 @@ def _rmb_upper(value: Decimal) -> str:
 
 
 def _contract_line_amount(quantity: Decimal, unit_price: Decimal, label: str) -> Decimal:
-    try:
-        with localcontext() as context:
-            context.prec = 64
-            amount = quantity * unit_price
-            if not amount.is_finite():
-                raise ValueError(f"{label}金额必须是有限数字。")
-            if amount > MAX_CONTRACT_AMOUNT:
-                raise ValueError(f"{label}金额数值过大。")
-            return amount.quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
-    except DecimalException as exc:
-        raise ValueError(f"{label}金额数值过大。") from exc
+    amount = fraction(quantity) * fraction(unit_price)
+    if amount > MAX_CONTRACT_AMOUNT:
+        raise ValueError(f"{label}金额数值过大。")
+    # Each line is independently payable. The total only adds settled cents.
+    return quantize(amount, 2)
+
+
+def _from_units(units: int, scale: int) -> Decimal:
+    return Decimal((0, Decimal(units).as_tuple().digits, -scale))
 
 
 def _contract_total_amount(current: Decimal, amount: Decimal) -> Decimal:
-    try:
-        with localcontext() as context:
-            context.prec = 64
-            total = current + amount
-            if not total.is_finite():
-                raise ValueError("合同合计金额必须是有限数字。")
-            if total > MAX_CONTRACT_AMOUNT:
-                raise ValueError("合同合计金额数值过大。")
-            return total
-    except DecimalException as exc:
-        raise ValueError("合同合计金额数值过大。") from exc
+    previous, line = fraction(current) * 100, fraction(amount) * 100
+    if previous.denominator != 1 or line.denominator != 1:
+        raise ValueError("合同合计只能累加已结算到分的金额。")
+    total = _from_units(previous.numerator + line.numerator, 2)
+    if total > MAX_CONTRACT_AMOUNT:
+        raise ValueError("合同合计金额数值过大。")
+    return total
+
+
+def _contract_total_quantity(current: Decimal, quantity: Decimal) -> Decimal:
+    # Preserve all entered decimal places even when the default Decimal context is shorter.
+    scale = max(0, -int(current.as_tuple().exponent), -int(quantity.as_tuple().exponent))
+    units = (fraction(current) + fraction(quantity)) * 10**scale
+    return _from_units(units.numerator, scale)
 
 
 def _parse_decimal(
@@ -148,4 +150,8 @@ def _parse_decimal(
         raise ValueError(f"{label}不能为 0。")
     if number < 0:
         raise ValueError(f"{label}不能为负数。")
+    if not number:
+        return Decimal(0)
+    if -int(number.as_tuple().exponent) > MAX_QUANTITY_SCALE:
+        raise ValueError(f"{label}小数位数过多。")
     return number

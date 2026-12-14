@@ -65,7 +65,10 @@ export function createWeightLookup({items, lookup, notify, categoryGroup, availa
   const reclassify = item => {
     if (item.mode === "estimate" && isCharge(item)) {
       clearAutomaticPrice(item);
-      if (item.estimate_mode === "weight") item.estimate_weight = null;
+      if (item.estimate_mode === "weight") {
+        item.estimate_weight = null;
+        item.estimate_scrap_expected = false;
+      }
     }
     if (item.mode !== "weight") return;
     // A new row can have its code and formula before it receives a category.
