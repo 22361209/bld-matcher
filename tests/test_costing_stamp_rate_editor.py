@@ -53,8 +53,9 @@ class StampReviewTest(_StampEditorCase):
         draft = self.post("/costs/new", self.pick(code=code), 201)["record"]
         url = "/costs/" + draft["id"]
         self.assertEqual(draft["calculated_cost"], "23.55")
-        self.check_price(None, None, None)
-        for credit, net, minimum in (("2", "21.55", "29.64"), ("0", "23.55", "32.39"), ("", None, None)):
+        self.assertIsNone(draft["scrap_credit"])
+        self.check_price("23.55", "32.39", "23.55")
+        for credit, net, minimum in (("2", "21.55", "29.64"), ("0", "23.55", "32.39"), ("", "23.55", "32.39")):
             body = self.editor(url, f'record.scrap_credit_override="{credit}";')
             saved = self.save(url, body)
             self.assertIsNone(saved["items"][0]["weight_source"]["net_weight"])
@@ -97,7 +98,7 @@ changeCostMode(item,"weight");weights.changed(item,false);await weights.resolve(
                     self.assertFalse(saved["scrap_complete"])
                     self.assertEqual(saved["calculated_cost"], "47.55")
                     self.assertEqual((saved["status"], saved["scrap_credit"], saved["net_cost"], saved["minimum_tax_price"]),
-                                     ("draft", None, None, None))
+                                     ("ready", None, "47.55", "65.39"))
                 # Even a stale editor dropping both the flag and rate token cannot
                 # turn the other row's known scrap into a whole-sheet deduction.
                 park = 'changeCostMode(item,"estimate");weights.clearMode(item);item.amount="8";'
@@ -136,7 +137,7 @@ const weights = createWeightLookup({items, categoryGroup:choices.itemGroup,
 """.replace("OPTION", json.dumps(option))
         url = "/costs/" + first["id"]
         # An old editor could drop both the weight and the review flag while
-        # retaining the same stamping identity. Do not let that write a ready price.
+        # retaining the same stamping identity. Reject the inconsistent source.
         stale = self.editor(url)
         stale["items"][0].update(weight_choice=None, scrap_expected=False)
         for endpoint in ("/costs/preview", url):
@@ -155,7 +156,7 @@ const weights = createWeightLookup({items, categoryGroup:choices.itemGroup,
         self.assertEqual(manual["items"][1], second["items"][1])
         self.assertEqual(manual["calculated_cost"], "43.55")
         self.assertEqual((manual["status"], manual["scrap_credit"], manual["net_cost"], manual["minimum_tax_price"]),
-                         ("draft", None, None, None))
+                         ("ready", None, "43.55", "59.89"))
 
 
 class StampRateEditorTest(_StampEditorCase):
@@ -244,7 +245,7 @@ item.weight="0.2";weights.manual(item);setManualUnitPrice(item,"0");
         self.assertEqual(self.service.list(q=self.code)["total"], 0)
         for route, status in (("/costs/preview", 200), ("/costs/new", 201)):
             result = self.post(route, manual, status)["record"]
-            self.assertEqual((result["calculated_cost"], result["net_cost"], result["minimum_tax_price"]), ("0", None, None))
+            self.assertEqual((result["calculated_cost"], result["net_cost"], result["minimum_tax_price"]), ("0", "0", "0"))
         fresh = self.pick()
         for route, status in (("/costs/preview", 200), ("/costs/new", 201)):
             result = self.post(route, fresh, status)["record"]
@@ -285,7 +286,7 @@ await weights.resolve(items[0], true);
         old = self.pick(after=actions)
         old["code"] += "-SAVED"
         first = self.post("/costs/new", old, 201)["record"]
-        self.assertEqual((first["calculated_cost"], first["net_cost"]), ("2", None))
+        self.assertEqual((first["calculated_cost"], first["scrap_credit"], first["net_cost"]), ("2", None, "2"))
         self.assertIsNone(first["items"][0]["weight_source"])
         pending = self.pick(after=actions)
         self.rate("9")
@@ -293,9 +294,9 @@ await weights.resolve(items[0], true);
         self.post("/costs/new", pending, 409)
         url = "/costs/" + first["id"]
         noted = self.save(url, self.editor(url, 'record.remark="复核";'))
-        self.assertEqual((noted["calculated_cost"], noted["net_cost"]), ("2", None))
+        self.assertEqual((noted["calculated_cost"], noted["net_cost"]), ("2", "2"))
         saved = self.post("/costs/new", self.pick(after=actions), 201)["record"]
-        self.assertEqual((saved["calculated_cost"], saved["net_cost"]), ("3.6", None))
+        self.assertEqual((saved["calculated_cost"], saved["net_cost"]), ("3.6", "3.6"))
         self.assertEqual(saved["items"][0]["grade_source"], first["items"][0]["grade_source"])
         self.assertEqual(saved["items"][0]["grade_source"]["product_code"], self.material)
         self.assertNotIn("grade_choice", saved["items"][0])

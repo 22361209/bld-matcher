@@ -385,9 +385,9 @@ for (const item of items) {
         changed = self.save(url, self.editor(url, 'items[0].name="球座";'))
         self.assertEqual(changed["items"][0]["category"], "外包装")
         self.assertEqual(changed["items"][0]["cost_source"], saved["items"][0]["cost_source"])
-        self.assertEqual(changed["status"], "draft")
-        self.assertIsNone(changed["minimum_tax_price"])
-        self.check_price("2.3", None, None)
+        self.assertEqual(changed["status"], "ready")
+        self.assertEqual(changed["minimum_tax_price"], "3.17")
+        self.check_price("2.3", "3.17", None)
 
     def test_new_preview_validates_the_same_category_identity_and_version_as_save(self):
         entry = self.admin.change("create", {"name": self.code, "group_key": "衬套组件"}, actor="qa")

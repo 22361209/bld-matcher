@@ -49,7 +49,7 @@ for (let i=0;i<2;i++) {
         self.assertFalse(sheet["scrap_complete"])
         self.assertEqual(sheet["calculated_cost"], "43.55")
         self.assertEqual((sheet["status"], sheet["scrap_credit"], sheet["net_cost"], sheet["minimum_tax_price"]),
-                         ("draft", None, None, None))
+                         ("ready", None, "43.55", "59.89"))
 
     def test_unverified_manual_stamping_does_not_unblock_other_scrap_or_lower_parent_cost(self):
         first = self.initial()
@@ -65,7 +65,7 @@ for (let i=0;i<2;i++) {
         self.check_pending(self.post("/costs/new", copied, 201)["record"])
         resumed = self.save(url, self.editor(url, LOOKUP + RESUME))
         self.check_pending(resumed)
-        self.assertFalse([c for c in self.service.lookup_prices(self.code) if c["code"] == self.code])
+        self.assertEqual([c["unit_price"] for c in self.service.lookup_prices(self.code) if c["code"] == self.code], ["43.55"])
         reweigh = LOOKUP + 'weights.choose(item,' + json.dumps(self.option) + ');'
         restored = self.save(url, self.editor(url, reweigh))
         self.assertEqual((restored["scrap_credit"], restored["net_cost"]), ("5.84", "41.26"))
@@ -241,15 +241,19 @@ changeCostMode(items[1],"unit");
         self.assertNotIn("unit_price_fraction", updated)
         self.assertEqual(updated["source_info"]["component_price"], {"version": 3})
 
-    def test_missing_special_use_category_blocks_sale_price_until_confirmed(self):
+    def test_blank_copy_category_does_not_assign_a_manufacturing_group(self):
         url = "/costs/" + self.arm["id"]
         self.save(url, self.editor(url, 'enter(1,"焊接组件");'))
-        record, draft = self.check_draft(422)
+        page = self.client.get(self.url).get_data(as_text=True)
+        record = json.loads(unescape(re.findall(r'data-record="([^"]+)"', page)[0]))
+        draft = self.editor(self.url, 'record.code="COPY-"+items[1].product_code;')
+        self.post("/costs/new", draft, 422)
+        self.assertEqual((record["net_cost"], record["manufacturing_cost"]), ("23", "15"))
         self.assertEqual(record["items"][1]["category"], "")
         self.assertTrue(record["items"][1]["issues"])
         preview = self.post("/costs/preview", draft)["record"]
         self.assertEqual(preview["items"][1]["issues"], record["items"][1]["issues"])
-        self.assertIsNone(preview["minimum_tax_price"])
+        self.assertEqual(preview["minimum_tax_price"], "31.63")
         corrected = self.editor(self.url, 'record.code="COPY-"+items[1].product_code;enter(1,"球头组件");')
         saved = self.post("/costs/new", corrected, 201)["record"]
         self.assertEqual((saved["status"], saved["minimum_tax_price"]), ("ready", "31.63"))

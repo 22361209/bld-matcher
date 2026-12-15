@@ -1,18 +1,21 @@
 """Authenticated local replacement against a synthetic restored main database only."""
-from contextlib import closing
+from contextlib import closing, contextmanager
+from datetime import datetime, timedelta
 import hashlib
+from html import unescape
 import io
 import json
 import os
 from pathlib import Path
 import re
 import sqlite3
+import subprocess
 from tempfile import TemporaryDirectory
 import time
 from unittest.mock import patch
 
 from tests.test_costing_intake import MigrationFixture
-from tests.web_app_test_base import WebAppTestBase
+from tests.web_app_test_base import PROJECT_ROOT, WebAppTestBase, _isolated_web_imports, load_web_module
 
 
 class LocalCutoverWebTest(MigrationFixture, WebAppTestBase):
@@ -69,6 +72,22 @@ class LocalCutoverWebTest(MigrationFixture, WebAppTestBase):
     def restore_fixture(self, pristine):
         with closing(sqlite3.connect(self.path)) as db:
             pristine.backup(db)
+
+    def signed_in_window(self, app):
+        client = app.test_client()
+        name = app.config["SESSION_COOKIE_NAME"]
+        client.set_cookie(name, self.client.get_cookie(name).value)
+        return client
+
+    @contextmanager
+    def rebuilt_app(self):
+        # Reload the application, configuration and service graph as in a later normal
+        # release. Preserve only the synthetic main DB and the authenticated browser.
+        with patch.dict(os.environ), _isolated_web_imports():
+            os.environ.pop("BLD_LOCAL_LEDGER_PERMIT", None)
+            web = load_web_module()
+            self.assertEqual(web.DB_PATH.resolve(), self.path.resolve())
+            yield self.signed_in_window(web.app)
 
     def state(self):
         from app.modules.costing.cutover_store import protected_state
@@ -159,6 +178,111 @@ class LocalCutoverWebTest(MigrationFixture, WebAppTestBase):
         self.assertEqual(self.apply(self.token()).status_code, 200)
         for path in routes:
             self.assertEqual(self.client.get(path).status_code, 200, path)
+
+    def test_restart_and_normal_retention_keep_the_cutover_marker(self):
+        from app.platform.retention import RuntimeRetentionService
+        from app.platform.runtime_config import RuntimeSettings
+
+        self.assertEqual(self.apply(self.token()).status_code, 200)
+        path = "/costs/" + self.key
+        restarted = self.signed_in_window(self.web.create_app())
+        page = restarted.get(path).get_data(as_text=True)
+        schema = re.search(r'data-editor-schema="([^"]+)"', page)[1]
+        body = {"id": self.key, "version": 1}
+        preview = restarted.post("/costs/preview", headers=self.headers, json=dict(body, editor_schema=schema))
+        self.assertEqual(preview.status_code, 200)
+        self.assertEqual(restarted.post(path, headers=self.headers, json=body).status_code, 409)
+        retention = RuntimeRetentionService(
+            self.path, upload_root=self.sandbox / "uploads", output_root=self.sandbox / "outputs",
+            backup_roots=(), settings=RuntimeSettings(),
+        )
+        retention.apply(retention.build_plan(now=datetime.now() + timedelta(days=365)))
+        with self.repository(self.path) as repo:
+            self.assertTrue(repo.cutover_done())
+        with self.rebuilt_app() as client:
+            self.assertEqual(client.post(path, headers=self.headers, json=body).status_code, 409)
+            self.assertEqual(client.get(path, headers=self.headers).get_json()["record"], self.expected)
+
+    def test_rebuilt_app_rejects_earlier_editor_and_preserves_two_window_version_checks(self):
+        self.assertEqual(self.apply(self.token()).status_code, 200)
+        path = "/costs/" + self.key
+        initial = self.state()
+        with self.rebuilt_app() as client:
+            page = client.get(path).get_data(as_text=True)
+            record = json.loads(unescape(re.search(r'data-record="([^"]+)"', page)[1]))
+            schema = re.search(r'data-editor-schema="([^"]+)"', page)[1]
+            script = """
+import fs from "node:fs";
+import {editableCostPayload} from "./static/pages/costing_edit.js";
+const [old, current, schema] = JSON.parse(fs.readFileSync(0, "utf8"));
+console.log(JSON.stringify([editableCostPayload(old), editableCostPayload(current, {}, undefined, schema)]));
+"""
+            response = subprocess.run(
+                ["node", "--input-type=module", "-e", script], cwd=PROJECT_ROOT, capture_output=True,
+                input=json.dumps([self.raw["records"][0], record, schema]), text=True, timeout=15, check=True,
+            )
+            old, current = json.loads(response.stdout)
+            self.assertEqual((old["id"], old["version"]), (current["id"], current["version"]))
+            for route in ("/costs/preview", path):
+                stale = client.post(route, headers=self.headers, json=dict(old, remark="旧页"))
+                self.assertEqual(stale.status_code, 409)
+                self.assertIn("刷新", stale.get_json()["error"])
+            self.assertEqual(self.state(), initial)
+            other = self.signed_in_window(client.application)
+            self.assertEqual(other.get(path, headers=self.headers).get_json()["record"]["version"], current["version"])
+            first = dict(current, remark="第一窗口")
+            second = dict(current, remark="第二窗口")
+            for window, draft in ((client, first), (other, second)):
+                self.assertEqual(window.post("/costs/preview", headers=self.headers, json=draft).status_code, 200)
+            saved = client.post(path, headers=self.headers, json=first)
+            self.assertEqual(saved.status_code, 200, saved.get_json())
+            self.assertEqual(saved.get_json()["record"]["version"], 2)
+            for route in ("/costs/preview", path):
+                self.assertEqual(other.post(route, headers=self.headers, json=second).status_code, 409)
+            reopened = other.get(path, headers=self.headers).get_json()["record"]
+            self.assertEqual((reopened["version"], reopened["remark"]), (2, "第一窗口"))
+
+    def test_rebuilt_app_keeps_refresh_previews_separate_from_identical_uncut_ledger(self):
+        self.assertEqual(self.apply(self.token()).status_code, 200)
+        child = self.costs.create({"code": "BALL", "kind": "ball", "items": [
+            {"category": "球头组件", "name": "球销", "amount": "12"}]}, actor="qa")
+        choice, = self.costs.lookup_prices("BALL")
+        item = dict(product_code="BALL", category="球头组件", mode="unit", quantity="1", part_price_mode="selected",
+                    name=choice["name"], unit_price=choice["unit_price"], cost_source=choice["cost_source"],
+                    picked_price_fraction=choice.get("unit_price_fraction"))
+        parent = self.costs.create({"code": "ARM", "items": [item]}, actor="qa")
+        self.costs.update(child["id"], {"items": [dict(child["items"][0], amount="14")]},
+                          actor="qa", expected_version=1)
+        preview, confirm = "/costs/refresh/preview", "/costs/refresh/confirm"
+        scopes = ({"scope": "sheet", "id": parent["id"], "version": 1}, {"scope": "all"})
+        issued = [self.client.post(preview, json=s, headers=self.headers).get_json() for s in scopes]
+        snapshot = self.transfer.export_snapshot()
+        with self.rebuilt_app() as client:
+            from app.database import connect
+            from app.modules.costing.cost_refresh import CostRefreshService
+            from app.modules.costing.service import CostingService
+            from app.modules.costing.transfer_service import CostingTransferService
+
+            # An ordinary transfer of the same records has no local replacement event.
+            other = self.sandbox / "ordinary.sqlite3"
+            connect(other).close()
+            CostingTransferService(other).apply(snapshot, actor="qa", expected_digest=snapshot["digest"])
+            ordinary = CostRefreshService(CostingService(other))
+            initial = self.state()
+            for scope, current in zip(scopes, issued, strict=True):
+                args = {"record_id": parent["id"], "version": 1} if scope["scope"] == "sheet" else {}
+                previous = ordinary.preview(**args)
+                self.assertEqual(current["details"], previous["details"])
+                self.assertEqual(current["updated_models"], 1)
+                fresh = client.post(preview, headers=self.headers, json=scope).get_json()
+                rejected = client.post(confirm, headers=self.headers, json=dict(scope, token=previous["token"]))
+                self.assertEqual(rejected.status_code, 409)
+                self.assertEqual(fresh["token"], current["token"])
+            self.assertEqual(self.state(), initial)
+            accepted = client.post(confirm, headers=self.headers, json=dict(scopes[0], token=issued[0]["token"]))
+            self.assertEqual(accepted.status_code, 200)
+            updated = client.get("/costs/" + parent["id"], headers=self.headers).get_json()["record"]
+            self.assertEqual((updated["version"], updated["net_cost"]), (2, "14"))
 
     def test_browser_form_then_ordinary_edit_cannot_be_overwritten_by_a_second_preview(self):
         from app.modules.costing.web_handlers import EDITOR_SCHEMA

@@ -1,5 +1,5 @@
 import {createWeightLookup, weightLookupControls, weightSourceDetails, showWeightOrigin} from "./costing_weight_lookup.js";
-import {applyCostPart, attachPartPicker, beginPartSearch, changeCostMode} from "./costing_part_picker.js";
+import {applyCostPart, attachPartPicker, beginPartSearch, changeCostMode, currentComponent} from "./costing_part_picker.js";
 import {rowActionButton as rowButton} from "../components/row_action_button.js";
 import {createScrapSummary} from "./costing_scrap.js";
 import {createLineCategories} from "./costing_line_category.js";
@@ -105,6 +105,24 @@ export const createCostPreviewGate = (buttons = [], copying = false) => {
     displayed = value;
     buttons.forEach(button => { button.disabled = value === null; });
   };
+  // A disabled button can receive pointerdown, become enabled, then dispatch
+  // click on release. Only accept a press that began on this same preview.
+  for (const button of buttons) {
+    let press = null;
+    button.addEventListener("pointerdown", event => {
+      press = button.disabled || displayed === null ? null : {id: event.pointerId, serial};
+    });
+    button.addEventListener("pointercancel", () => { press = null; });
+    button.addEventListener("click", event => {
+      const start = press;
+      press = null;
+      if (!event.detail && !event.pointerType) return; // Keyboard and assistive activation.
+      if (start?.serial === serial && !button.disabled &&
+          (event.pointerId == null || event.pointerId === start.id)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation(); // Save-and-return calls requestSubmit itself.
+    }, true);
+  }
   return {
     key,
     current: () => serial,
@@ -149,7 +167,7 @@ export const calculationIssues = (result) => {
     if (note !== -1) messages.splice(note, 1);
     return messages.filter((message) => message !== MISSING_ITEM_NAME);
   });
-  const issues = result.issues ?? (rows.length ? [] : ["请添加成本明细"]);
+  const issues = result.issues ?? [];
   return {rows, sheet: issues.map(issueText).filter((message) => !rowMessages.has(message))};
 };
 
@@ -162,7 +180,7 @@ const updateRemoveLabel = (row, index, name) => {
 
 const updateDetailsButton = (button) => {
   const open = button.getAttribute("aria-expanded") === "true";
-  button.textContent = open ? "收起" : button.dataset.issueText ? "待核对" : "展开";
+  button.textContent = open ? "收起" : "展开";
   button.setAttribute("aria-label", `第 ${Number(button.dataset.costingDetails) + 1} 项资料 · ${button.textContent}`);
 };
 
@@ -204,8 +222,6 @@ export const initializeCostEditor = (form) => {
   const modelCode = form.elements.namedItem("code");
   const savedModes = new WeakMap(record.items.map((item) => [item, item.mode]));
   const rowCount = form.querySelector("[data-costing-row-count]");
-  const issueTrigger = form.querySelector("[data-costing-issue-trigger]");
-  const issueDetails = form.querySelector("[data-costing-issues]");
   const compactPriceMode = form.querySelector("[data-costing-compact-price-mode]");
   const showsManufacturing = Boolean(form.querySelector('[data-costing-total="manufacturing_cost"]'));
   const retry = form.querySelector("[data-costing-retry]");
@@ -216,7 +232,6 @@ export const initializeCostEditor = (form) => {
   let saving = false;
   let refreshBlocked = false;
   let deleted = null;
-  let firstIssueRow = -1;
   let checks;
 
   const values = () => Object.fromEntries(COST_FIELDS.map((key) => {
@@ -285,26 +300,14 @@ export const initializeCostEditor = (form) => {
   };
   const updateReview = () => {
     if (!checks) return;
-    const issues = [];
     const rows = tbody.querySelectorAll("[data-costing-row]");
     record.items.forEach((item, index) => {
       item.issues = [...checks.rows[index]];
       if (!text(item.name).trim()) item.issues.push(MISSING_ITEM_NAME);
       if (item.review_note) item.issues.push(item.review_note);
       updateRowIssues(rows[index], item);
-      for (const issue of item.issues) issues.push(`第 ${index + 1} 项：${issue}`);
     });
-    issues.push(...checks.sheet);
-    firstIssueRow = record.items.findIndex((item) => item.issues.length);
-    const complete = !issues.length && modelCode.value.trim() && modelCode.validity.valid &&
-      record.items.every(item => text(item.category).trim());
-    form.querySelector("[data-costing-completeness]").textContent = complete ? "资料完整" : "待补充 / 核对";
-    issueTrigger.textContent = `待核对 ${issues.length} 项`;
-    issueTrigger.hidden = !issues.length;
-    issueDetails.hidden = !issues.length;
-    form.querySelector("[data-costing-issue-title]").textContent = `待补充 / 核对（${issues.length}）`;
-    const issueList = form.querySelector("[data-costing-issue-list]");
-    issueList.replaceChildren(...issues.map((issue) => element("li", "", issueText(issue))));
+    form.querySelector("[data-costing-completeness]").textContent = checks.sheet.join("；");
   };
   const updateTotals = (calculated) => {
     checks = calculationIssues(calculated);
@@ -312,12 +315,10 @@ export const initializeCostEditor = (form) => {
     form.querySelectorAll("[data-costing-total]").forEach((node) => {
       const key = node.dataset.costingTotal;
       const value = key === "manufacturing_cost" ? calculated.manufacturing_cost_display ?? calculated[key] : calculated[key];
-      node.textContent = costAmountLabel(value, ["manufacturing_cost", "theoretical_scrap"].includes(key) ? "—" : undefined);
+      node.textContent = costAmountLabel(value);
     });
-    form.querySelector("[data-costing-known]").textContent = calculated.calculated_cost == null &&
-      calculated.known_subtotal != null ? `已知项目小计：${costAmountLabel(calculated.known_subtotal)} 元` : "";
     const manualPrice = calculated.suggested_tax_price_override != null && calculated.suggested_tax_price_override !== "";
-    form.querySelector("[data-costing-price-mode]").textContent = calculated.suggested_tax_price == null ? "补齐必要资料后再报价。" : manualPrice ? "手动定价，成本变化时保留。" : "自动跟随最低售价。";
+    form.querySelector("[data-costing-price-mode]").textContent = calculated.suggested_tax_price == null ? "" : manualPrice ? "手动定价，成本变化时保留。" : "自动跟随最低售价。";
     compactPriceMode.textContent = calculated.suggested_tax_price == null ? "" : manualPrice ? "手动" : "自动";
     const priceInput = form.elements.namedItem("suggested_tax_price_override");
     priceInput.placeholder = calculated.minimum_tax_price == null ? "留空自动采用最低售价" : `自动：${costAmountLabel(calculated.minimum_tax_price)}`;
@@ -336,23 +337,10 @@ export const initializeCostEditor = (form) => {
   };
   scrapToggle.addEventListener("click", () => showScrapDetail(scrapDetail.hidden));
   scrapDetail.addEventListener("invalid", () => showScrapDetail(true), true);
-  issueTrigger.addEventListener("click", () => {
-    const row = tbody.querySelector(`[data-costing-row="${firstIssueRow}"]`);
-    const disclosure = row?.querySelector("[data-costing-details]");
-    if (disclosure) {
-      if (disclosure.getAttribute("aria-expanded") !== "true") disclosure.click();
-      disclosure.focus();
-      row.scrollIntoView({block: "center", inline: "nearest"});
-    } else {
-      issueDetails.open = true;
-      issueDetails.querySelector("summary").focus();
-    }
-  });
   const pendingTotals = () => {
     if (retry) retry.hidden = true;
     checks = null;
     form.querySelectorAll("[data-costing-total], [data-line-total]").forEach((node) => { node.textContent = "重算中…"; });
-    form.querySelector("[data-costing-known]").textContent = "";
     for (const field of ["weight", "complete", "applied"]) form.querySelector(`[data-scrap-${field}]`).textContent = "";
     form.querySelector("[data-linked-scrap]").replaceChildren();
     form.querySelector("[data-costing-completeness]").textContent = "";
@@ -360,8 +348,6 @@ export const initializeCostEditor = (form) => {
     compactPriceMode.textContent = "";
     form.querySelector("[data-costing-price-mode]").textContent = "";
     form.elements.namedItem("suggested_tax_price_override").placeholder = "留空自动采用最低售价";
-    issueTrigger.hidden = true;
-    issueDetails.hidden = true;
   };
   const post = async (url, body) => {
     const response = await fetch(url, {
@@ -379,8 +365,9 @@ export const initializeCostEditor = (form) => {
     }
     return result;
   };
+  const restoring = new Set();
   const preview = async () => {
-    if (!editable || saving || weights.unresolved()) return;
+    if (!editable || saving || restoring.size || weights.unresolved()) return;
     const token = gate.current();
     status.textContent = "正在核算…";
     try {
@@ -400,7 +387,6 @@ export const initializeCostEditor = (form) => {
       if (!gate.accepts(token) || saving) return;
       status.textContent = "核算未完成";
       if (retry) retry.hidden = false;
-      form.querySelector("[data-costing-completeness]").textContent = "待补充 / 核对";
       form.querySelectorAll("[data-costing-total], [data-line-total]").forEach((node) => { node.textContent = "未计算"; });
       showError(error.message);
     }
@@ -710,7 +696,35 @@ export const initializeCostEditor = (form) => {
     releaseSource(item);
     return true;
   };
-  const updateItem = (target) => {
+  const restoreComponent = async (item, target) => {
+    const source = item.cost_source;
+    target.disabled = true;
+    restoring.add(target);
+    invalidateCalculation();
+    status.textContent = "正在读取组件成本…";
+    let part;
+    try {
+      part = await currentComponent(partPanel, source);
+    } catch {
+      // Leave the manual estimate intact on lookup failure.
+    } finally {
+      restoring.delete(target);
+      target.disabled = false;
+    }
+    if (!target.isConnected || item.cost_source !== source || item.mode !== "estimate" || !part) {
+      target.value = item.mode;
+      await preview();
+      if (target.isConnected && !part) showError("未取得该组件的当前制造成本，已保留暂估金额。");
+      return;
+    }
+    item.unit_price = part.unit_price;
+    item.unit_price_display = part.unit_price_display;
+    item.picked_price_fraction = part.unit_price_fraction ?? null;
+    item.part_price_mode = "selected";
+    delete item.copy_price_from;
+    updateItem(target, true);
+  };
+  const updateItem = (target, restored = false) => {
     const index = Number(target.dataset.itemIndex);
     const key = target.dataset.itemField;
     if (!Number.isInteger(index) || !record.items[index] || !ITEM_FIELDS.includes(key)) return;
@@ -719,6 +733,9 @@ export const initializeCostEditor = (form) => {
     const resumingWeight = key === "mode" && previous === "estimate" &&
       item.estimate_mode === "weight" && target.value === "weight";
     if (key === "mode") {
+      if (!restored && previous === "estimate" && target.value === "unit" && item.cost_source?.kind === "component") {
+        return restoreComponent(item, target);
+      }
       if (item.cost_source && !["unit", "estimate"].includes(target.value) && !confirmRelease(item)) {
         target.value = previous;
         return;
@@ -778,7 +795,6 @@ export const initializeCostEditor = (form) => {
     if (key === "kind" || SUMMARY_INPUTS.has(key) || (copying && key === "code")) scheduleCalculation();
     else {
       markEdited();
-      if (key === "code") updateReview();
     }
   };
   form.addEventListener("input", (event) => {
@@ -958,9 +974,9 @@ export const initializeCostEditor = (form) => {
       if (url.origin !== window.location.origin || !url.pathname.startsWith("/costs/")) throw new Error("保存成功，请返回成本列表查看。");
       window.location.assign(url.href);
     } catch (error) {
-      showError(error.message, true); status.textContent = "保存未完成";
-    } finally {
+      // A successful post stays locked while the browser loads the next page.
       saving = false; controls.forEach((control) => { control.disabled = false; });
+      showError(error.message, true); status.textContent = "保存未完成";
     }
   });
   window.addEventListener("beforeunload", (event) => { if (hasUnsavedChanges()) { event.preventDefault(); event.returnValue = ""; } });

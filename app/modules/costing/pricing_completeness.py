@@ -12,7 +12,8 @@ def purchased_weld_only(items) -> bool:
 
 
 def pricing_blocked(sheet) -> bool:
-    if sheet.get("_incomplete") or (sheet.get("credit_required") and sheet.get("scrap_credit_override") is None):
+    """Frozen pre-ADR 0073 snapshot validation only."""
+    if sheet.get("credit_required") and sheet.get("scrap_credit_override") is None:
         return True
     return any(not row.get("category") or row.get("review_note") or stamping_price_issue(row)
                or scrap_unresolved(row, sheet.get("scrap_credit_override"))

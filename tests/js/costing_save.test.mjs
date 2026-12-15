@@ -11,7 +11,7 @@ function delayedWeights(...codes) {
     weight_source: {kind: "stamping", source_id: product_code, product_code},
   }));
   const payload = () => editableCostPayload({version: 2, items});
-  const buttons = [{}, {}, {}]; // Header, summary and save-and-return dialog.
+  const buttons = Array.from({length: 3}, () => new EventTarget()); // Header, summary, save-and-return.
   const gate = createCostPreviewGate(buttons);
   const requests = new Map();
   const weights = createWeightLookup({
@@ -27,8 +27,52 @@ function delayedWeights(...codes) {
     assert.equal(gate.canSave(payload()), expected);
   };
   preview();
-  return {items, gate, weights, requests, finish, payload, preview, expectEnabled};
+  return {items, gate, buttons, weights, requests, finish, payload, preview, expectEnabled};
 }
+
+function pointer(button, type, pointerId = 1, pointerType = "mouse") {
+  return button.dispatchEvent(Object.assign(new Event(type, {cancelable: true}), {pointerId, pointerType, detail: 1}));
+}
+
+test("releasing a press begun during reweighing or preview never saves the newly displayed price", async () => {
+  for (const index of [0, 1, 2]) {
+    const {buttons, weights, finish, preview, expectEnabled} = delayedWeights("A");
+    const button = buttons[index];
+    let requests = 0;
+    // Like the dialog, this listener submits even if the browser's default action was prevented.
+    button.addEventListener("click", () => { requests++; });
+    const pending = weights.refreshStamps();
+    if (index === 0) pointer(button, "pointerdown");
+    finish("A");
+    await pending;
+    expectEnabled(false);
+    if (index !== 0) pointer(button, "pointerdown");
+    preview();
+    expectEnabled(true);
+    assert.equal(pointer(button, "click"), false);
+    assert.equal(requests, 0);
+    pointer(button, "pointerdown");
+    assert.equal(pointer(button, "click"), true);
+    assert.equal(requests, 1);
+  }
+});
+
+test("a press cannot span preview generations even at the same price or survive cancellation", () => {
+  const {buttons: [button], gate, preview} = delayedWeights("A");
+  pointer(button, "pointerdown");
+  gate.invalidate();
+  preview();
+  assert.equal(pointer(button, "click"), false);
+  pointer(button, "pointerdown");
+  pointer(button, "pointercancel");
+  assert.equal(pointer(button, "click"), false);
+  pointer(button, "pointerdown", 2, "touch");
+  assert.equal(pointer(button, "click", 3, "touch"), false);
+  pointer(button, "pointerdown", 4, "touch");
+  assert.equal(pointer(button, "click", 4, "touch"), true);
+  const keyboard = Object.assign(new Event("click", {cancelable: true}), {detail: 0, pointerType: ""});
+  assert.equal(button.dispatchEvent(keyboard), true);
+});
 
 test("all save actions wait for the displayed result of the last lookup, not just the first row", async () => {
   const {items, weights, finish, preview, expectEnabled} = delayedWeights("A", "B");
@@ -112,7 +156,7 @@ test("draft credit field distinguishes missing input from explicit zero and reta
   const note = () => form.querySelector("[data-scrap-applied]").textContent;
   const sheet = {id: "original", items: [], credit_required: true, scrap_complete: false, scrap_known_amount: "1", suggested_tax_price_override: "150", suggested_tax_price: null};
   summary.update(sheet);
-  assert.match(note(), /整单实际抵减额.*填 0/);
+  assert.equal(note(), "");
   assert.equal(actual.value, "");
   for (const amount of ["0", "2"]) {
     actual.value = amount;

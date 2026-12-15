@@ -118,7 +118,7 @@ class StampingPricesTest(unittest.TestCase):
         record = self.service.get(first["id"])
         self.assertEqual(record, first)
         self.assertEqual((record["calculated_cost"], record["net_cost"], record["minimum_tax_price"], record["suggested_tax_price"]),
-                         ("122", None, None, None))
+                         ("122", "120", "165", "121"))
         self.assertEqual((record["scrap_credit_override"], record["suggested_tax_price_override"]), ("2", "121"))
         for sheet in plates:
             self.assertEqual(self.service.get(sheet["id"]), sheet)

@@ -61,7 +61,8 @@ class GradeEditorIdentityTest(_EditorCase):
         scope = {"record_id": sheet["id"], "version": 1}
         self.refresh.confirm(self.refresh.preview(**scope)["token"], actor="qa", **scope)
         saved = self.service.get(sheet["id"])
-        self.assertEqual((saved["calculated_cost"], saved["net_cost"]), ("20.492", None))
+        self.assertEqual((saved["calculated_cost"], saved["scrap_credit"], saved["net_cost"]),
+                         ("20.492", None, "20.492"))
         return saved
 
     def options(self, code):
@@ -91,7 +92,7 @@ class GradeEditorIdentityTest(_EditorCase):
         result = self.post("/costs/new", body, 201)
         self.assertEqual(result["record"]["items"][0]["grade_source"], saved["items"][0]["grade_source"])
         self.assertEqual(result["record"]["calculated_cost"], "20.492")
-        self.assertIsNone(result["manufacturing_cost"])
+        self.assertEqual(result["manufacturing_cost"], "20.492")
         self.assertEqual(self.service.get(saved["id"]), saved)
 
     def test_reentering_saved_code_and_weight_require_explicit_replacement(self):
@@ -122,7 +123,7 @@ assert.equal(calls,0);
                 row = saved["items"][0]
                 self.assertEqual(row["grade_source"], sheet["items"][0]["grade_source"])
                 self.assertEqual((row["weight"], row["unit_price"], saved["calculated_cost"]), ("4", "5.123", "20.492"))
-                self.assertIsNone(saved["net_cost"])
+                self.assertEqual((saved["scrap_credit"], saved["net_cost"]), (None, "20.492"))
                 plan = self.refresh.preview(record_id=saved["id"], version=saved["version"])
                 self.assertEqual((len(plan["blocked"]), plan["updated_rows"]), (1, 0))
 
@@ -184,7 +185,7 @@ assert.equal(calls, 0);
         self.assertFalse(row.get("product_code"))
         self.assertEqual(row["spec"], self.stamp)
         self.assertFalse(row.get("grade_source"))
-        self.assertEqual((row["unit_price"], saved["calculated_cost"], saved["net_cost"]), ("3", "12", None))
+        self.assertEqual((row["unit_price"], saved["calculated_cost"], saved["net_cost"]), ("3", "12", "12"))
         self.assertFalse(row.get("weight_source"))
         plan = self.refresh.preview(record_id=saved["id"], version=saved["version"])
         self.assertEqual((len(plan["reviews"]), plan["updated_rows"]), (1, 0))

@@ -74,13 +74,15 @@ class GradeIdentityTest(TestCase):
         drafts = [self.costs.get(r["id"]) for r in children]
         self.assertEqual([r["calculated_cost"] for r in drafts], ["20.492"] * 3)
         self.assertEqual([r["items"][0]["grade_source"] for r in drafts], [self.source] * 3)
-        # A bound steel rate alone cannot establish gross weight or authorize a parent price.
+        # Use the entered 4 kg until a material weight is explicitly selected.
         saved = []
         lookup = CostWeightLookup("test", materials=SQLiteMaterialRepository(self.conn))
         candidate, = lookup.candidates("P1")
         for draft in drafts:
-            self.assertIsNone(draft["net_cost"])
-            self.assertEqual(self.costs.lookup_prices(draft["code"]), [])
+            self.assertEqual((draft["scrap_credit"], draft["net_cost"]), (None, "20.492"))
+            self.assertFalse(draft["items"][0].get("weight_source"))
+            component, = self.costs.lookup_prices(draft["code"])
+            self.assertEqual(component["unit_price"], "20.492")
             rows = [dict(draft["items"][0], weight_choice=candidate["token"])]
             lookup.apply(rows)
             saved.append(self.costs.update(draft["id"], {"items": rows, "scrap_credit_override": "0"},
@@ -101,7 +103,7 @@ class GradeIdentityTest(TestCase):
         self.assertEqual({entry["codes"] for entry in plan["blocked"]}, {r["code"] for r in saved + parents})
         self.assertEqual((plan["updated_models"], plan["updated_rows"]), (1, 1))
         updated = self.costs.get(other["id"])
-        self.assertEqual((updated["calculated_cost"], updated["net_cost"]), ("36", None))
+        self.assertEqual((updated["calculated_cost"], updated["net_cost"]), ("36", "36"))
         for before in saved + parents:
             self.assertEqual(self.costs.get(before["id"]), before)
             self.assertEqual(len(self.costs.revisions(before["id"])), before["version"])
@@ -115,7 +117,7 @@ class GradeIdentityTest(TestCase):
         self.assertEqual((stale["updated_models"], stale["updated_rows"]), (3, 3))
         for detail in stale["details"]:
             self.assertEqual((detail["old_total"], detail["new_total"]), ("20.492", "20.492"))
-            self.assertEqual((detail["old_cost"], detail["new_cost"]), (None, None))
+            self.assertEqual((detail["old_cost"], detail["new_cost"]), ("20.492", "20.492"))
             self.assertEqual(detail["rows"][0]["source"], "SPHC（首次绑定材料 P1，单价不变）")
         sheet = self.refresh.preview(record_id=sheets[0]["id"], version=1)
         self.assertEqual(sheet["details"][0]["rows"][0]["source"], "SPHC（首次绑定材料 P1，单价不变）")
@@ -142,7 +144,7 @@ class GradeIdentityTest(TestCase):
         self.assertEqual(self.confirm()["updated_rows"], 2)
         for first in records:
             record = self.costs.get(first["id"])
-            self.assertEqual((record["calculated_cost"], record["net_cost"]), ("24", None))
+            self.assertEqual((record["calculated_cost"], record["net_cost"]), ("24", "24"))
             row = record["items"][0]
             self.assertEqual(row["grade_source"], self.source)
             self.assertFalse(row.get("weight_source"))
@@ -228,7 +230,7 @@ class GradeIdentityEditorTest(_EditorCase):
             tampered["items"][0]["product_code"] = "P2"
             self.post("/costs/new", tampered, 422)
             copied = self.post("/costs/new", payload, 201)["record"]
-            self.assertEqual((copied["calculated_cost"], copied["net_cost"]), ("20.492", None))
+            self.assertEqual((copied["calculated_cost"], copied["net_cost"]), ("20.492", "20.492"))
             row = copied["items"][0]
             self.assertEqual(row["grade_source"], source)
             self.assertNotIn("part_code", row)

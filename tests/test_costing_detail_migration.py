@@ -100,19 +100,19 @@ class CostingDetailMigrationTest(TestCase):
             db.commit()
         receiving = CostingTransferService(target)
         for row in receiving.preview(snapshot)["totals"]:
-            self.assertIsNone(row["minimum_tax_price"])
+            self.assertEqual(row["minimum_tax_price"], "6.88")
         receiving.apply(snapshot, actor="验收", expected_digest=snapshot["digest"])
         self.assertEqual(receiving.export_snapshot(), snapshot)
         for service in (self.service, CostingService(target)):
-            self.assertEqual(service.list(status="ready")["total"], 0)
-            self.assertEqual(service.list(status="draft", page_size=1)["total"], 2)
-            self.assertEqual(service.list(column_filters={"minimum_price": ["6.88"]})["total"], 0)
-            self.assertEqual(service.filter_options(status="ready")["minimum_price"], [])
+            self.assertEqual(service.list(status="ready")["total"], 2)
+            self.assertEqual(service.list(status="draft", page_size=1)["total"], 0)
+            self.assertEqual(service.list(column_filters={"minimum_price": ["6.88"]})["total"], 2)
+            self.assertEqual(service.filter_options(status="ready")["minimum_price"][0]["count"], 2)
             for raw in (approved, ordinary):
                 self.assertEqual(service.revisions(raw["id"])[-1]["after"], raw)
                 for row in (service.get(raw["id"]), service.list(q=raw["code"], summary_only=True)["records"][0]):
                     self.assertEqual((row["status"], row["minimum_tax_price"], row["suggested_tax_price"]),
-                                     ("draft", None, None))
+                                     ("ready", "6.88", "6.88"))
 
     def test_matching_devices_keep_component_proof_and_exact_price_without_a_live_price_catalog(self):
         with self.db:

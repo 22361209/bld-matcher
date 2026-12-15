@@ -38,13 +38,14 @@ class DeliveryRulesTest(unittest.TestCase):
                 self.assertEqual((Decimal(record["net_cost"]), Decimal(record["minimum_tax_price"])), (net, price))
                 self.assertEqual(manufacturing_cost(record), "10")
 
-    def test_absent_and_zero_freight_keep_the_detail_total_but_blank_freight_blocks_it(self):
+    def test_absent_zero_and_blank_freight_leave_other_amounts_unchanged(self):
         for k in KINDS:
             for rows in ([], [line("成品运费", "运费", "0")]):
                 r = sheet(*k, *rows, suggested_tax_price_override="20")
                 self.assertEqual(r["minimum_tax_price"], "13.75")
             incomplete = sheet(*k, line("成品运费", "运费", ""), suggested_tax_price_override="20")
-            self.assertIsNone(incomplete["minimum_tax_price"])
+            self.assertEqual(incomplete["minimum_tax_price"], "13.75")
+            self.assertIsNone(incomplete["items"][-1]["line_total"])
             self.assertEqual(incomplete["suggested_tax_price"], "20")
             self.assertEqual(manufacturing_cost(incomplete), "10")
         arm = sheet("arm", "焊接组件", "主板")

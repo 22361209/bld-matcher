@@ -35,17 +35,18 @@ class CostingDomainTest(unittest.TestCase):
         self.assertEqual(result["theoretical_scrap"], "0.8")
         self.assertEqual(result["status"], "ready")
 
-    def test_missing_amount_blocks_a_minimum_but_explicit_zero_is_valid(self):
+    def test_missing_amount_is_skipped_and_explicit_zero_is_valid(self):
         result = calculate_cost(self.sheet([
             {"name": "已知", "amount": "2.5"}, {"name": "未知", "amount": None},
         ], suggested_tax_price_override="12"))
         self.assertEqual(result["known_subtotal"], "2.5")
-        self.assertIsNone(result["calculated_cost"])
-        self.assertIsNone(result["effective_cost"])
-        self.assertIsNone(result["net_cost"])
-        self.assertIsNone(result["minimum_tax_price"])
+        self.assertIsNone(result["items"][1]["line_total"])
+        self.assertEqual(result["calculated_cost"], "2.5")
+        self.assertEqual(result["effective_cost"], "2.5")
+        self.assertEqual(result["net_cost"], "2.5")
+        self.assertEqual(result["minimum_tax_price"], "3.44")
         self.assertEqual(result["suggested_tax_price"], "12")
-        self.assertEqual(result["status"], "draft")
+        self.assertEqual(result["status"], "ready")
         result = calculate_cost(self.sheet([{"name": "免收费用", "amount": "0"}]))
         self.assertEqual(result["calculated_cost"], "0")
         self.assertEqual(result["minimum_tax_price"], "0")
@@ -76,7 +77,7 @@ class CostingDomainTest(unittest.TestCase):
         item = {"category": "外包装", "name": "包装", "mode": "package", "unit_price": "4", "strap_rate": "0"}
         result = calculate_cost(self.sheet([item]))
         self.assertIsNone(result["calculated_cost"])
-        self.assertIn("每箱装几只", " ".join(result["issues"]))
+        self.assertIn("每箱装几只", " ".join(result["items"][0]["issues"]))
         with self.assertRaisesRegex(CostingValidationError, "必须大于"):
             calculate_cost(self.sheet([{**item, "units_per_box": "0"}]))
         result = calculate_cost(self.sheet([{**item, "units_per_box": "2"}]))
@@ -93,19 +94,21 @@ class CostingDomainTest(unittest.TestCase):
         result = calculate_cost(self.sheet([
             {"name": "待核对工费", "amount": "2", "review_note": "原表复杂公式，保留原值待核对"},
         ], theoretical_scrap="-0.4"))
-        self.assertEqual(result["status"], "draft")
+        self.assertEqual(result["status"], "ready")
         self.assertEqual(result["theoretical_scrap"], "0")
         self.assertEqual(result["calculated_cost"], "2")
-        self.assertEqual(len(result["issues"]), 1)
+        self.assertEqual(result["items"][0]["review_note"], "原表复杂公式，保留原值待核对")
+        self.assertEqual(result["minimum_tax_price"], "2.75")
         with self.assertRaises(CostingValidationError):
             calculate_cost(self.sheet([], scrap_credit_override="-0.4"))
 
-    def test_missing_name_and_empty_sheet_remain_savable_drafts(self):
+    def test_only_a_recorded_amount_yields_a_price_even_without_a_name(self):
         for items in ([], [{"amount": "1"}]):
             with self.subTest(items=items):
                 result = calculate_cost(self.sheet(items))
-                self.assertEqual(result["status"], "draft")
-                self.assertTrue(result["issues"])
+                self.assertEqual(result["status"], "ready" if items else "draft")
+                self.assertEqual(result["minimum_tax_price"], "1.38" if items else None)
+                self.assertEqual(result["known_subtotal"], "1" if items else None)
 
     def test_sources_are_deep_copied_and_rejected_if_not_json(self):
         origin = {"sheet": "摆臂成本核算", "raw": {"H8": "=I8*K8"}}

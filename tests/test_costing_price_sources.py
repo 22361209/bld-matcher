@@ -144,8 +144,13 @@ class PriceSourcesTest(TestCase):
         line = self.row(kind="component")
         with self.assertRaises(CostingConflict):
             self.sheet("FAKE", [{**line, "unit_price": "0"}])
+        estimate = self.sheet("PARK", [{**line, "unit_price": "0", "mode": "estimate", "amount": "1"}])
+        parked, = estimate["items"]
+        self.assertEqual((estimate["net_cost"], parked["unit_price"]), ("1", None))
+        self.assertEqual(parked["cost_source"], line["cost_source"])
+        self.assertNotIn("component_price", parked["source_info"])
         with self.assertRaises((CostingValidationError, CostingConflict)):
-            self.sheet("FAKE", [{**line, "unit_price": "0", "mode": "estimate", "amount": "1"}])
+            self.update(estimate, items=[{**parked, "mode": "unit", "unit_price": "0"}])
         other = self.sheet("MID", [line], kind="bushing")
         with self.assertRaisesRegex(CostingValidationError, "循环"):
             self.update(original, items=[self.row("MID", "component")])

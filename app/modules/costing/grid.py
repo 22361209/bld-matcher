@@ -23,7 +23,7 @@ MONEY_FIELDS = {
     "net": "net_cost", "minimum_price": "minimum_tax_price", "suggested_price": "suggested_tax_price",
 }
 FULL_LIST_RECORD_FIELDS = (*LIST_IDENTITY_FIELDS, *MONEY_FIELDS.values(), "status")
-LABELS = {"kind": COST_KIND_LABELS, "status": {"ready": "资料完整", "draft": "待补充 / 核对"}}
+LABELS = {"kind": COST_KIND_LABELS, "status": {"ready": "已计价", "draft": "—"}}
 
 
 def _vehicle_value(label: str) -> str:

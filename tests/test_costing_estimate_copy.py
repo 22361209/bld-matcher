@@ -118,7 +118,7 @@ item.quantity="2";
         self.assertEqual(noted["items"], first["items"])
 
     def test_manual_weights_never_recover_old_scrap_even_if_the_numbers_match(self):
-        for index, weight in enumerate(("0.5", "4.71")):
+        for index, (weight, net) in enumerate((("0.5", "2.5"), ("4.71", "23.55"))):
             manual = f'item.weight="{weight}";weights.manual(item);'
             body = self.copied(f"MANUAL-{index}", _RESTORE + manual)
             direct = self.post("/costs/new", body, 201)["record"]
@@ -129,7 +129,7 @@ item.quantity="2";
             for sheet in (direct, restored):
                 row, = sheet["items"]
                 self.assertEqual((row["weight"], row["weight_source"], sheet["scrap_credit"]), (weight, None, None))
-                self.assertIsNone(sheet["net_cost"])
+                self.assertEqual(sheet["net_cost"], net)
                 self.assertEqual(row["grade_source"]["source_id"], self.source["source_id"])
 
     def test_changed_product_code_or_untrusted_source_cannot_restore_copied_scrap(self):
@@ -141,7 +141,7 @@ item.quantity="2";
         row["weight_source"] = self.source
         saved = self.post("/costs/new", body, 201)["record"]
         self.assertIsNone(saved["scrap_credit"])
-        self.assertIsNone(saved["minimum_tax_price"])
+        self.assertEqual((saved["net_cost"], saved["minimum_tax_price"]), ("32.97", "45.34"))
         self.assertIsNone(saved["items"][0]["weight_source"])
         self.assertNotIn("grade_source", saved["items"][0])
         forged = self.copied("FORGED", _RESTORE)
@@ -217,7 +217,7 @@ for (const input of ["",originalCode.slice(0,-1),originalCode.toLowerCase()+" ",
         saved = self.post("/costs/new", body, 201)["record"]
         self.assertIsNone(saved["items"][0]["weight_source"])
         self.assertIsNone(saved["scrap_credit"])
-        self.assertIsNone(saved["minimum_tax_price"])
+        self.assertEqual((saved["net_cost"], saved["minimum_tax_price"]), ("23.55", "32.39"))
         stale = self.copied("STALE", self._RETYPE + _RESTORE)
         self.materials.deactivate_item(self.material_id, actor="qa")
         self.add_material(self.code + "-OTHER")
@@ -257,12 +257,12 @@ weights.changed(item);
                 for sheet in (preview, saved, self.service.get(saved["id"])):
                     self.assertEqual(sheet["calculated_cost"], "23.55")
                     self.assertEqual((sheet["scrap_credit"], sheet["net_cost"], sheet["minimum_tax_price"]),
-                                     (None, None, None))
+                                     (None, "23.55", "32.39"))
                     row, = sheet["items"]
                     self.assertIsNone(row["weight_source"])
                     self.assertEqual((row["weight"], row["unit_price"]), ("4.71", "5"))
                     self.assertEqual(row["grade_source"], self.original["items"][0]["grade_source"])
-                self.assertFalse([r for r in self.service.lookup_prices(saved["code"]) if r["code"] == saved["code"]])
+                self.check_parent(saved, price="23.55", total="47.1")
 
     def test_clearing_product_with_matching_spec_cannot_authorize_copied_weight(self):
         clear = """

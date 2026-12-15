@@ -145,8 +145,12 @@ class PartPriceGuardTest(_EditorCase):
                 copied["code"] += "-STALE"
                 self.post(PREVIEW, copied, 409)
                 self.post(NEW, copied, 409)
-                self.post(PREVIEW, reselection, 409)
-                self.post(url, reselection, 409)
+                if reselection["items"][0]["cost_source"]["kind"] == "component":
+                    stale = self.post(PREVIEW, reselection)["record"]
+                    self.assertEqual((stale["net_cost"], stale["items"][0]["unit_price"]), ("8", None))
+                else:
+                    self.post(PREVIEW, reselection, 409)
+                    self.post(url, reselection, 409)
                 # Merely parking the old number is not a new price selection.
                 parked = self.save(url, self.editor(url, mode + park))
                 self.assertEqual((parked["net_cost"], parked["items"][0]["unit_price"]), ("8", "2"))
@@ -175,9 +179,17 @@ class PartPriceGuardTest(_EditorCase):
                 forged["items"][0]["unit_price"] = "7"
                 wrong = deepcopy(body)
                 wrong["items"][0]["copy_price_from"]["item_id"] = "a" * 32
-                for invalid in (forged, wrong, reselected):
+                for invalid in (forged, wrong):
                     self.post(PREVIEW, invalid, 409)
                     self.post(NEW, invalid, 409)
+                if reselected["items"][0]["cost_source"]["kind"] == "component":
+                    reselected["code"] = original["code"] + "-EST"
+                    self.assertEqual(self.post(PREVIEW, reselected)["record"]["net_cost"], "8")
+                    estimate = self.post(NEW, reselected, 201)["record"]
+                    self.assertEqual((estimate["net_cost"], estimate["items"][0]["unit_price"]), ("8", None))
+                else:
+                    self.post(PREVIEW, reselected, 409)
+                    self.post(NEW, reselected, 409)
                 saved = self.post(NEW, body, 201)["record"]
                 row, = saved["items"]
                 self.assertEqual((saved["net_cost"], row["unit_price"], row["quantity"]), ("8", "2", "5"))
@@ -235,6 +247,38 @@ class PartPriceGuardTest(_EditorCase):
         self.assertEqual((latest["net_cost"], latest["items"][0]["product_code"]), ("10", code + "-R"))
         self.assertEqual(latest["items"][0]["source_info"]["component_price"], {"version": 2})
         self.assertEqual(self.service.get(original["id"]), original)
+
+    def test_component_estimate_stands_alone_through_missing_and_changed_child_prices(self):
+        from io import BytesIO
+
+        from app.modules.costing.cost_refresh import CostRefreshService
+        from app.modules.costing.transfer_codec import read_transfer
+
+        code, change = self.readonly_prices()[1]
+        selected = self.readonly_pick(code, actions='changeCostMode(item,"estimate");item.amount="20";')
+        change("")  # The selected rate disappeared before the first save.
+        self.assertEqual(self.post(PREVIEW, selected)["record"]["net_cost"], "20")
+        parent = self.post(NEW, selected, 201)["record"]
+        url = "/costs/" + parent["id"]
+        row, = parent["items"]
+        self.assertEqual((row["unit_price"], row["quantity"], row["line_total"]), (None, "5", "20"))
+        self.assertNotIn("component_price", row["source_info"])
+        self.check_price("20", "27.5", "20", code=parent["code"])
+        hold = self.editor(url, 'record.remark="旁注";')
+        self.assertEqual(self.save(url, hold)["net_cost"], "20")
+        change("7")
+        refresh = CostRefreshService(self.service)
+        result = refresh.preview(parent["id"], version=2)
+        self.assertEqual((result["blocked"], result["estimates"], result["updated_rows"]), ([], 1, 0))
+        export = self.client.get("/costs/transfer/export", headers={"Accept": "application/json"})
+        self.addCleanup(export.close)
+        self.assertEqual(export.status_code, 200)
+        ledger = read_transfer(BytesIO(export.data))
+        saved, = [s for s in ledger["records"] if s["id"] == parent["id"]]
+        self.assertEqual((saved["net_cost"], saved["minimum_tax_price"]), ("20", "27.5"))
+        restored = self.save(url, self.readonly_pick(code, url))
+        self.assertEqual((restored["net_cost"], restored["minimum_tax_price"]), ("35", "48.13"))
+        self.assertEqual(restored["items"][0]["source_info"]["component_price"], {"version": 3})
 
     def test_copy_unpriced_estimates_after_component_rename_or_tube_deactivation(self):
         from app.modules.costing.cost_refresh import CostRefreshService
@@ -429,7 +473,7 @@ changeCostMode(items[0],"unit");
         body["items"].insert(0, incomplete)
         draft = self.post(PREVIEW, body)["record"]
         self.assertEqual((draft["status"], draft["known_subtotal"]), ("draft", "10"))
-        self.assertIsNone(draft["net_cost"])
+        self.assertEqual(draft["net_cost"], "10")
         self.assertNotIn("part_price_mode", draft["items"][1])
         self.quote("0")
         error = self.post(PREVIEW, body, 409)

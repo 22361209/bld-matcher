@@ -7,17 +7,16 @@ from fractions import Fraction
 
 from app.modules.exact_money import fraction, quantize
 
-from .cost_basis import parse_source
+from .cost_basis import parse_source, subtotal_of
 from .estimate_inputs import park_inputs
-from .pricing_completeness import pricing_blocked, purchased_weld_only
+from .pricing_completeness import purchased_weld_only
 from .historical_categories import convert_to_bushing
-from .line_categories import CATEGORY_ROLES, CATEGORY_SHORTCUTS, CategoryCatalog, apply_categories, compact, role_of
+from .line_categories import CATEGORY_ROLES, CATEGORY_SHORTCUTS, CategoryCatalog, apply_categories, compact
 from .values import CostingConflict as CostingConflict
 from .values import FIELD_LABELS, MAX_VALUE, CostingValidationError, decimal_text, number, read_amount, set_amount, text
 from .weight_cost import prepare_scrap, scrap_unresolved
 from .quote_roles import validate_line
 
-MISSING_BODY_ISSUE = "请添加产品本体制造明细"
 NEGATIVE_NET_ISSUE = "废料抵减额超过明细合计，请核对"
 MAX_ITEMS = 500
 MAX_REFERENCE_BYTES = 8 * 1024 * 1024
@@ -43,11 +42,7 @@ class CostingNotFound(LookupError):
         self.code = "costing.not_found"
 
 
-def has_body(items: list[dict]) -> bool:
-    return any(role_of(row) in {"weld", "assembly"} and row.get("mode") != "adjustment" for row in items)
-
-
-def with_pricing(record: Mapping[str, object], *, eligible: bool = True) -> dict:
+def with_pricing(record: Mapping[str, object]) -> dict:
     """Derive sale prices for saved and projected records without changing their metadata."""
     if not isinstance(record, Mapping):
         raise CostingValidationError("成本单格式无效。")
@@ -62,7 +57,7 @@ def with_pricing(record: Mapping[str, object], *, eligible: bool = True) -> dict
             raise CostingValidationError("抵减后成本格式无效。", "net_cost") from exc
         if abs(net) > 2_000_000_000_000:
             raise CostingValidationError("抵减后成本超出允许范围。", "net_cost")
-        if eligible and net >= 0:
+        if net >= 0:
             minimum = quantize(net * Fraction(11, 8), 2, rounding=ROUND_CEILING)
     suggested = override if override is not None else minimum
     return {
@@ -74,22 +69,27 @@ def with_pricing(record: Mapping[str, object], *, eligible: bool = True) -> dict
 
 
 def displayed_cost(record: Mapping[str, object]) -> dict:
-    """Apply the current pricing rule to both full sheets and compact list projections."""
-    items = record.get("items")
-    body = has_body(items) if isinstance(items, list) else record.get("_has_body") is True
-    result = with_pricing(record, eligible=body)
-    result.pop("_has_body", None)
+    """Project saved lines without rewriting historical amounts or editing source snapshots."""
+    result = dict(record)
     if result.pop("approved_cost", None) is not None:
         raise CostingConflict("请先完成成本明细升级。")
     result.pop("intake", None)
-    result.pop("_incomplete", None)
-    if pricing_blocked(record):
-        result.update(status="draft", minimum_tax_price=None, suggested_tax_price=None)
-        return result
-    if not body:
-        result["status"] = "draft"
-        if result.get("items") and MISSING_BODY_ISSUE not in result["issues"]:
-            result["issues"] = [*result["issues"], MISSING_BODY_ISSUE]
+    rows = result.get("items", result.pop("_amounts", None))
+    if rows is not None:
+        subtotal = subtotal_of(rows)
+        if subtotal is not None and abs(subtotal) > MAX_VALUE:
+            raise CostingValidationError("成本合计超出允许范围。", "items")
+        net = subtotal
+        if net is not None and result.get("scrap_credit") is not None:
+            net -= read_amount(result, "scrap_credit")
+        amount = decimal_text(subtotal) if subtotal is not None else None
+        result["calculated_cost"] = amount
+        if "items" in result:
+            result.update(known_subtotal=amount, effective_cost=amount,
+                          issues=[NEGATIVE_NET_ISSUE] if net is not None and net < 0 else [])
+        set_amount(result, "net_cost", net)
+    result = with_pricing(result)
+    result["status"] = "ready" if result["minimum_tax_price"] is not None else "draft"
     return result
 
 
@@ -301,43 +301,24 @@ def calculate_cost(data: Mapping[str, object], *, previous: dict | None = None,
         # Only the transaction that owns the catalogue may attach exact unit prices.
         result["items"] = items
         resolve_sources(result)
-    subtotal = Fraction()
     for row, values in row_inputs:
         row_issues: list[str] = []
         line_total = _total(row, values, row_issues)
-        if line_total is not None:
-            subtotal += line_total
         set_amount(row, "line_total", line_total)
         row["issues"] = row_issues + _review_notes(row)
         if scrap_unresolved(row, result["scrap_credit_override"]):
             row["issues"].append(row["scrap_issue"])
-    issues = [f"第 {index + 1} 项：{issue}" for index, row in enumerate(items) for issue in row["issues"]]
-    if not items:
-        issues.append("请添加成本明细")
-    if abs(subtotal) > MAX_VALUE:
-        raise CostingValidationError("成本合计超出允许范围。", "items")
-    calculated = subtotal if items and all(row["line_total"] is not None for row in items) else None
     if data.get("credit_required") and not purchased_weld_only(items):
         result["credit_required"] = True
-    manual = result["scrap_credit_override"]
-    if manual is None and result.get("credit_required"):
-        issues.append("请填写实际废料抵减额，无抵减时填 0")
-    unresolved = any(scrap_unresolved(row, manual) for row in items)
-    if unresolved or (manual is None and result.get("credit_required")):
+    # Unknown scrap is left blank. It neither supplies a fictitious zero nor
+    # invalidates independent amounts. An explicit credit (including 0) wins.
+    if result["scrap_credit_override"] is None and (result.get("credit_required") or not result["scrap_complete"]):
         result["scrap_complete"] = False
-        if manual is None:
-            credit = None
-    net = calculated - credit if calculated is not None and credit is not None and not unresolved else None
-    if net is not None and net < 0:
-        issues.append(NEGATIVE_NET_ISSUE)
+        credit = None
     result.update(
-        items=items, issues=issues, status="draft" if issues else "ready",
+        items=items,
         theoretical_scrap=decimal_text(theoretical) if theoretical is not None else None,
-        known_subtotal=decimal_text(subtotal),
-        calculated_cost=decimal_text(calculated) if calculated is not None else None,
-        effective_cost=decimal_text(calculated) if calculated is not None else None,
         suggested_tax_price_override=data.get("suggested_tax_price_override"),
     )
     set_amount(result, "scrap_credit", credit)
-    set_amount(result, "net_cost", net)
     return displayed_cost(result)

@@ -12,7 +12,7 @@ import time
 from .cutover_store import check_layout, protected_state, replace_rows
 
 from .transfer_codec import encoded, read_transfer
-from .transfer_repository import CostingTransferRepository
+from .transfer_repository import CostingTransferRepository, has_local_cutover
 from .transfer_service import CostingTransferService, _validated_snapshot, check_category_groups, snapshot_digest
 from .values import CostingConflict
 
@@ -25,6 +25,16 @@ _DATABASE = Path("/app/data/products.sqlite3")
 
 def local_deployment() -> bool:
     return bool(os.environ.get(_ENV))
+
+
+def requires_current_version(connection) -> bool:
+    """Guard in-flight clients during cutover and on every subsequent deployment."""
+    return local_deployment() or has_local_cutover(connection)
+
+
+def requires_current_editor(path: Path) -> bool:
+    with CostingTransferRepository(path) as repo:
+        return requires_current_version(repo.connection)
 
 
 def _require(ok, message="本机成本切换校验失败，已停止。"):

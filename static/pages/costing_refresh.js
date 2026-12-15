@@ -1,6 +1,6 @@
 const dialog = document.querySelector("dialog.cost-refresh");
 const form = document.querySelector("[data-costing-form]");
-const money = value => value == null || value === "" ? "待补充" : value;
+const money = value => value == null || value === "" ? "—" : value;
 const rate = {part: "零件", component: "制造成本", tube: "管件", stamping: "材料"};
 const clean = () => !form || form.dispatchEvent(new Event("costing:before-refresh", {cancelable: true}));
 

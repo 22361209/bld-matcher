@@ -129,6 +129,22 @@ export function applyCostPart(item, part, options) {
   return true;
 }
 
+async function lookupParts(panel, query, signal) {
+  const url = new URL(panel.dataset.partLookupUrl, location.href);
+  url.searchParams.set("q", query);
+  const response = await fetch(url, {headers: {Accept: "application/json"}, signal});
+  const data = await response.json();
+  if (!response.ok || !data.ok || !Array.isArray(data.candidates)) throw new Error("查询失败");
+  return data.candidates;
+}
+
+// A parked choice is an identity, not a current price. Never substitute a same-code purchase.
+export async function currentComponent(panel, source) {
+  const parts = await lookupParts(panel, source.code, AbortSignal.timeout(15000));
+  return parts.find(part => trimmed(part.unit_price) && ["kind", "id", "code", "origin", "supplier_id"]
+    .every(key => part.cost_source?.[key] === source[key]));
+}
+
 function renderOption(part, id, index) {
   const option = document.createElement("button");
   option.type = "button";
@@ -198,14 +214,9 @@ export function attachPartPicker(tbody, panel, capture, onSelect) {
   const lookup = async (request) => {
     if (!current(request)) return;
     show(request, "正在查找零件、管件和自制组件…");
-    const url = new URL(panel.dataset.partLookupUrl, location.href);
-    url.searchParams.set("q", request.query);
     const timeout = setTimeout(() => request.controller.abort(), 15000);
     try {
-      const response = await fetch(url, {headers: {Accept: "application/json"}, signal: request.controller.signal});
-      const data = await response.json();
-      if (!response.ok || !data.ok || !Array.isArray(data.candidates)) throw new Error("查询失败");
-      request.parts = data.candidates;
+      request.parts = await lookupParts(panel, request.query, request.controller.signal);
       show(request, request.parts.length ? "" : "未找到匹配资料，可继续手填。");
     } catch {
       show(request, "资料查询失败，可继续手填。");

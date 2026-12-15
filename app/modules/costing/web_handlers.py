@@ -38,7 +38,8 @@ def _body() -> tuple[dict, dict]:
     if not isinstance(raw, dict):
         raise CostingValidationError("请提交有效的成本单。")
     # A rebuilt first edition can reuse both the old sheet ID and version.
-    if costing_endpoint() == "costing" and local_cutover.local_deployment() and raw.get("editor_schema") != EDITOR_SCHEMA:
+    if (costing_endpoint() == "costing" and raw.get("editor_schema") != EDITOR_SCHEMA
+            and local_cutover.requires_current_editor(service().db_path)):
         raise CostingConflict("成本账本已切换，请保留输入并刷新页面后重新核对。")
     if {"migration", "migration_review", "intake"} & raw.keys():
         raise CostingValidationError("请刷新后按成本明细保存。", "migration")

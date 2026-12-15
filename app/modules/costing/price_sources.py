@@ -15,15 +15,9 @@ from .cost_basis import component_group, manufacturing_fraction
 from .estimate_inputs import restored_stamps
 from .grade_rates import read_grade_rates
 from .material_price_match import MaterialMatches, is_stamping_charge_excluded
-from .pricing_completeness import pricing_blocked
 from .parts_repository import PartsRepository
 from .values import CostingConflict, CostingValidationError, number, set_amount, text
 from .weight_lookup import weight_choices
-
-
-def _require_complete(sheet):
-    if sheet and pricing_blocked(sheet):
-        raise CostingConflict("组件成本依据不完整，请先补齐再引用。")
 
 
 @contextmanager
@@ -53,7 +47,6 @@ class PriceSources:
             original = self.repo.get(reference["id"])
             if not original:
                 raise CostingConflict("复制的原单不存在，请核对来源。")
-            _require_complete(original)
             self._copy = original["id"], original["version"], {r["id"]: r for r in original["items"]}
             self.copied_projections = original["source_info"].get("projections", {})
         key, version, rows = self._copy
@@ -61,8 +54,6 @@ class PriceSources:
         if (key != reference["id"] or version != reference["version"]
                 or not item or item.get("cost_source") != src):
             raise CostingConflict("复制的原单或明细已变化，请重新复制或选择最新来源。")
-        if src["kind"] == "component":
-            _require_complete(self.repo.get(src["id"]))
         return item
 
     @cached_property
@@ -121,7 +112,6 @@ class PriceSources:
                 for row in rows[:20]]
 
     def _component(self, sheet):
-        _require_complete(sheet)
         group = component_group(sheet)
         price = {}
         set_amount(price, "unit_price", manufacturing_fraction(sheet), places=18)
@@ -138,27 +128,35 @@ class PriceSources:
         with _named_rows(self.connection):
             rows = [self._part(part) for part in self.parts.find(query, lookup=True)]
         exact = self.repo.find_code(query.upper())
-        if exact and pricing_blocked(exact):
-            exact = None
         alternative = bool(exact and component_group(exact)) or any(
             row["code"].casefold() == query.casefold() for row in rows
         )
         rows.extend(self._tubes(query, has_exact_alternative=alternative))
         for kind in ("ball", "bushing"):
-            # Pending sheets must not crowd eligible components out of the search window.
-            sheets = []
+            # Unpriced matches are valid estimate annotations. Keep room for
+            # actual manufacturing amounts even when they fall on a later page.
+            priced, unpriced = [], []
             offset = 0
-            while len(sheets) < 20:
+            while len(priced) < 20:
                 page = self.repo.list(q=query, kind=kind, status="", sort="code", limit=20, offset=offset)
-                sheets.extend(sheet for sheet in page if not pricing_blocked(sheet))
+                for sheet in page:
+                    if manufacturing_fraction(sheet) is not None:
+                        priced.append(sheet)
+                    elif len(unpriced) < 20:
+                        unpriced.append(sheet)
                 if len(page) < 20:
                     break
                 offset += len(page)
-            sheets = sheets[:20]
+            sheets = (priced + unpriced)[:20]
             if exact and exact["kind"] == kind and exact not in sheets:
                 sheets.insert(0, exact)
             rows.extend(self._component(sheet) for sheet in sheets)
-        return sorted(rows, key=lambda row: row["code"].casefold() != query.casefold())[:30]
+        # An exact code stays first. Across groups, annotations should not
+        # displace priced bushings from a page full of unpriced balls.
+        return sorted(rows, key=lambda row: (
+            row["code"].casefold() != query.casefold(),
+            row["cost_source"]["kind"] == "component" and not row["unit_price"],
+        ))[:30]
 
     def resolve(self, src, *, component=None):
         code = src["code"]
@@ -234,7 +232,6 @@ def _check_weight_choices(repo, raw_items):
 def validate_sources(repo, sheet, before=None, *, raw_items=None, preview=False):
     _check_weight_choices(repo, raw_items)
     previous = {r["id"]: r for r in before["items"]} if before else {}
-    retained_components = set()
     catalog = None
     if restored := restored_stamps(sheet, before, raw_items):
         catalog = PriceSources(repo)
@@ -284,17 +281,14 @@ def validate_sources(repo, sheet, before=None, *, raw_items=None, preview=False)
         # Restore a parked price only after rechecking the original source.
         if unchanged and not restoring and not check_price and all(
                 prior.get(k) == row.get(k) for k in ("product_code", "supplier")):
-            # Recheck eligibility without repricing the saved snapshot.
-            if src["kind"] == "component" and src["id"] not in retained_components:
-                _require_complete(repo.get(src["id"]))
-                retained_components.add(src["id"])
             if "unit_price_fraction" in prior:
                 row["unit_price_fraction"] = prior["unit_price_fraction"]
             continue
         catalog = catalog or PriceSources(repo)
         # A copied estimate parks the verified original, even after a catalogue rename.
         # Reactivation and fresh selections always resolve the live source.
-        if mode == "estimate" and not before and src["kind"] != "part" and "copy_price_from" in raw:
+        copying = mode == "estimate" and not before and src["kind"] != "part" and "copy_price_from" in raw
+        if copying:
             candidate = catalog.copied_price(raw["copy_price_from"], src)
             if catalog.copied_projections:
                 sheet["source_info"] = {"projections": catalog.copied_projections}
@@ -310,11 +304,19 @@ def validate_sources(repo, sheet, before=None, *, raw_items=None, preview=False)
         else:
             if mode == "estimate" and supplied is None:
                 continue
+            ratio = candidate.get("unit_price_fraction")
+            if (mode == "estimate" and src["kind"] == "component" and not copying
+                    and (price != supplied or not picked or raw["picked_price_fraction"] != ratio)):
+                # A fresh selection can go stale while the user enters an
+                # estimate. Keep the verified identity, never an unverified rate.
+                row["unit_price"] = None
+                row.pop("unit_price_fraction", None)
+                row["source_info"] = {k: v for k, v in row["source_info"].items() if k != "component_price"}
+                continue
             if price is None or supplied != price:
                 if unchanged and selection != "selected":
                     raise CostingValidationError("管件和组件单价只读，请重新选择最新来源或使用暂估。", "unit_price")
                 raise CostingConflict("引用的单价缺失或已变化，请重新选择或使用暂估。")
-            ratio = candidate.get("unit_price_fraction")
             # An explicit null certifies a decimal price. A missing field cannot
             # distinguish that from a fraction rounded to the same 18 places.
             if check_price and not picked:

@@ -127,6 +127,46 @@ class RefreshDependenciesTest(TestCase):
         with self.assertRaisesRegex(CostingValidationError, "制造成本"):
             transfer.preview(snapshot)
 
+    def test_parent_only_projection_can_fill_a_missing_child_rate_and_replay_after_full_refresh(self):
+        with closing(connect(self.path)) as db:
+            upsert_material_item(db, {"model": "8057", "code": "P1", "part": "主板",
+                                      "spec_text": "2×300×1000", "pieces": "1"})
+            db.commit()
+            source, = CostWeightLookup("test", materials=SQLiteMaterialRepository(db)).candidates("P1")
+        source.pop("token")
+        child = self.make("BALL", {"name": "主板", "mode": "weight", "product_code": "P1",
+                                   "category": "球头组件", "weight": source["gross_weight"],
+                                   "weight_source": source, "unit_price": "2", "quantity": "1"},
+                          scrap_credit_override="0")
+        parent = self.make("ARM", reference(self.costs, "BALL", "component"), kind="arm")
+        blank = self.costs.update(child["id"], {"items": [dict(child["items"][0], unit_price=None)]},
+                                  expected_version=1, actor="核算")
+        self.assertIsNone(blank["net_cost"])
+        prices = MaterialPriceService(self.costs)
+        change = prices.request("SPHC", "5")
+        prices.apply(change, prices.preview(change)["digest"], actor="采购")
+
+        for target, filename in ((parent, "detail.sqlite3"), (None, "full.sqlite3")):
+            result = self.confirm(target)
+            self.assertEqual((result["blocked"], result["updated_models"]), ([], 1))
+            current, priced = self.current(child, parent)
+            if target:
+                self.assertEqual(current, blank)
+            else:
+                self.assertEqual(current["net_cost"], "23.55")
+            self.assertEqual((priced["net_cost"], priced["minimum_tax_price"]), ("23.55", "32.39"))
+            proof = priced["items"][0]["source_info"]["component_price"]
+            self.assertEqual(proof["version"], 2)
+            self.assertIn(proof["projection"], priced["source_info"]["projections"])
+            source_snapshot = CostingTransferService(self.path).export_snapshot()
+            receiver = self.path.with_name(filename)
+            connect(receiver).close()
+            transfer = CostingTransferService(receiver)
+            summary = transfer.preview(source_snapshot)
+            self.assertTrue(summary["can_apply"])
+            transfer.apply(source_snapshot, actor="接入", expected_digest=summary["digest"])
+            self.assertEqual(transfer.export_snapshot(), source_snapshot)
+
     def _refresh_three_levels(self, *, count, quantity):
         leaf = self.make("BALL", fee("球座", "7.2"), dict(
             category="球头组件", name="微调", mode="unit", quantity=quantity, unit_price="8.000000000000000001"))
@@ -402,7 +442,8 @@ class RefreshDependenciesTest(TestCase):
             updated = self.current(*sheets)
             actual = {row["items"][0]["product_code"]: row["calculated_cost"] for row in updated}
             self.assertEqual(actual, {"P1": "24.12933", "C440": "32.97"})
-            self.assertEqual([row["net_cost"] for row in updated], [None, None])
+            self.assertEqual({row["items"][0]["product_code"]: row["net_cost"] for row in updated}, actual)
+            self.assertTrue(all(row["scrap_credit"] is None for row in updated))
             self.assertEqual(self.confirm()["updated_rows"], 0)
         self.assertEqual(CostingTransferService(self.path).export_snapshot()["format_version"], 8)
 
@@ -428,7 +469,7 @@ class RefreshDependenciesTest(TestCase):
         self.assertEqual(self.current(sheet)[0], sheet)
         self.assertEqual(self.confirm()["updated_rows"], 1)
         current, = self.current(sheet)
-        self.assertEqual((current["calculated_cost"], current["net_cost"]), ("1", None))
+        self.assertEqual((current["calculated_cost"], current["net_cost"]), ("1", "1"))
         row = current["items"][0]
         self.assertEqual((row["product_code"], row["grade_source"]["product_code"]), ("p1", "P1"))
         self.assertFalse(row.get("weight_source"))

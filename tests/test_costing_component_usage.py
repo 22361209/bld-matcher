@@ -121,9 +121,9 @@ applyCostPart(item, PART, {categoryGroup:choices.itemGroup(item), matchCategory:
         self.assertEqual(draft["items"][1]["category"], "")
         self.assertNotIn("confirm_component_use", draft["items"][1])
         preview = self.post("/costs/preview", draft)["record"]
-        self.assertEqual(preview["status"], "draft")
-        self.assertIsNone(preview["minimum_tax_price"])
-        self.assertIsNone(preview["manufacturing_cost"])
+        self.assertEqual(preview["status"], "ready")
+        self.assertEqual(preview["minimum_tax_price"], "31.63")
+        self.assertEqual(preview["manufacturing_cost"], "15")  # Do not guess the blank category.
         self.post("/costs/new", draft, 422)
         for label, suffix in (("焊接组件", "-W"), ("球头组件", "-B")):
             code = self.code + suffix

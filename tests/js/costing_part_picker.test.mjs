@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {applyCostPart, attachPartPicker, beginPartSearch, changeCostMode} from "../../static/pages/costing_part_picker.js";
+import {applyCostPart, attachPartPicker, beginPartSearch, changeCostMode, currentComponent} from "../../static/pages/costing_part_picker.js";
 import {createLineCategories} from "../../static/pages/costing_line_category.js";
 import {matchPartCategories} from "../../static/pages/costing_part_category.js";
 import {blankCostItem, editableCostPayload} from "../../static/pages/costing_edit.js";
@@ -289,5 +289,32 @@ test("selecting a purchase by name or code never changes a saved category", () =
       assert.equal(row.quantity, "1");
       assert.equal(row.unit_price, "2.3");
     }
+  }
+});
+
+test("resuming a component takes only its current exact manufacturing price or keeps the estimate", async () => {
+  const source = {kind: "component", id: "ball", origin: "origin", code: "A-1", supplier_id: ""};
+  const panel = {dataset: {partLookupUrl: "/costs/references/lookup"}};
+  const candidates = [
+    {cost_source: {...source, kind: "part"}, unit_price: "99"},
+    {cost_source: {...source, id: "other"}, unit_price: "30"},
+    {cost_source: {...source, origin: "other"}, unit_price: "30"},
+    {cost_source: source, unit_price: "0.333333333333333333", unit_price_fraction: "1/3"},
+  ];
+  const {fetch, location} = globalThis;
+  globalThis.location = {href: "https://example.invalid/"};
+  globalThis.fetch = async url => {
+    assert.equal(url.searchParams.get("q"), "A-1");
+    return {ok: true, json: async () => ({ok: true, candidates})};
+  };
+  try {
+    assert.equal((await currentComponent(panel, source)).unit_price_fraction, "1/3");
+    candidates[3].unit_price = "";
+    assert.equal(await currentComponent(panel, source), undefined);
+    candidates[3].unit_price = "0";
+    assert.equal((await currentComponent(panel, source)).unit_price, "0");
+  } finally {
+    globalThis.fetch = fetch;
+    globalThis.location = location;
   }
 });

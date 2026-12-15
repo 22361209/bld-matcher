@@ -13,7 +13,6 @@ import re
 from .component_usage import component_origin
 from .ledger_history import detail_snapshot, replay_snapshot
 from .intake import adopt, check_revision, fingerprint, original_input, verify_batch
-from .pricing_completeness import pricing_blocked
 from .cost_basis import component_group, manufacturing_cost
 from .component_prices import check_component_prices
 from .stamping_identity import stamping_price_issue
@@ -248,7 +247,7 @@ def _validated_snapshot(snapshot: object, *, allow_empty: bool = False, detach: 
             raise CostingValidationError("成本修订与其记录快照不一致。")
         if "intake" in after and after["version"] == 1:
             migrated.append(fingerprint(original_input(after)))
-        if component_group(after) and not pricing_blocked(after):
+        if component_group(after):
             identities.add((record_id, after["code"], component_origin(after["kind"], record_id)))
         if after["source"] in {"normalized", "migrated"} and after["version"] == 1:
             baseline[record_id] = dependencies(after)
@@ -313,7 +312,7 @@ class CostingTransferService:
     @staticmethod
     def summary(snapshot: dict, already: bool = False) -> dict:
         totals = [dict(code=row["code"], net_cost=row["net_cost"], manufacturing_cost=manufacturing_cost(row),
-                       minimum_tax_price=displayed_cost(row)["minimum_tax_price"]) for row in snapshot["records"]]
+                       minimum_tax_price=row["minimum_tax_price"]) for row in map(displayed_cost, snapshot["records"])]
         return {"digest": snapshot["digest"], "records": len(snapshot["records"]),
                 "incomplete_count": sum(row["minimum_tax_price"] is None for row in totals),
                 "revisions": len(snapshot["revisions"]), "items": sum(len(row["items"]) for row in snapshot["records"]),

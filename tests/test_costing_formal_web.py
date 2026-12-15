@@ -422,7 +422,7 @@ class CostingFormalWebTest(WebAppTestBase):
             self.assertIsNone(incomplete["minimum_tax_price"])
             self.assertEqual(incomplete["suggested_tax_price"], "150")
 
-    def test_incomplete_sheets_keep_manual_price_without_minimum_in_editor_and_list(self):
+    def test_calculated_rows_and_manual_price_in_editor_and_list(self):
         freight = {"category": "成品运费", "name": "运费", "amount": "5"}
         body = {"category": "焊接组件", "name": "主板", "amount": "95"}
         headers = {"Accept": "application/json"}
@@ -438,27 +438,27 @@ class CostingFormalWebTest(WebAppTestBase):
                 listing = f"/costs?q={code}"
                 listed, = self.client.get(listing, headers=headers).get_json()["result"]["records"]
                 public, = viewer.get(listing + "&stage=finished&freight=1", headers=headers).get_json()["result"]["records"]
-                self.assertEqual((public["minimum_tax_price"], public["suggested_tax_price"]), (None, "150"))
+                price = ("6.88", "130.63", "6.88")[index]
+                self.assertEqual((public["minimum_tax_price"], public["suggested_tax_price"]), (price, "150"))
                 for record in (preview, saved, opened, listed):
                     values = (record["status"], record["minimum_tax_price"], record["suggested_tax_price"])
                     if items == [freight]:
-                        check_sample(self, "仅运费5缺本体不出最低价", *values)
+                        check_sample(self, "仅运费5按已录金额出最低价", *values)
                     else:
-                        self.assertEqual(values, ("draft", None, "150"))
+                        self.assertEqual(values, ("ready", price, "150"))
                 editor = self.client.get(detail_url).get_data(as_text=True)
-                self.assertIn('data-costing-total="minimum_tax_price">—</strong>', editor)
+                self.assertIn(f'data-costing-total="minimum_tax_price">{price}00</strong>', editor)
                 html = self.client.get(listing).get_data(as_text=True)
-                self.assertIn('data-col="minimum_price" class="costing-number">—</td>', html)
+                self.assertIn(f'data-col="minimum_price" class="costing-number">{price}00</td>', html)
                 self.assertIn('data-col="suggested_price" class="costing-number">150.0000</td>', html)
 
-    def test_freight_alone_does_not_produce_an_automatic_suggested_price(self):
+    def test_freight_alone_produces_an_automatic_suggested_price(self):
         inputs = self.payload(items=[{"category": "成品运费", "name": "运费", "amount": "5"}])
         saved = self.post("/costs/new", inputs).get_json()["record"]
-        self.assertIsNone(saved["minimum_tax_price"])
-        self.assertIsNone(saved["suggested_tax_price"])
+        self.assertEqual((saved["minimum_tax_price"], saved["suggested_tax_price"]), ("6.88", "6.88"))
         html = self.client.get(f"/costs?q={self.code}").get_data(as_text=True)
-        self.assertIn('data-col="minimum_price" class="costing-number">—</td>', html)
-        self.assertIn('data-col="suggested_price" class="costing-number">—</td>', html)
+        self.assertIn('data-col="minimum_price" class="costing-number">6.8800</td>', html)
+        self.assertIn('data-col="suggested_price" class="costing-number">6.8800</td>', html)
 
     def test_real_csrf_and_server_actor_price_and_conflict(self):
         token = self.csrf()

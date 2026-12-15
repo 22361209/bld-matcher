@@ -6,7 +6,6 @@ import hashlib
 from .component_usage import component_origin
 from .cost_basis import component_group, manufacturing_fraction
 from .domain import calculate_cost, source_snapshot
-from .pricing_completeness import pricing_blocked
 from .transfer_codec import encoded
 from .values import CostingValidationError, read_amount
 
@@ -30,6 +29,11 @@ def refresh_basis(saved: dict, projected: dict, *, writing_child: bool, projecti
                 price["component_price"] = new["source_info"]["component_price"]
             changes[old["id"]] = price
     proof = {"version": saved["version"]}
+    # A parent-only refresh must be reproducible from the unchanged child and
+    # the very same delta that the ledger will export. Check before saving it.
+    replay = _projected_child(saved, changes, []) if changes else saved
+    if manufacturing_fraction(replay) != manufacturing_fraction(projected):
+        raise CostingValidationError("子单调价依据无法复算制造成本，请先更新子单。")
     if changes:
         token = projection_id(changes)
         projections[token] = changes
@@ -81,7 +85,12 @@ def _projected_child(child: dict, changes: dict, pending: list) -> dict:
     # prices have always used its manufacturing lines only.
     inputs = {**child, "items": rows}
     inputs.pop("approved_cost", None)
-    return calculate_cost(inputs)
+    result = calculate_cost(inputs, preview=True)
+    # Unrelated rows may be incomplete. Every row claimed as repriced must
+    # produce an amount, just as at the time of the refresh.
+    if any(row["id"] in changes and row["line_total"] is None for row in result["items"]):
+        raise CostingValidationError("子单的调价明细缺少单价、用量或重量。")
+    return result
 
 
 def component_lines(record):
@@ -112,9 +121,10 @@ def check_component_prices(parent: dict, history: dict, identities: set) -> set[
         if normalized and line["mode"] != "unit":
             raise CostingValidationError(f"型号 {parent['code']} 的首次整理记录须按件引用同批子单。")
         if not normalized and line["mode"] == "estimate" and line.get("unit_price") is None:
-            # The binding needs a child but cannot prove a particular revision.
-            if pricing_blocked(history[key][-1]["after"]):
-                raise CostingValidationError("成本依据不完整，不能作为暂估的组件来源。")
+            # The identity is a note. No price was taken, and a future revision
+            # of this child cannot invalidate the historical estimate.
+            if proof is not None:
+                raise CostingValidationError("未取单价的组件暂估不能携带取价依据。")
             referenced.add((key, None))
             continue
         if (not isinstance(proof, dict) or set(proof) - {"version", "projection"}
@@ -129,8 +139,6 @@ def check_component_prices(parent: dict, history: dict, identities: set) -> set[
         ref = (key, source["code"], source["origin"], proof["version"], token)
         if ref not in checked:
             child = history[key][proof["version"] - 1]["after"]
-            if pricing_blocked(child):
-                raise CostingValidationError("不能引用计价依据不完整的组件版本。")
             if (not component_group(child) or child["code"] != source["code"]
                     or component_origin(child["kind"], key) != source["origin"]):
                 raise CostingValidationError(f"型号 {parent['code']} 记录的子单取价版本与来源不符。")

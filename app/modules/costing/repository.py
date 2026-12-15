@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .category_repository import CategoryRepository
-from .domain import CostingConflict, has_body
+from .domain import CostingConflict
 from .transfer_codec import check_revision_size
 from .line_categories import CategoryCatalog
 from .schema import COSTING_TABLES, install_current_schema
@@ -19,7 +19,7 @@ OLD_LEDGER_NOTICE = "旧成本账本不能直接使用，请先核对备份并�
 LIST_ORDER = {"updated": "updated_at DESC, code ASC", "code": "code ASC", "code_desc": "code DESC"}
 SUMMARY_COLUMNS = ("id", "code", "kind", "name", "brand", "models", "status")
 # Check the retired field even for price-only reads. displayed_cost strips its null placeholder.
-SUMMARY_FIELDS = ("calculated_cost", "approved_cost", "scrap_credit", "net_cost", "net_cost_fraction", "suggested_tax_price_override",
+SUMMARY_FIELDS = ("calculated_cost", "approved_cost", "scrap_credit", "scrap_credit_fraction", "net_cost", "net_cost_fraction", "suggested_tax_price_override",
                   "scrap_mode", "scrap_complete", "scrap_credit_override", "theoretical_scrap")
 
 
@@ -149,12 +149,13 @@ class SQLiteCostingRepository:
         expressions = [*SUMMARY_COLUMNS, *(f"json_extract(payload_json, '$.{field}')" for field in SUMMARY_FIELDS)]
         expressions.append("json_type(payload_json, '$.migration') IS NOT NULL "
                            "OR json_type(payload_json, '$.migration_review') IS NOT NULL")
-        expressions.append("json_extract(payload_json, '$.minimum_tax_price') IS NULL "
-                           "AND json_extract(payload_json, '$.suggested_tax_price') IS NULL")
-        # Project only the two inputs to has_body, including the stable group of renamed categories.
-        expressions.append("""(SELECT json_group_array(json_object(
-            'category', COALESCE(json_extract(value, '$.category_group'), json_extract(value, '$.category')),
-            'mode', json_extract(value, '$.mode'))) FROM json_each(payload_json, '$.items'))""")
+        # Prior revisions stored a null net for partially calculated sheets.
+        # Project just the exact amounts needed for those records, never source snapshots.
+        expressions.append("""CASE WHEN json_extract(payload_json, '$.net_cost') IS NULL THEN
+            (SELECT json_group_array(json_object(
+                'line_total', json_extract(value, '$.line_total'),
+                'line_total_fraction', json_extract(value, '$.line_total_fraction')))
+             FROM json_each(payload_json, '$.items')) END""")
         rows = self.connection.execute(
             "SELECT " + ", ".join(expressions) + " FROM costing_records" + clause + " ORDER BY " + LIST_ORDER[sort],
             parameters,
@@ -162,11 +163,11 @@ class SQLiteCostingRepository:
         fields = (*SUMMARY_COLUMNS, *SUMMARY_FIELDS)
         result = []
         for row in rows:
-            if row[-3]:
-                raise CostingConflict(OLD_LEDGER_NOTICE)
-            summary = dict(zip(fields, row[:-3], strict=True), _has_body=has_body(json.loads(row[-1])))
             if row[-2]:
-                summary["_incomplete"] = True
+                raise CostingConflict(OLD_LEDGER_NOTICE)
+            summary: dict = dict(zip(fields, row[:-2], strict=True))
+            if row[-1] is not None:
+                summary["_amounts"] = json.loads(row[-1])
             result.append(summary)
         return result
 

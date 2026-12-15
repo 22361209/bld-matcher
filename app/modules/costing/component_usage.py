@@ -16,7 +16,7 @@ def special_use(row: dict) -> dict | None:
         return None
     group = group_of(row)
     if not group:
-        # Only previews can have an incomplete category. They cannot be priced or saved.
+        # Never infer a manufacturing group for an unclassified line.
         return None
     for kind, expected in COMPONENTS.items():
         if component_origin(kind, source["id"]) == source["origin"]:

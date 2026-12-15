@@ -71,3 +71,4 @@ ADR 用于记录难以撤销或会影响多个领域的决定。新增框架、�
 - [ADR 0070 迁入成本单按实际输入确认](0070-costing-review-confirmation.md)
 - [ADR 0071 成本接入后按普通明细计价](0071-costing-normal-entry.md)
 - [ADR 0072 本机成本账本一次性切换](0072-local-cost-cutover.md)
+- [ADR 0073 按已录金额计算成本](0073-costing-recorded-amounts.md)

@@ -34,10 +34,10 @@ class MigrationFixture:
         self.freight = dict(id=uuid4().hex, category="成品运费", name="送货", mode="freight", weight="2", unit_price="2.5")
         self.fixed = [dict(self.body, material_attribute="自制", product_code="ABC", review_note=""), self.freight]
 
-    def install(self, *, clean=False, actual=None, auxiliary=None, check_weight=False, needs_credit=True):
+    def install(self, *, clean=False, actual=None, auxiliary=None, check_weight=False, needs_credit=True, price=None):
         body = dict(self.body, material_attribute="外购", name="外购焊接总成")
         if not clean:
-            body.update(category="", unit_price=None, review_note="金额来源不明")
+            body.update(category="", unit_price=price, review_note="金额来源不明")
         if check_weight:
             body.update(material_attribute="自制", mode="weight", weight="1", product_code="ABC")
         sheet = calculate_cost(dict(code="M-TEST", kind="arm", items=[body, self.freight],
@@ -97,7 +97,8 @@ class IntakeWebTest(MigrationFixture, WebAppTestBase):
         saved = post(1, remark="普通保存", items=[self.freight, dict(self.body, category="", unit_price=None),
                                              dict(name="新增", category="球头组件", amount="1")])
         record = saved.get_json()["record"]
-        self.assertEqual(record["status"], "draft")
+        self.assertEqual((record["status"], record["net_cost"]), ("ready", "6"))
+        self.assertIsNone(record["items"][1]["line_total"])
         self.assertEqual(record["items"][1]["review_note"], "金额来源不明")
         self.assertEqual(len(record["items"]), 3)
         self.assertEqual(post(1, items=self.fixed).status_code, 409)
@@ -118,26 +119,26 @@ class IntakeTest(MigrationFixture, TestCase):
     def save(self, version=1, **data):
         return self.costs.update(self.key, data, expected_version=version, actor="qa")
 
-    def test_complete_from_inputs_no_hold_or_blanket_release(self):
+    def test_available_inputs_price_without_credit_or_approval(self):
         old = self.install()
         self.assertNotIn("migration", old)
         self.assertNotIn("intake", old)
         self.assertIsNone(old["scrap_credit"])
         self.assertIsNone(manufacturing_cost(old))
         draft = self.save(items=self.fixed)
-        for item in (old, draft):
-            self.assertIsNone(item["minimum_tax_price"])
-            self.assertIsNone(item["suggested_tax_price"])
-        self.assertIsNone(manufacturing_cost(draft))
+        self.assertEqual((old["minimum_tax_price"], old["suggested_tax_price"]), ("6.88", "150"))
+        self.assertIsNone(old["items"][0]["unit_price"])
+        self.assertIsNone(old["items"][0]["line_total"])
+        self.assertEqual(manufacturing_cost(draft), "95")
         copy, _ = self.costs.copy_draft(self.key, self.costs.category_catalog())
         self.assertTrue(copy["credit_required"])
-        self.assertIsNone(copy["minimum_tax_price"])
+        self.assertEqual(copy["minimum_tax_price"], "137.5")
         ready = self.save(2, scrap_credit_override="0")
-        check_sample(self, "接入缺项保留输入且普通保存补齐后按明细出价",
+        check_sample(self, "接入保留空值并按可计算行出价",
                      draft["minimum_tax_price"], draft["suggested_tax_price"], draft["suggested_tax_price_override"],
                      ready["net_cost"], ready["minimum_tax_price"], ready["suggested_tax_price"])
         self.assertEqual(self.costs.get(self.key), ready)
-        self.assertIsNone(self.save(3, scrap_credit_override="")["net_cost"])
+        self.assertEqual(self.save(3, scrap_credit_override="")["net_cost"], "100")
         self.assertTrue(self.transfer.preview(self.transfer.export_snapshot())["already_imported"])
 
     def test_replacing_unresolved_welding_with_purchased_unit_needs_no_deduction(self):
@@ -167,13 +168,13 @@ class IntakeTest(MigrationFixture, TestCase):
         self.assertEqual((updated["net_cost"], manufacturing_cost(updated)), ("190", "190"))
         self.assertTrue(self.transfer.preview(self.transfer.export_snapshot())["already_imported"])
 
-    def test_two_identifiers_and_missing_weight_cannot_be_silently_waived(self):
+    def test_notes_do_not_override_manual_credit_or_create_a_weight_source(self):
         first = self.install(clean=True, actual="2", auxiliary=["A", "B"], check_weight=True)
         self.assertIn("A / B", first["items"][0]["review_note"])
         for row in (first, self.save(items=[dict(first["items"][0], review_note="")])):
-            self.assertIsNone(row["net_cost"])
-            self.assertIsNone(manufacturing_cost(row))
-            self.assertIsNone(row["minimum_tax_price"])
+            expected = ("98", "93", "134.75") if len(row["items"]) == 2 else ("93", "93", "127.88")
+            self.assertEqual((row["net_cost"], manufacturing_cost(row), row["minimum_tax_price"]), expected)
+            self.assertIsNone(row["items"][0]["weight_source"])
             self.assertTrue(row["items"][0]["scrap_issue"])
 
         with self.assertRaises(CostingValidationError):
@@ -277,7 +278,7 @@ class IntakeTest(MigrationFixture, TestCase):
     def test_same_id_cannot_reappear_as_an_ordinary_first_revision_in_an_empty_workspace(self):
         self.install()
         package = self.transfer.export_snapshot()
-        self.assertEqual(self.transfer.preview(package)["incomplete_count"], 1)
+        self.assertEqual(self.transfer.preview(package)["incomplete_count"], 0)
         other = self.path.with_name("empty.sqlite3")
         connect(other).close()
         first = package["revisions"][0]

@@ -234,7 +234,7 @@ class _Plan:
         payload = json.dumps([self.record_id, sorted(self.targets), self.checked, self.resolved, result],
                              sort_keys=True, ensure_ascii=False)
         # Even an identical update plan must be previewed on the replacement ledger.
-        if local_cutover.local_deployment():
+        if local_cutover.requires_current_version(self.sources.connection):
             payload = "costing-normal-entry-v1:refresh:" + payload
         return {**result, "token": hashlib.sha256(payload.encode()).hexdigest()}
 

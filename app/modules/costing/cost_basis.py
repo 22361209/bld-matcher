@@ -3,8 +3,7 @@ from fractions import Fraction
 
 from app.modules.exact_money import quantize
 
-from .line_categories import CATEGORY_ROLES, COMPONENTS, group_of
-from .pricing_completeness import pricing_blocked
+from .line_categories import COMPONENTS, role_of
 from .quote_roles import DELIVERY
 from .values import MAX_VALUE, CostingValidationError, decimal_text, read_amount, text
 from .weight_cost import scrap_amounts
@@ -17,6 +16,8 @@ def component_group(sheet: dict) -> str:
 def _manufacturing_credit(sheet: dict, included: list[dict], removed: list[dict]) -> Fraction | None:
     """Use the manufacturing lines only. Never prorate a manual deduction."""
     override = sheet.get("scrap_credit_override")
+    if override is None and sheet.get("credit_required"):
+        return Fraction()  # No deduction was adopted.
     price = sheet.get("scrap_unit_price")
     _, _, _, credit = scrap_amounts(included, "2" if price is None else price, override)
     if override is not None and credit and any(row.get("scrap_expected") and (
@@ -26,30 +27,27 @@ def _manufacturing_credit(sheet: dict, included: list[dict], removed: list[dict]
     return credit
 
 
+def subtotal_of(rows) -> Fraction | None:
+    """Zero is a recorded amount. A row without a result contributes nothing."""
+    amounts = (read_amount(row, "line_total") for row in rows if row.get("line_total") not in (None, ""))
+    first = next(amounts, None)
+    return sum(amounts, first) if first is not None else None
+
+
 def manufacturing_fraction(sheet: dict) -> Fraction | None:
-    """A missing manufacturing line blocks reference."""
-    if pricing_blocked(sheet):
-        return None
-    subtotal = Fraction()
+    """Only explicitly classified manufacturing amounts travel to the parent."""
     included, removed = [], []
     for row in sheet["items"]:
-        role = CATEGORY_ROLES.get(group_of(row))
-        if not role:
-            return None
-        if role in DELIVERY:
-            removed.append(row)
-            continue
-        if row.get("line_total") in (None, ""):
-            return None
-        included.append(row)
-        subtotal += read_amount(row, "line_total")
+        role = role_of(row)
+        (included if role and role not in DELIVERY else removed).append(row)
+    subtotal = subtotal_of(included)
+    if subtotal is None:
+        return None
     credit = _manufacturing_credit(sheet, included, removed)
-    if not included or credit is None or credit < 0:
+    if credit is None or credit < 0:
         return None
     amount = subtotal - credit
-    if not 0 <= amount <= MAX_VALUE:
-        return None
-    return amount
+    return amount if 0 <= amount <= MAX_VALUE else None
 
 
 def manufacturing_cost(sheet: dict) -> str | None:

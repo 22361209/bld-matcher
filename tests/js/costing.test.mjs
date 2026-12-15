@@ -123,8 +123,8 @@ test("display distinguishes unknown values, actual zero and negative adjustments
   assert.equal(costAmountLabel("-0.0049"), "-0.0049");
   assert.equal(costAmountLabel("-5.00505"), "-5.0051");
   assert.equal(costAmountLabel("999999999999.9949499999999999"), "999,999,999,999.9949");
-  assert.equal(costAmountLabel(null), "待补充");
-  assert.equal(costAmountLabel(""), "待补充");
+  assert.equal(costAmountLabel(null), "—");
+  assert.equal(costAmountLabel(""), "—");
   assert.equal(costAmountLabel("0"), "0.0000");
   assert.equal(costAmountLabel("-0.4"), "-0.4000");
   assert.equal(costAmountLabel("19.783652"), "19.7837");

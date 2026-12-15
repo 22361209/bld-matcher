@@ -58,7 +58,7 @@
             <td data-col="net" class="costing-number">{{ cost.net_cost|cost_money }}</td>{% endif %}
             <td data-col="minimum_price" class="costing-number">{{ cost.minimum_tax_price|cost_money }}</td>
             <td data-col="suggested_price" class="costing-number">{{ cost.suggested_tax_price|cost_money }}</td>
-            {% if full_list %}<td data-col="status">{{ '资料完整' if cost.status == 'ready' else '待补充 / 核对' }}</td>{% endif %}
+            {% if full_list %}<td data-col="status">{{ '已计价' if cost.status == 'ready' else '—' }}</td>{% endif %}
             {% if details %}<td data-col="actions"><div class="costing-row-actions"><a href="{{ url_for(costing_endpoint ~ '.edit', record_id=cost.id) }}">{{ '查看 / 修改' if can('manage_costs') else '查看' }}</a>{% if can('manage_costs') %}<a href="{{ url_for(costing_endpoint ~ '.new', copy=cost.id) }}">复制新建</a>{% endif %}</div></td>{% endif %}
           </tr>
         {% else %}<tr><td colspan="{{ columns|length + (1 if details else 0) }}"><div class="empty-state">没有找到成本记录。{% if can('manage_costs') %}可以新建型号，或导入现有成本表。{% endif %}</div></td></tr>{% endfor %}</tbody>

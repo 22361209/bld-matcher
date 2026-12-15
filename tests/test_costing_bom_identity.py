@@ -74,8 +74,9 @@ class CostingBomIdentityTest(_EditorCase):
         self.assertEqual(row["grade_source"]["source_id"], "bom/" + self.material)
         self.assertFalse(row.get("weight_source"))
         self.assertEqual(child["calculated_cost"], "20.492")
-        self.assertIsNone(child["net_cost"])
-        self.assertFalse(self.service.lookup_prices(self.code))
+        self.assertEqual((child["scrap_credit"], child["net_cost"]), (None, "20.492"))
+        candidate, = self.service.lookup_prices(self.code)
+        self.assertEqual(candidate["unit_price"], "20.492")
         blocked = self.delete(self.material)
         self.assertIn("成本单仍在引用", blocked)
         self.assertNotIn("20.492", blocked)
@@ -90,9 +91,9 @@ class CostingBomIdentityTest(_EditorCase):
         url = "/costs/" + parked["id"]
         restored = self.save(url, self.editor(url, _LOOKUP + _RESTORE))
         self.assertEqual(restored["calculated_cost"], "20.492")
-        self.assertIsNone(restored["net_cost"])
+        self.assertEqual((restored["scrap_credit"], restored["net_cost"]), (None, "20.492"))
         self.assertEqual(restored["items"][0]["grade_source"], row["grade_source"])
-        # The rate binding protects the BOM. Only a real material weight unlocks its manufacturing price.
+        # A material weight additionally supplies the scrap calculation.
         option = self.lookup()
         plate_row = plate(self.material, "5.123", weight=option["gross_weight"], weight_choice=option["token"])
         complete = self.post("/costs/new", {"code": self.code + "-COMPLETE", "kind": "bushing",

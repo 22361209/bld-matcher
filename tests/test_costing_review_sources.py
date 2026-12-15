@@ -1,4 +1,4 @@
-"""A missing actual credit is not a component price, even with plausible old amounts."""
+"""Component prices use recorded amounts. Estimates carry only a source annotation."""
 from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -12,6 +12,7 @@ from app.modules.costing.material_prices import MaterialPriceService
 from app.modules.costing.parts_service import PartsService
 from app.modules.costing.repository import SQLiteCostingUnitOfWork
 from app.modules.costing.service import CostingService
+from app.modules.costing.transfer_service import CostingTransferService
 from app.modules.costing.values import CostingConflict, CostingValidationError
 from app.modules.costing.weight_lookup import CostWeightLookup
 from app.modules.materials.item_store import upsert_material_item
@@ -48,33 +49,63 @@ class IncompleteComponentGuardTest(TestCase):
             work.commit()
         return record
 
-    def test_no_candidate_or_direct_pick_even_when_same_code_purchase_is_available(self):
+    def test_component_and_purchase_remain_distinct_without_a_recorded_scrap_credit(self):
         child = self.make("C01")
         selected = self.selected("C01")
         pending = self.mark(child)
-        self.assertIsNone(manufacturing_cost(pending))
-        self.assertEqual(self.costs.lookup_prices("C01"), [])
+        self.assertEqual(manufacturing_cost(pending), "8")
         parts = PartsService(self.path)
         supplier = parts.save_supplier({"name": "甲厂"}, actor="采购")["id"]
         parts.save({"code": "C01", "name": "外购件", "supplier_id": supplier,
                     "price": {"supplier_id": supplier, "unit_price": "8"}}, actor="采购")
-        alternative, = self.costs.lookup_prices("C01")
-        self.assertEqual(alternative["cost_source"]["kind"], "part")
-        for row in (selected, dict(selected, mode="estimate", estimate_mode="unit", amount="7", unit_price=None)):
-            data = {"code": "INVALID", "kind": "arm", "items": [row]}
-            with self.assertRaisesRegex(CostingConflict, "不完整"):
-                self.costs.preview(data)
-            with self.assertRaisesRegex(CostingConflict, "不完整"):
-                self.costs.create(data, actor="核算")
-        self.assertEqual(self.costs.list(q="INVALID")["total"], 0)
-        estimate = self.make("EST", {"mode": "estimate", "amount": "7", "category": "球头组件",
-                                     "product_code": "C01", "name": "手填暂估"})
-        self.assertEqual((estimate["net_cost"], manufacturing_cost(estimate)), ("7", "7"))
+        candidates = {row["cost_source"]["kind"]: row for row in self.costs.lookup_prices("C01")}
+        self.assertEqual(set(candidates), {"component", "part"})
+        self.assertEqual(candidates["component"]["unit_price"], "8")
+        active = self.make("P01", selected, kind="arm")
+        self.assertEqual(active["items"][0]["cost_source"], selected["cost_source"])
+        self.assertEqual(active["net_cost"], "8")
+        with self.assertRaises(CostingConflict):
+            self.make("INVALID", dict(selected, unit_price="0"), kind="arm")
+
+    def test_surface_only_and_partial_component_choose_the_recorded_manufacturing_amount(self):
+        child = self.make("SURF", {"category": "本体表面处理", "name": "电泳", "amount": "5"})
+        self.assertEqual(self.selected("SURF")["unit_price"], "5")
+        self.costs.update(child["id"], {"items": [
+            dict(child["items"][0], review_note="待确认"),
+            {"name": "球座", "category": "球头组件", "amount": ""},
+            {"name": "运费", "category": "成品运费", "amount": "4"},
+        ]}, expected_version=1, actor="核算")
+        active = self.make("P01", self.selected("SURF"), kind="arm")
+        self.assertEqual((active["net_cost"], active["minimum_tax_price"]), ("5", "6.88"))
+        CostingTransferService(self.path).export_snapshot()
 
     def test_pending_records_do_not_hide_eligible_matches_beyond_the_first_page(self):
-        self.mark(*(self.make(f"PART{i:02}") for i in range(20)))
+        for i in range(20):
+            self.make(f"PART{i:02}", {"name": "球座", "category": "球头组件", "amount": ""})
         self.make("PART20")
-        self.assertEqual([row["code"] for row in self.costs.lookup_prices("PART")], ["PART20"])
+        matches = self.costs.lookup_prices("PART")
+        self.assertEqual((matches[0]["code"], matches[0]["unit_price"]), ("PART20", "8"))
+        self.assertTrue(all(row["unit_price"] == "" for row in matches[1:]))
+        for i in range(11):
+            self.make(f"PART-B{i:02}", {"name": "胶套", "category": "衬套组件", "amount": "3"}, kind="bushing")
+        self.assertEqual(sum(1 for row in self.costs.lookup_prices("PART") if row["unit_price"]), 12)
+        unpriced = self.selected("PART00")
+        self.assertEqual(unpriced["unit_price"], "")
+        with self.assertRaises(CostingConflict):
+            self.make("INVALID", unpriced, kind="arm")
+
+    def test_later_child_review_does_not_invalidate_an_archived_unpriced_estimate(self):
+        child = self.make("BALL", {"name": "球座", "category": "球头组件", "amount": ""})
+        parked = dict(self.selected("BALL"), mode="estimate", estimate_mode="unit", amount="20")
+        parent = self.make("ARM", parked, kind="arm")
+        self.assertEqual((parent["net_cost"], parent["minimum_tax_price"]), ("20", "27.5"))
+        self.costs.update(parent["id"], {"items": [{"name": "本体", "category": "焊接组件", "amount": "10"}]},
+                          expected_version=1, actor="核算")
+        self.costs.update(child["id"], {"items": [dict(child["items"][0], amount="5", review_note="待核")]},
+                          expected_version=1, actor="核算")
+        ledger = CostingTransferService(self.path).export_snapshot()
+        original, = [r["after"] for r in ledger["revisions"] if r["record_id"] == parent["id"] and r["version"] == 1]
+        self.assertEqual(original, parent)
 
     def test_pending_weight_evidence_never_binds_material_or_changes_an_active_reference(self):
         with closing(connect(self.path)) as db:
@@ -96,7 +127,7 @@ class IncompleteComponentGuardTest(TestCase):
         result = self.refresh.confirm(self.refresh.preview()["token"], actor="核算")
         self.assertEqual(result["blocked"], [])
         self.assertIn("LIVE", [r["code"] for r in result["details"]])
-        self.assertIsNone(self.costs.get(held["id"])["minimum_tax_price"])
+        self.assertEqual(self.costs.get(held["id"])["minimum_tax_price"], "32.39")
         updated = self.costs.get(current["id"])
         self.assertEqual(updated["items"][0]["unit_price"], "5")
         self.assertNotIn("migration", updated)
@@ -104,33 +135,36 @@ class IncompleteComponentGuardTest(TestCase):
             self.assertEqual(current_stamping_source_ids(work.connection), {source["source_id"]})
             self.assertIsNone(work.repository.get(held["id"])["items"][0]["weight_source"])
 
-    def test_saved_price_and_estimate_copy_cannot_skip_a_child_input_check(self):
+    def test_saved_snapshot_and_estimate_copy_survive_loss_of_current_component_price(self):
         child = self.make("C01")
         selected = self.selected("C01")
         parent = self.make("P01", selected, kind="arm")
         row, = parent["items"]
-        self.mark(child)
-        for changes in ({"remark": "只改备注"}, {"items": [dict(row, quantity="2")]}):
-            with self.assertRaisesRegex(CostingConflict, "不完整"):
-                self.costs.preview(changes, previous=parent)
-            with self.assertRaisesRegex(CostingConflict, "不完整"):
-                self.costs.update(parent["id"], changes, expected_version=1, actor="核算")
+        self.costs.update(child["id"], {"items": [dict(child["items"][0], unit_price=None)]},
+                          expected_version=1, actor="核算")
+        self.assertEqual(self.selected("C01")["unit_price"], "")
+        with self.assertRaises(CostingConflict):
+            self.make("STALE", selected, kind="arm")
         parked = dict(selected, mode="estimate", estimate_mode="unit", amount="7",
                       copy_price_from={"id": parent["id"], "version": 1, "item_id": row["id"]})
-        with self.assertRaisesRegex(CostingConflict, "不完整"):
-            self.make("COPY", parked, kind="arm")
-        self.assertEqual(self.costs.get(parent["id"]), parent)
-        self.assertEqual(len(self.costs.revisions(parent["id"])), 1)
+        self.assertEqual(self.make("COPY", parked, kind="arm")["net_cost"], "7")
+        for changes, expected in (({"remark": "只改备注"}, "8"), ({"items": [dict(row, quantity="2")]}, "16")):
+            self.assertEqual(self.costs.preview(changes, previous=parent)["net_cost"], expected)
+            parent = self.costs.update(parent["id"], changes, expected_version=parent["version"], actor="核算")
+            self.assertEqual(parent["net_cost"], expected)
+        self.assertEqual(len(self.costs.revisions(parent["id"])), 3)
+        CostingTransferService(self.path).export_snapshot()
 
-    def test_a_pending_original_cannot_supply_an_estimate_copy_even_from_an_eligible_child(self):
+    def test_copy_of_a_review_sheet_still_requires_the_exact_original_line(self):
         self.make("C01")
         selected = self.selected("C01")
         original = self.make("P01", selected, kind="arm")
         self.mark(original)
         reference = {"id": original["id"], "version": 1, "item_id": original["items"][0]["id"]}
         parked = dict(selected, mode="estimate", estimate_mode="unit", amount="7", copy_price_from=reference)
-        with self.assertRaisesRegex(CostingConflict, "不完整"):
-            self.make("COPY", parked, kind="arm")
+        self.assertEqual(self.make("COPY", parked, kind="arm")["net_cost"], "7")
+        with self.assertRaises(CostingConflict):
+            self.make("BAD", dict(parked, copy_price_from=dict(reference, item_id="0" * 32)), kind="arm")
         # A fresh estimate on the same eligible source is unaffected.
         parked.pop("copy_price_from")
         self.assertEqual(self.make("NORMAL", parked, kind="arm")["net_cost"], "7")
@@ -145,7 +179,8 @@ class IncompleteComponentGuardTest(TestCase):
         self.costs.update(other["id"], {"items": [dict(other["items"][0], unit_price="5")]},
                           expected_version=1, actor="核算")
         stale = self.refresh.preview()
-        self.mark(leaf)
+        self.costs.update(leaf["id"], {"items": [dict(leaf["items"][0], unit_price=None)]},
+                          expected_version=1, actor="核算")
         with self.assertRaises(CostingConflict):
             self.refresh.confirm(stale["token"], actor="核算")
         for scope in ({"record_id": parent["id"], "version": 1}, {}):
@@ -159,25 +194,45 @@ class IncompleteComponentGuardTest(TestCase):
         self.assertNotIn("intake", updated)
         self.assertNotIn("migration", updated)
 
-    def test_sync_rejects_pending_revision_even_with_valid_projection_or_parked_binding(self):
+    def test_replay_checks_identity_and_exact_projected_amount_independently_of_review_notes(self):
         child = self.make("C01")
         row = self.selected("C01")
         parent = self.make("ARM", row, kind="arm")
         key = child["id"]
         identities = {(key, child["code"], row["cost_source"]["origin"])}
         history = {key: [{"after": dict(child, credit_required=True)}]}
-        with self.assertRaisesRegex(CostingValidationError, "不完整"):
-            check_component_prices(parent, history, identities)
+        self.assertEqual(check_component_prices(parent, history, identities), {(key, 1)})
         parked = self.make("PARK", dict(row, mode="estimate", estimate_mode="unit", unit_price=None, amount="7"))
-        with self.assertRaisesRegex(CostingValidationError, "不完整"):
-            check_component_prices(parked, history, identities)
+        self.assertEqual(check_component_prices(parked, history, identities), {(key, None)})
+        with self.assertRaisesRegex(CostingValidationError, "历史不符"):
+            check_component_prices(parked, history, set())
         changes = {child["items"][0]["id"]: {"unit_price": "4"}}
         token = projection_id(changes)
         parent.update(version=2, source_info={"projections": {token: changes}})
         proof = parent["items"][0]["source_info"]["component_price"]
         proof["projection"] = token
         history[key].append({"after": dict(child, version=2)})
-        with self.assertRaisesRegex(CostingValidationError, "不完整"):
-            check_component_prices(parent, history, identities)
+        self.assertEqual(check_component_prices(parent, history, identities), {(key, 1)})
         proof["version"] = 2
         self.assertEqual(check_component_prices(parent, history, identities), {(key, 2)})
+        changes[child["items"][0]["id"]]["unit_price"] = "4.000000000000000001"
+        proof["projection"] = projection_id(changes)
+        parent["source_info"]["projections"] = {proof["projection"]: changes}
+        with self.assertRaisesRegex(CostingValidationError, "制造成本不一致"):
+            check_component_prices(parent, history, identities)
+
+    def test_projection_cannot_blank_a_repriced_row_and_rely_on_another_amount(self):
+        child = self.make("C01")
+        parent = self.make("ARM", self.selected("C01"), kind="arm")
+        child = self.costs.update(child["id"], {"items": [
+            child["items"][0], {"name": "球座", "category": "球头组件", "amount": "8"},
+        ]}, expected_version=1, actor="核算")
+        changes = {child["items"][0]["id"]: {"unit_price": ""}}
+        token = projection_id(changes)
+        parent.update(version=2, source_info={"projections": {token: changes}})
+        row, = parent["items"]
+        row["source_info"]["component_price"] = {"version": 2, "projection": token}
+        history = {child["id"]: list(reversed(self.costs.revisions(child["id"])))}
+        identities = {(child["id"], child["code"], row["cost_source"]["origin"])}
+        with self.assertRaisesRegex(CostingValidationError, "调价明细缺少单价"):
+            check_component_prices(parent, history, identities)

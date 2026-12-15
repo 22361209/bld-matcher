@@ -146,7 +146,8 @@ class GradeRefreshTest(TestCase):
         self.assertEqual([item["unit_price"] for item in after["items"]], ["3"] * 14 + ["5.123"] * 3)
         self.assertEqual(after["items"][:14], before["items"][:14])
         self.assertEqual([item["line_total"] for item in after["items"][14:]], ["42.984"] * 3)
-        self.assertEqual((after["calculated_cost"], after["net_cost"]), ("492.952", None))
+        self.assertEqual((after["calculated_cost"], after["scrap_credit"], after["net_cost"]),
+                         ("492.952", None, "492.952"))
         revisions = self.costs.revisions(before["id"])
         self.assertEqual((len(revisions), revisions[0]["actor"]), (2, "核算"))
         self.assertEqual(revisions[0]["before"]["items"], before["items"])
@@ -302,7 +303,7 @@ class GradeRefreshTest(TestCase):
         saved = self.costs.get(record["id"])
         self.assertEqual(saved["items"][0]["line_total"], "42.984")
         self.assertEqual((saved["scrap_credit"], saved["net_cost"], saved["minimum_tax_price"], saved["suggested_tax_price"]),
-                         ("2", None, None, None))
+                         ("2", "40.984", "56.36", "121"))
         self.assertEqual(saved["suggested_tax_price_override"], "121")
         changed = [self.costs.get(sheet["id"]) for sheet in plates]
         self.assertEqual([row["version"] for row in changed], [2, 2])

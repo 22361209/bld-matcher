@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from app.database import connect
 from app.modules.costing.cost_basis import manufacturing_cost
-from app.modules.costing.domain import MISSING_BODY_ISSUE, calculate_cost
+from app.modules.costing.domain import calculate_cost
 from app.modules.costing.grid import EMPTY_FILTER_VALUE
 from app.modules.costing.repository import SQLiteCostingRepository
 from app.modules.costing.transfer_service import CostingTransferService
@@ -25,7 +25,7 @@ class SingleSheetTest(TestCase):
         connect(self.path).close()
         self.costs = CostingService(self.path)
 
-    def test_no_body_or_missing_amount_keeps_manual_suggestion_only(self):
+    def test_each_calculable_line_prices_independently_of_body_and_manual_suggestion(self):
         for i, row in enumerate([line("成品运费", "主板", "5"), line("外包装", "主板", "5"),
                                  line("本体表面处理", "电泳", "5"), dict(line("焊接组件", "调整", "5"), mode="adjustment"),
                                  line("焊接组件", "主板", "")]):
@@ -36,13 +36,13 @@ class SingleSheetTest(TestCase):
             copied, _ = self.costs.copy_draft(saved["id"], self.costs.category_catalog())
             for r in (preview, saved, copied, self.costs.get(saved["id"]),
                       self.costs.list(q=code, summary_only=True)["records"][0]):
-                self.assertEqual((r["status"], r["minimum_tax_price"], r["suggested_tax_price"]), ("draft", None, "150"))
-            if row["amount"]:
-                self.assertEqual(saved["issues"], [MISSING_BODY_ISSUE])
-                self.assertEqual(saved["net_cost"], "5")
-        self.assertEqual(self.costs.list(status="ready")["total"], 0)
-        self.assertEqual(self.costs.list(column_filters={"minimum_price": [EMPTY_FILTER_VALUE]})["total"], 5)
-        self.assertEqual(self.costs.list(column_filters={"minimum_price": ["6.88"]})["total"], 0)
+                expected = ("ready", "6.88", "150") if row["amount"] else ("draft", None, "150")
+                self.assertEqual((r["status"], r["minimum_tax_price"], r["suggested_tax_price"]), expected)
+            self.assertEqual(saved["issues"], [])
+            self.assertEqual(saved["net_cost"], row["amount"] or None)
+        self.assertEqual(self.costs.list(status="ready")["total"], 4)
+        self.assertEqual(self.costs.list(column_filters={"minimum_price": [EMPTY_FILTER_VALUE]})["total"], 1)
+        self.assertEqual(self.costs.list(column_filters={"minimum_price": ["6.88"]})["total"], 4)
         self.assertEqual(len(CostingTransferService(self.path).export_snapshot()["records"]), 5)
 
     def test_price_only_summary_never_loads_full_sheets_or_modifies_revisions(self):

@@ -111,10 +111,7 @@ class CostingService:
                 previous = stored
             record = evaluate(work.repository, data, before=previous, preview=True)
         record.pop("id", None)
-        if any(not row["category"] for row in record["items"]):
-            record["manufacturing_cost"] = None
-        else:
-            editor_manufacturing(record)
+        editor_manufacturing(record)
         return record
 
     def copy_draft(self, record_id: str, catalog: CategoryCatalog) -> tuple[dict, str]:
@@ -165,7 +162,7 @@ class CostingService:
 
     @staticmethod
     def _summaries(repo: CostingRepository, q: str, kind: str, status: str, sort: str) -> list[dict]:
-        # An older ready sheet may now lack a body. Filter the current status before paging.
+        # Filter by the current price projection before paging, including older saved drafts.
         rows = (displayed_cost(row) for row in repo.summaries(q=q, kind=kind, status="", sort=sort))
         return [row for row in rows if not status or row["status"] == status]
 

@@ -50,7 +50,7 @@ class CostingMetadataEditsTest(unittest.TestCase):
         self.assertEqual(saved, self.service.get(before["id"]))
         audit = self.service.revisions(before["id"])[0]
         self.assertEqual(audit["before"], before)
-        self.assertIsNone(before["minimum_tax_price"])
+        self.assertEqual(before["minimum_tax_price"], "8.25")
         self.assertEqual(audit["after"], {
             **before, "remark": "仅更新资料", "version": 2, "updated_by": "编辑员", "updated_at": saved["updated_at"],
             "items": [{**before["items"][0], "name": "新名称", "review_note": "", "supplier": "供方", "issues": []}, second],
@@ -127,7 +127,7 @@ class CostingMetadataEditsTest(unittest.TestCase):
             with self.subTest(clearing=clearing):
                 result = calculate_cost({**before, "items": [clearing, second]}, previous=before)
                 self.assertIsNone(result["items"][0]["line_total"])
-                self.assertIsNone(result["calculated_cost"])
+                self.assertEqual(result["calculated_cost"], "4")
 
     def test_metadata_is_validated_and_stale_updates_are_rejected(self):
         before = self.before
@@ -149,9 +149,10 @@ class CostingMetadataEditsTest(unittest.TestCase):
         first = {**before["items"][0], "name": "补名称", "review_note": ""}
         after = calculate_cost({**before, "items": [first, second]}, previous=before)
         self.assertEqual(after["items"][0]["issues"], ["请填写金额"])
-        self.assertEqual(after["issues"], ["第 1 项：请填写金额", "第 2 项：核对工序"])
-        self.assertEqual(after["status"], "draft")
+        self.assertEqual(after["items"][1]["issues"], ["核对工序"])
+        self.assertEqual((after["status"], after["minimum_tax_price"]), ("ready", "1.38"))
         first.update(name="", review_note="再次核对", amount=None)
         latest = calculate_cost({**after, "items": [first, second]}, previous=after)
         self.assertEqual(latest["items"][0]["issues"], ["请填写金额", "请填写成本项名称", "再次核对"])
-        self.assertCountEqual(latest["issues"], ["第 2 项：核对工序"] + ["第 1 项：" + note for note in latest["items"][0]["issues"]])
+        self.assertEqual(latest["items"][1]["issues"], ["核对工序"])
+        self.assertEqual(latest["net_cost"], "1")

@@ -26,6 +26,15 @@ def read_category_groups(connection: sqlite3.Connection) -> dict[str, str]:
     return dict(connection.execute("SELECT id, group_key FROM costing_line_categories"))
 
 
+def has_local_cutover(connection: sqlite3.Connection) -> bool:
+    """The audit row commits with the replacement and survives ordinary runtime cleanup."""
+    if connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='costing_schema'").fetchone():
+        return False  # The standalone trial database has no audit log or local cutover.
+    return connection.execute(
+        "SELECT 1 FROM audit_logs WHERE target_type='local_cost_cutover' LIMIT 1"
+    ).fetchone() is not None
+
+
 def read_content(connection: sqlite3.Connection) -> dict:
     records = RowBuffer(revisions=False)
     rows = connection.execute(
@@ -113,9 +122,7 @@ class CostingTransferRepository:
 
     def cutover_done(self) -> bool:
         assert self.connection is not None
-        return self.connection.execute(
-            "SELECT 1 FROM audit_logs WHERE target_type='local_cost_cutover' LIMIT 1"
-        ).fetchone() is not None
+        return has_local_cutover(self.connection)
 
     def audit_cutover(self, actor: str, result: dict) -> None:
         assert self.connection is not None

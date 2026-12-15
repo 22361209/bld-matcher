@@ -67,7 +67,6 @@
         <strong>成本明细 <span class="muted-text" data-costing-row-count>{{ record['items']|length }} 行</span></strong>
         <span>抵减后成本 <strong data-costing-total="net_cost">{{ record.net_cost|default(none)|cost_money }}</strong> 元/件</span>
         <span>建议含税单价 <strong data-costing-total="suggested_tax_price">{{ record.suggested_tax_price|default(none)|cost_money }}</strong> 元/件 <small data-costing-compact-price-mode>{{ '手动' if record.suggested_tax_price_override is defined and record.suggested_tax_price_override is not none else '自动' }}</small></span>
-        <button class="linear-button subtle" type="button" data-costing-issue-trigger {% if not record.issues %}hidden{% endif %}>待核对 {{ record.issues|length }} 项</button>
       </div>
       {% if can_edit %}
       <div class="command-actions">
@@ -93,7 +92,7 @@
     <div class="costing-summary-heading"><strong>成本汇总</strong><span class="muted-text">元/件</span></div>
     <div class="costing-summary-grid costing-cost-totals" role="group" aria-label="成本汇总（元/件）">
       <div><span>制造成本</span><strong data-costing-total="manufacturing_cost">{{ record.manufacturing_cost_display|default(none)|cost_money }}</strong><small>已扣废料，不含包装、包装工费和运费</small></div>
-      <div><span>明细汇总成本</span><strong data-costing-total="calculated_cost">—</strong><small data-costing-known></small></div>
+      <div><span>明细汇总成本</span><strong data-costing-total="calculated_cost">—</strong></div>
       <div><span>废料抵减金额</span><strong data-costing-total="scrap_credit">—</strong></div>
       <div><span>废料抵减后成本</span><strong data-costing-total="net_cost">—</strong><small data-costing-completeness></small></div>
     </div>
@@ -120,11 +119,9 @@
       <label>建议含税单价（手动调整）<input name="suggested_tax_price_override" inputmode="decimal" type="number" min="0" step="any" {{ decimal_input(record.suggested_tax_price_override|default(none)) }} placeholder="留空自动采用最低售价" {% if not can_edit %}readonly{% endif %}><small>清空恢复自动。</small></label>
       <div><span>当前建议含税单价</span><strong data-costing-total="suggested_tax_price">{{ record.suggested_tax_price|default(none)|cost_money }}</strong><small data-costing-price-mode></small></div>
     </div>
-    <details class="costing-issues" data-costing-issues hidden><summary data-costing-issue-title>待补充 / 核对</summary><ul data-costing-issue-list></ul></details>
     <div class="form-actions">
       {% if can_edit %}<button class="linear-button primary" type="submit" data-costing-save>保存成本</button>{% endif %}
       <a class="linear-button subtle" data-costing-back href="{{ url_for(costing_endpoint ~ '.index') }}">返回列表</a>
-      {% if can_edit %}<span class="muted-text">缺项可先保存，记录会标为待补充。</span>{% endif %}
     </div>
   </section>
 </form>
