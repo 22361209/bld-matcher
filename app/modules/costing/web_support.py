@@ -12,7 +12,6 @@ from app.security import wants_json_response
 from .domain import COST_KIND_LABELS, MATERIAL_ATTRIBUTES, CostingConflict, CostingNotFound, CostingValidationError
 from .grid import PRICE_LIST_COLUMNS, vehicle_parts
 from .service import CostingService
-from .transfer_service import MAX_TRANSFER_MIB
 from .weight_lookup import CostWeightLookup
 
 
@@ -21,10 +20,6 @@ logger = logging.getLogger(__name__)
 
 def service() -> CostingService:
     return current_app.extensions["costing_service"]
-
-
-def imports():
-    return current_app.extensions["costing_imports"]
 
 
 def weights() -> CostWeightLookup:
@@ -36,7 +31,9 @@ def costing_endpoint() -> str:
 
 
 def template_context() -> dict:
+    rules = request.endpoint in {"costing.rules", "costing_trial.rules"}
     return {"costing_endpoint": costing_endpoint(), "costing_material_attributes": MATERIAL_ATTRIBUTES,
+            "costing_categories": service().category_catalog().aliases if rules else {},
             "costing_price_list_columns": PRICE_LIST_COLUMNS, "costing_kind_labels": COST_KIND_LABELS, "costing_vehicle_parts": vehicle_parts,
             "costing_trial_mode": bool(current_app.config.get("COSTING_TRIAL_MODE"))}
 
@@ -59,8 +56,6 @@ def error_response(message: str, status: int, *, field: str = ""):
             payload["field"] = field
         return jsonify(payload), status
     flash(message, "error")
-    if request.blueprint == "costing_import":
-        return render_template("costing_import.html", preview=None, preview_token=""), status
     if request.blueprint == "costing_transfer" and not current_app.config.get("COSTING_TRIAL_MODE"):
         return render_template("costing_transfer.html", preview=None, preview_token=""), status
     return render_template("costing_list.html", result={"records": [], "total": 0, "page": 1,
@@ -88,7 +83,7 @@ def register_error_handlers(blueprint: Blueprint) -> None:
 
     @blueprint.errorhandler(HTTPException)
     def http_error(error):
-        too_large = f"成本接入包不能超过 {MAX_TRANSFER_MIB} MiB。" if request.blueprint == "costing_transfer" else "文件过大，请使用 12 MB 以内的工作簿。"
+        too_large = "本次上传超过服务器单次请求大小限制。" if request.blueprint == "costing_transfer" else "提交内容过大。"
         messages = {400: "请求格式不正确。", 413: too_large, 404: "页面不存在。"}
         return error_response(messages.get(error.code, "请求无法完成。"), error.code or 500)
 

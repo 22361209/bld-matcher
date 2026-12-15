@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% set active_page = "tubes" if can("manage_tube_items") else "costs" %}
+{% block page_title %}管件成本 · 管件资料{% endblock %}
+{% block page_id %}tubes.costs{% endblock %}
+{% block page_type %}list{% endblock %}
+{% block page_class %}shell wide app-surface{% endblock %}
+{% block page_head %}<link rel="stylesheet" href="{{ url_for('static', filename='pages/tubes.css', v=static_version('pages/tubes.css')) }}">{% endblock %}
+{% block page_content %}
+<section class="data-section">
+  {% if error %}<div class="message error" role="alert">{{ error }}</div>{% endif %}
+  <div class="workspace-command">
+    <form class="search-form" action="{{ url_for('tube_costs.index') }}" method="get">
+      <label><span>编号 / 借用编号 / 类型 / 规格</span><input name="q" value="{{ query }}" placeholder="例如 KE8036 / 普通管" data-search-shortcut aria-keyshortcuts="Shift+f"></label>
+      <button class="linear-button primary" type="submit">搜索</button>
+      {% if query %}<a class="linear-button subtle" href="{{ url_for('tube_costs.index') }}">清除</a>{% endif %}
+    </form>
+    <div class="command-actions">
+      <button class="linear-button subtle" type="button" data-reset-list-for="tube-costs">重置列表</button>
+      {% if can("manage_tube_items") %}<a class="linear-button subtle" href="{{ url_for('tube_items', q=query) }}">管件资料</a>{% endif %}
+      <a class="linear-button subtle" href="{{ url_for('costing.index') }}">成本核算</a>
+    </div>
+  </div>
+  {% if can("manage_costs") %}
+  <details class="tube-cost-batch">
+    <summary>批量调整管材单价</summary>
+    {% include "_tube_cost_batch_form.html" %}
+  </details>
+  {% endif %}
+  {% set columns = [('code','管件编号'), ('name','类型'), ('spec','成品规格'), ('method','计价方式'), ('unit','单件成本（元）'),
+                    ('weight','耗料重量（kg/根）'), ('raw','管材单价（元/kg）'), ('fee','加工费（元/件）'), ('aliases','借用编号')] %}
+  <div class="data-grid" data-resizable-grid data-grid-key="tube-costs">
+    <div class="data-table-scroll" data-grid-scroll>
+      <table class="data-table data-grid-table tube-cost-table" data-column-storage-scope="{{ g.user.id }}">
+        <colgroup>{% for key, title in columns %}<col data-col="{{ key }}">{% endfor %}</colgroup>
+        <thead><tr>{% for key, title in columns %}<th scope="col" data-col="{{ key }}">{{ title }}</th>{% endfor %}</tr></thead>
+        <tbody>
+        {% for row in rows %}
+          <tr>
+            <td data-col="code">{% if can('manage_costs') %}<a href="{{ url_for('tube_costs.edit', item_id=row.id, q=query, page=pagination.page) }}" aria-label="编辑 {{ row.code }} 单件成本">{{ row.code }}</a>{% else %}{{ row.code }}{% endif %}</td>
+            <td data-col="name">{{ row.name }}</td><td data-col="spec">{{ row.spec }}</td>
+            <td data-col="method">{{ row.material_attribute if row.version else '未设置' }}</td>
+            <td data-col="unit"><strong>{{ row.unit_price or ('待核对' if row.version else '—') }}</strong></td>
+            <td data-col="weight">{{ row.weight_kg if row.weight_kg is not none else '—' }}</td>
+            <td data-col="raw">{{ row.raw_price or '—' }}</td><td data-col="fee">{{ row.processing_fee or '—' }}</td>
+            <td data-col="aliases">{{ row.aliases|join('、') or '—' }}</td>
+          </tr>
+        {% else %}
+          <tr><td colspan="{{ columns|length }}">没有找到可核算的管件。</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% set data_grid_label = "管件成本" %}{% set data_grid_total = total %}
+    {% set data_grid_footer_context = "点击编号维护单件成本，借用编号沿用来源管件的价格。" if can("manage_costs") else "借用编号沿用来源管件的价格。" %}
+    {% include "_data_grid_footer.html" %}
+  </div>
+</section>
+{% endblock %}

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 import re
 from uuid import uuid4
@@ -192,7 +193,7 @@ def adjustments_from_request() -> dict[str, InquiryAdjustment]:
     if not raw:
         return {}
     try:
-        payload = json.loads(raw)
-    except json.JSONDecodeError as exc:
+        payload = json.loads(raw, parse_float=Decimal)
+    except (ValueError, InvalidOperation, RecursionError) as exc:
         raise ValueError("本次报价调整数据无效，请重新查询后再试。") from exc
     return parse_adjustments(payload)

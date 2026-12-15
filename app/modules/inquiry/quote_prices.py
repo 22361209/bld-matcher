@@ -6,12 +6,12 @@ import hashlib
 import json
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from app.matcher import compact_text
 
 from .adjustments import InquiryAdjustment
-from .domain import PRICE_LABELS, PriceOptions, export_price
+from .domain import PRICE_LABELS, PriceOptions, decimal_price, export_price
 
 
 class PreviewChanged(ValueError):
@@ -23,9 +23,10 @@ def preview_values(rows: list[dict], *, prices: bool) -> dict[str, list]:
     for row in rows:
         key, _, fragment = row["adjustment_key"].partition(":fragment:")
         # Fragment suggestions are display-only until a user rematches that source row.
+        price = row.get("price_cny") if prices and not fragment else None
         result[key] = [
             "" if fragment else row.get("bld_no", ""),
-            row.get("price_cny") if prices and not fragment else None,
+            price,
             row.get("customer_product_code") or "",
         ]
     return result
@@ -36,8 +37,8 @@ def check_preview(
 ) -> None:
     """Use browser values only as preconditions. The workbook remains the source for the write."""
     try:
-        expected = json.loads(raw)
-    except (ValueError, RecursionError):
+        expected = json.loads(raw, parse_float=Decimal)
+    except (ValueError, InvalidOperation, RecursionError):
         expected = None
     actual = preview_values(rows, prices=prices)
     if not isinstance(expected, dict) or expected.keys() != actual.keys():
@@ -53,7 +54,12 @@ def check_preview(
             elif adjusted.target_bld_no:
                 previous[0] = adjusted.target_bld_no
             if prices and adjusted.tax_price is not None:
-                previous[1] = float(adjusted.tax_price)
+                previous[1] = adjusted.tax_price
+        if previous[1] is not None:
+            previous[1] = decimal_price(previous[1])
+            if previous[1] is None:
+                raise PreviewChanged("询价预览单价无效，请重新查询后核对。")
+        values[1] = decimal_price(values[1])
         if previous != values:
             sheet, row = key.removeprefix("sheet:").split(":row:", 1)
             location = f"粘贴号码第 {int(row) - 1} 行" if pasted else f"第 {sheet} 张工作表第 {row} 行"
@@ -103,7 +109,7 @@ def _conflict_groups(lines: list[_Line], customer: str, options: PriceOptions) -
             continue
         # Bind a choice to the actual rows and prices it was offered for, including "keep all".
         values = [(line.source, line.price, str(line.tax_price)) for rows in prices.values() for line in rows]
-        key = json.dumps([customer, bld_no, code, options.price_mode, options.exchange_rate, values])
+        key = json.dumps([customer, bld_no, code, options.price_mode, str(options.exchange_rate), values])
         conflicts[hashlib.sha256(key.encode()).hexdigest()] = prices
     return conflicts
 

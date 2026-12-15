@@ -3,7 +3,7 @@ import {
   inquiryBldSelectionState,
   inquiryPriceAdjustment,
   validateInquiryPrice,
-} from "./inquiry_result_rules.js?v=20261213-3";
+} from "./inquiry_result_rules.js?v=20261214-1";
 
 export const setupInquiryAdjustments = (root) => {
   const adjustments = new Map();
@@ -202,7 +202,7 @@ export const setupInquiryAdjustments = (root) => {
         const entry = expected[dataset.adjustmentKey];
         if (!entry || dataset.adjustmentKey !== dataset.sourceKey) return;
         entry[0] = dataset.defaultBld || "";
-        entry[1] = dataset.catalogPrice === "" ? null : Number(dataset.catalogPrice);
+        entry[1] = dataset.catalogPrice || null;
       });
       formData.set("preview_rows", JSON.stringify(expected));
     });

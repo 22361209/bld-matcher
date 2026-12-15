@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% set active_page = "tubes" if can("manage_tube_items") else "costs" %}
+{% block page_title %}管材调价 · 管件成本{% endblock %}
+{% block page_id %}tubes.cost_batch{% endblock %}
+{% block page_type %}import-preview{% endblock %}
+{% block page_class %}shell wide app-surface{% endblock %}
+{% block page_head %}<link rel="stylesheet" href="{{ url_for('static', filename='pages/tubes.css', v=static_version('pages/tubes.css')) }}">{% endblock %}
+{% block page_content %}
+<section class="data-section">
+  <div class="workspace-command">
+    <strong>管材调价{% if plan %} · {{ plan.rows|length }} 个管件{% endif %}</strong>
+    <div class="command-actions">
+      <a class="linear-button subtle" href="{{ url_for('tube_costs.index', q=query) }}">返回管件成本</a>
+      {% if plan and plan.rows %}
+      <form method="post" action="{{ url_for('tube_costs.apply', q=query) }}">
+        {{ csrf_field() }}
+        <input name="digest" type="hidden" value="{{ plan.digest }}"><input name="raw_price" type="hidden" value="{{ plan.raw_price }}">
+        <button class="linear-button primary" type="submit" data-confirm="确认将以下 {{ plan.rows|length }} 个管件的管材单价调整为 {{ plan.raw_price }} 元/kg？可在管件成本中逐件改回原单价。">确认应用调价</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+  <div class="tube-cost-batch">
+    {% if error %}<p class="message error" role="alert">{{ error }}</p>{% endif %}
+    {% if plan and plan.rows %}
+    <p>将{% if query %}搜索「{{ query }}」匹配的全部页{% else %}下列启用管件{% endif %}中的毛坯管材单价调整为 <strong>{{ plan.raw_price }} 元/kg</strong>。委外加工费、外购成品价和已保存的成本单保持不变。</p>
+    {% else %}{% include "_tube_cost_batch_form.html" %}{% endif %}
+  </div>
+  {% if plan and plan.rows %}
+  <div class="data-table-scroll"><table class="data-table tube-cost-table">
+    <thead><tr><th scope="col">管件编号</th><th scope="col">成品规格</th><th scope="col">耗料重量（kg/根）</th>
+      <th scope="col">管材单价（元/kg）</th><th scope="col">加工费（元/件）</th><th scope="col">单件成本（元）</th><th scope="col">借用编号</th></tr></thead>
+    <tbody>{% for row in plan.rows %}<tr>
+      <td>{{ row.code }}</td><td>{{ row.spec }}</td><td>{{ row.weight_kg }}</td>
+      <td>{{ row.old_raw_price }} → {{ row.raw_price }}</td><td>{{ row.processing_fee }}</td>
+      <td>{{ row.old_unit_price }} → <strong>{{ row.unit_price }}</strong></td><td>{{ row.aliases|join('、') or '—' }}</td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+  {% elif plan %}<p class="tube-cost-batch">当前范围内没有需要调价的委外管件。</p>{% endif %}
+</section>
+{% endblock %}

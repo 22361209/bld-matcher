@@ -1,11 +1,9 @@
-"""Match current costing rows to the active stamping material master without guessing a steel grade."""
+"""Use confirmed stamping identities or a single code on an explicitly marked stamping."""
 from __future__ import annotations
 
-from collections import Counter, defaultdict
-import re
-import unicodedata
+from collections import defaultdict
 
-from .pair_codes import mirror_part_code
+from .line_categories import role_of
 
 
 def _key(value):
@@ -13,83 +11,50 @@ def _key(value):
     return str(value or "").strip().casefold()
 
 
-def _label(value):
-    return _key(unicodedata.normalize("NFKC", str(value or "")))
-
-
-def _model_keys(code):
-    code = _key(code)
-    match = re.fullmatch(r"[a-z]+([0-9]{4})[lr]?[abc](?:[0-9-]+)?", code)
-    return [code, match[1]] if match else [code]
-
-
-def _is_other_charge(row):
-    category, name = _label(row["category"]), _label(row["name"])
-    if category in {"管件", "焊接管", "表面处理", "表明处理", "包装", "外包装", "内包装", "运费", "运输",
-                    "衬套", "胶套", "大衬套", "小衬套"}:
-        return True
-    return name.endswith(("管", "管件", "衬套", "胶套", "球头总成")) or any(
-        word in name for word in ("电泳", "电镀", "运费", "运输", "工费", "加工费", "废料", "纸箱", "包装")
-    )
+def is_stamping_charge_excluded(row: dict) -> bool:
+    """Only manufacturing categories with weight pricing can use stamping rates."""
+    source = row.get("weight_source") or row.get("grade_source") or {}
+    return (role_of(row) not in {"weld", "assembly"} or row.get("mode") != "weight"
+            or source.get("kind") not in (None, "stamping"))
 
 
 class MaterialMatches:
-    def __init__(self, materials, lines):
-        self.by_id = {row["sync_id"]: row for row in materials}
-        self.by_code = defaultdict(list)
-        self.by_model_name = defaultdict(list)
-        self.name_counts = Counter((row["record_id"], _label(row["name"])) for row in lines)
+    def __init__(self, materials):
+        self.by_id = {}
+        self.by_code = defaultdict(dict)
         for row in materials:
-            for identity in row.get("aliases", []):
-                self.by_id[identity] = row
+            identity = row["sync_id"]
+            self.by_id[identity] = row
+            for alias in row.get("aliases", []):
+                self.by_id[alias] = row
             if row.get("master"):
-                self.by_id["bom/" + row["master"]] = row
-            self.by_code[_key(row["code"])].append(row)
-            self.by_model_name[_key(row["model"]), _label(row["part"])].append(row)
+                identity = "bom/" + row["master"]
+                self.by_id[identity] = row
+            # Several BOM uses of the same physical material share one identity.
+            self.by_code[_key(row["code"])].setdefault(identity, row)
 
     def lookup(self, row):
-        """Return (material, evidence/review reason); no reason denotes a non-stamping charge."""
-        source = row["weight_source.kind"]
+        """Resolve a saved line without using its label or parent model."""
+        if is_stamping_charge_excluded(row):
+            return None, ""
+        source = row.get("weight_source") or row.get("grade_source")
         if source:
-            if source != "stamping":
-                return None, ""
-            material = self.by_id.get(row["weight_source.source_id"])
+            material = self.by_id.get(source["source_id"])
             if not material:
                 return None, "原取重材料已停用或不存在"
-            if _key(material["code"]) != _key(row["weight_source.product_code"]):
+            if material["code"] != source["product_code"]:
                 return None, "原取重来源的材料编码已变化"
             return material, "已确认取重来源"
-        if _is_other_charge(row):
+        if row.get("auto_grade_price"):
+            return None, "自动单价缺少材料来源，请重新取重或手填单价后核对"
+        if row.get("scrap_expected") is not True:
             return None, ""
-        codes = {_key(row[key]) for key in ("product_code", "part_code") if _key(row[key])}
-        if len(codes) > 1:
-            return None, "行内产品编码与零件编码不同，请确认取重来源"
-        models, name = _model_keys(row["code"]), _label(row["name"])
-        if codes:
-            candidates = self.by_code[codes.pop()]
-            shared = {c.get("master") for c in candidates}
-            if len(candidates) == 1 or (len(shared) == 1 and None not in shared):
-                return candidates[0], "唯一材料编码"
-            if not candidates:
-                return None, "材料明细中没有此编码"
-            for model in models:
-                matched = [candidate for candidate in candidates if _key(candidate["model"]) == model
-                           and name and _label(candidate["part"]) == name]
-                if len(matched) == 1:
-                    return matched[0], "编码、母件及名称一致"
-                if matched:
-                    break
+        code = _key(row.get("product_code"))
+        if not code:
+            return None, "冲压件缺少材料编码，请确认取重来源"
+        candidates = self.by_code.get(code)
+        if not candidates:
+            return None, "材料明细中没有此编码"
+        if len(candidates) != 1:
             return None, "同编码的材料明细有多条，请确认取重来源"
-        if not name:
-            return None, "成本行缺少材料编码和零件名称"
-        if self.name_counts[row["record_id"], name] > 1:
-            return None, "成本单有多行同名零件，请确认材料编码或取重来源"
-        for model in models:
-            matched = self.by_model_name[model, name]
-            if len(matched) > 1:
-                return None, "同母件及零件名称的材料有多条，请确认取重来源"
-            if matched:
-                if mirror_part_code(str(matched[0]["code"] or "")):
-                    return None, "材料编码区分左右，请确认本行零件编码或取重来源"
-                return matched[0], "母件及零件名称唯一对应"
-        return None, "材料明细中没有与此母件及零件名称对应的启用材料"
+        return next(iter(candidates.values())), "唯一材料编码"

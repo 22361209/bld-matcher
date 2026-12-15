@@ -15,6 +15,7 @@ from app.modules.business_sync.infrastructure import BusinessSyncRepository
 from app.modules.costing.service import CostingService
 from app.modules.development.repository import SQLiteDevelopmentUnitOfWork
 from app.modules.development.service import DevelopmentService
+from app.modules.tubes.cost_service import TubeCostService
 from app.modules.tubes.repository import TubeUnitOfWork
 from app.modules.tubes.service import TubeService
 
@@ -51,7 +52,7 @@ class TubeWeightSyncTest(unittest.TestCase):
         with connect(self.target) as conn:
             return dict(conn.execute("SELECT * FROM tube_items WHERE code='KE-TEST'").fetchone())
 
-    def rewrite(self, package, change, *, version=None):
+    def rewrite(self, package, change, *, version=None, literal=None):
         with tarfile.open(package) as archive:
             contents = {m.name: archive.extractfile(m).read() for m in archive.getmembers()}
         manifest, data = json.loads(contents["manifest.json"]), json.loads(contents["data.json"])
@@ -59,6 +60,8 @@ class TubeWeightSyncTest(unittest.TestCase):
         if version is not None:
             manifest["version"] = version
         contents.update({"manifest.json": json.dumps(manifest).encode(), "data.json": json.dumps(data).encode()})
+        if literal is not None:
+            contents["data.json"] = contents["data.json"].replace(b'"RAW_NUMBER"', literal.encode())
         path = self.root / "edited.tar.gz"
         with tarfile.open(path, "w:gz") as archive:
             for name, content in contents.items():
@@ -66,6 +69,37 @@ class TubeWeightSyncTest(unittest.TestCase):
                 item.size = len(content)
                 archive.addfile(item, io.BytesIO(content))
         return path
+
+    def test_lossy_weights_in_old_and_modern_packages_are_rejected_before_writing(self):
+        self.seed(weight_mode="manual", weight_length_mm=None, weight_kg=.08)
+        original = self.export()
+        literal = "0.080000000000000001"
+        for numeric in (True, False):
+            for modern in (True, False):
+                def change(data):
+                    data["tubes"][0]["weight_kg"] = "RAW_NUMBER" if numeric else literal
+                    if modern:
+                        data["tubes"][0].update(weight_mode="manual", weight_length_mm=2)
+
+                path = self.rewrite(original, change, version=14 if modern else None, literal=literal)
+                with self.subTest(numeric=numeric, modern=modern), self.assertRaisesRegex(ValueError, "精确保存"):
+                    self.apply(path)
+        with connect(self.target) as connection:
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM tube_items").fetchone()[0], 0)
+
+    def test_stamping_dimensions_must_also_survive_business_package_import(self):
+        from app.modules.materials.item_store import upsert_material_item
+
+        with connect(self.source) as connection:
+            upsert_material_item(connection, dict(model="A", code="KA001", part="主板", spec_text="2×100×1000", pieces=1))
+        original = self.export("materials")
+        literal = "2.0000000000000001"
+        for value in ("RAW_NUMBER", literal):
+            package = self.rewrite(original, lambda data: data["materials"][0].update(thickness=value), literal=literal)
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "精确保存"):
+                self.apply(package)
+        with connect(self.target) as connection:
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM material_items").fetchone()[0], 0)
 
     def test_default_manual_export_keeps_old_format_and_roundtrips(self):
         self.seed(weight_mode="manual", weight_length_mm=None, weight_kg=.2345)
@@ -127,6 +161,40 @@ class TubeWeightSyncTest(unittest.TestCase):
         self.assertEqual(self.dst.preview(tampered)["summary"]["tubes"]["counts"]["unchanged"], 2)
         with connect(self.target) as conn:
             self.assertEqual(conn.execute("SELECT weight_kg FROM tube_items WHERE code='MANUAL'").fetchone()[0], .6)
+
+    def test_new_auto_alias_keeps_exact_cost_after_sync_and_either_detachment(self):
+        source = TubeService(lambda: TubeUnitOfWork(self.source))
+        target = TubeService(lambda: TubeUnitOfWork(self.target))
+        root_id = source.save(dict(
+            code="ROOT", tube_type="普通管", spec_text="ø40.125×30.987", borrowed_codes="KE-TEST",
+            weight_mode="auto", outer_diameter_mm="40.125", inner_diameter_mm="30.987",
+            weight_length_mm="100.1234", consumption_mm=0, tolerance_mm=0,
+        ), actor="qa")
+        self.apply(self.export())
+        child = self.target_row()
+        self.assertEqual((child["weight_mode"], child["weight_length_mm"], child["weight_kg"]),
+                         ("auto", 100.1234, None))
+        source.save(dict(source.get_item(root_id), borrowed_codes=""), actor="qa")
+        target.save(dict(child, borrowed_from=""), actor="qa")
+
+        # The REAL weight cache would yield exactly 2.4, losing one cent at settlement.
+        for path, tubes in ((self.source, source), (self.target, target)):
+            prices = TubeCostService(tubes.unit_of_work_factory)
+            costs = CostingService(path)
+            rows = prices.list("")
+            self.assertEqual({row["code"] for row in rows}, {"ROOT", "KE-TEST"})
+            for row in rows:
+                code = row["code"]
+                with self.subTest(path=path.name, code=code):
+                    prices.save(row["id"], dict(prices.get(row["id"]), material_attribute="委外加工",
+                                                raw_price="5", processing_fee="0.39445356777656"), actor="qa")
+                    choice, = costs.lookup_prices(code)
+                    self.assertEqual(choice["unit_price"], "2.40000000000000008")
+                    item = dict(name=choice["name"], mode="unit", category="焊接组件", quantity="1",
+                                picked_price_fraction=choice.get("unit_price_fraction"),
+                                product_code=code, cost_source=choice["cost_source"], unit_price=choice["unit_price"])
+                    sheet = costs.create(dict(code=code + "-SHEET", items=[item]), actor="qa")
+                    self.assertEqual(sheet["minimum_tax_price"], "3.31")
 
     def test_manual_saved_calculation_length_requires_new_format(self):
         self.seed(weight_mode="manual", weight_kg=.7)
@@ -261,18 +329,24 @@ class TubeWeightSyncTest(unittest.TestCase):
                 self.dst.preview(self.rewrite(package, change, version=5))
             self.assertEqual(self.target_row(), before)
 
-    def test_v14_mixed_completed_worksheet_and_historical_costs_roundtrip(self):
+    def test_mixed_completed_worksheet_and_per_piece_tube_cost_roundtrip(self):
+        from app.modules.tubes.cost_service import TubeCostService
+
         self.seed()
         costs = CostingService(self.source)
-        source = {"kind": "tube", "product_code": "KE-TEST", "name": "普通管", "model": "", "spec": "旧规格",
-                  "source_id": "KE-TEST", "pieces": None, "gross_weight": "0.22", "net_weight": None, "scrap_weight": None}
-        cost = costs.create({"code": "HISTORY", "items": [{"name": "焊接管", "product_code": "KE-TEST", "mode": "weight",
-                                                          "unit_price": "6", "weight_source": source}]}, actor="test")
+        prices = TubeCostService(lambda: TubeUnitOfWork(self.source))
+        prices.save(1, {**prices.get(1), "material_attribute": "外购", "purchase_price": "1.32"}, actor="test")
+        part, = costs.lookup_prices("KE-TEST")
+        row = {key: part[key] for key in ("name", "supplier", "unit_price", "cost_source", "material_attribute")}
+        row["picked_price_fraction"] = part.get("unit_price_fraction")
+        cost = costs.create({"code": "HISTORY", "items": [
+            dict(row, category="焊接组件", product_code=part["code"], mode="unit", quantity="2")]}, actor="test")
+        self.assertEqual(cost["net_cost"], "2.64")
         dev = DevelopmentService(lambda: SQLiteDevelopmentUnitOfWork(self.source))
         project = dev.create_worksheet({"core_code": "FINISHED", "started": True, "completed": True,
                                         "rows": [{"name": "主体", "material": "自定义材料"}]}, actor="test")
         package = self.export("tubes", "costing", "development")
-        self.assertEqual(self.src.read(package)[0]["version"], 14)
+        self.assertEqual(self.src.read(package)[0]["version"], 24)
         result = self.apply(package)
         self.assertEqual([result[key]["new"] for key in ("tubes", "costing", "development")], [1, 1, 1])
         target_costs = CostingService(self.target)
@@ -281,7 +355,7 @@ class TubeWeightSyncTest(unittest.TestCase):
         target_dev = DevelopmentService(lambda: SQLiteDevelopmentUnitOfWork(self.target))
         self.assertEqual(target_dev.detail(project["project"]["id"])["worksheet"], project["worksheet"])
         without_tubes = self.export("costing", "development")
-        self.assertEqual(self.src.read(without_tubes)[0]["version"], 13)
+        self.assertEqual(self.src.read(without_tubes)[0]["version"], 24)
 
 
 class TubeWeightMigrationTest(unittest.TestCase):

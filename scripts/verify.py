@@ -46,9 +46,16 @@ def run(command: list[str]) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="运行 BLD 项目统一验收。")
-    parser.add_argument("--quick", action="store_true", help="跳过完整单元测试，保留合同、依赖、静态和协议检查。")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--quick", action="store_true", help="运行合同、依赖、静态、协议检查和成本报价门禁。")
+    modes.add_argument("--costing", action="store_true", help="仅运行隔离的成本报价门禁。")
     parser.add_argument("--base-ref", help="传给项目合同检查器的 Git 基准引用。")
     args = parser.parse_args()
+
+    tests = [sys.executable, "-m", "scripts.run_unittests"]
+    if args.costing:
+        run([*tests, "--costing"])
+        return 0
 
     contract = [sys.executable, "scripts/check_project_contract.py"]
     if args.base_ref:
@@ -61,8 +68,8 @@ def main() -> int:
     run([sys.executable, "-m", "compileall", "-q", "app", "tools", "scripts", "app.py", "wsgi.py"])
     run([sys.executable, "scripts/route_snapshot.py", "--check"])
     run([sys.executable, "scripts/openapi_snapshot.py", "--check"])
+    run([*tests, "--costing"] if args.quick else tests)
     if not args.quick:
-        run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-t", ".", "-v"])
         run([sys.executable, "-m", "pytest", "-q", *PYTEST_MODULES])
     print("verification: ok")
     return 0

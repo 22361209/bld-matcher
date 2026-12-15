@@ -1,0 +1,6 @@
+<p>范围为{% if query %}搜索「{{ query }}」匹配的全部页{% else %}所有启用的来源管件{% endif %}。只调整自购毛坯管的原料单价，保留委外加工费、外购成品价和已保存的成本单。</p>
+<form class="search-form" method="post" action="{{ url_for('tube_costs.preview', q=query) }}">
+  {{ csrf_field() }}
+  <label><span>管材新单价（元/kg）</span><input name="raw_price" inputmode="decimal" value="{{ price|default('') }}" required{% if error %} aria-invalid="true"{% endif %}></label>
+  <button class="linear-button primary" type="submit">预览调价</button>
+</form>

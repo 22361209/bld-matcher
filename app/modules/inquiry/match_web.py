@@ -48,6 +48,10 @@ def _option_view(option: dict) -> dict:
 def _enrich_result_rows(summary: dict) -> dict:
     """Prepare ordered inquiry numbers and selectable BLD options for display."""
     summary["preview_rows"] = preview_values(summary.get("rows", []), prices=can("view_catalog_prices"))
+    # Only the browser preview uses the established JSON number format.
+    for values in summary["preview_rows"].values():
+        if values[1] is not None:
+            values[1] = float(values[1])
     for row in summary.get("rows", []):
         if not can("view_catalog_prices"):
             row.pop("price_cny", None)

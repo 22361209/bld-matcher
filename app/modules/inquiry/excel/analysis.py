@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from contextlib import closing
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 
 from openpyxl import load_workbook
@@ -15,6 +16,7 @@ from ..adjustments import (
     ensure_adjustments_consumed,
     workbook_row_adjustment_key,
 )
+from ..domain import decimal_price
 from .pricing import numeric_price
 from .header_rows import read_only_xlsx_header, validate_header_rows
 from .source_columns import SourceSheetColumns
@@ -85,7 +87,7 @@ def summary_row(
     image_fields = {field: "" for field in PRODUCT_IMAGE_FIELDS}
     is_conflict = bool(match and match.candidate_rows)
     if match and not is_conflict:
-        price_cny = numeric_price(match.row.get("price_cny"))
+        price_cny = decimal_price(match.row.get("price_cny"))
         product_status = str(match.row.get("product_status") or "").strip()
         image_fields = {
             field: str(match.row.get(field) or "").strip()
@@ -204,7 +206,7 @@ def _append_rows(
             )
             row_summary["adjustment_key"] = adjustment_key
             if tax_price_override is not None:
-                row_summary["price_cny"] = float(tax_price_override)
+                row_summary["price_cny"] = tax_price_override
             if adjustment_note:
                 row_summary["match_note"] = (
                     f"{row_summary['match_note']}；{adjustment_note}"
@@ -237,7 +239,7 @@ def analyze_xlsx_with_bld(
     catalog: ProductCatalog,
     match_column: object = None,
     price_mode: str = "none",
-    exchange_rate: float | None = None,
+    exchange_rate: Decimal | float | None = None,
     customer_code_column: int | None = None,
     adjustments: dict[str, InquiryAdjustment] | None = None,
     include_source_columns: bool = False,

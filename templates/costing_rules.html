@@ -4,6 +4,7 @@
 {% block page_id %}costing.rules{% endblock %}
 {% block page_type %}list{% endblock %}
 {% block page_class %}shell wide app-surface costing-page{% endblock %}
+{% block page_head %}<link rel="stylesheet" href="{{ url_for('static', filename='pages/costing.css', v=static_version('pages/costing.css')) }}">{% endblock %}
 {% block navigation %}{% if costing_trial_mode %}{% include '_costing_nav.html' %}{% else %}{{ super() }}{% endif %}{% endblock %}
 {% block page_content %}
 {% if not can('view_cost_list_full') %}
@@ -23,27 +24,64 @@
   <div class="data-table-scroll"><table class="data-table">
     <thead><tr><th scope="col">项目</th><th scope="col">核算方法</th></tr></thead>
     <tbody>
-      <tr><th scope="row">计算成本</th><td>各项成本之和。明细缺少必填金额、单价或用量时，编辑页列出已知项目小计，待补齐后得出完整计算成本。</td></tr>
-      <tr><th scope="row">抵减后成本</th><td>采用成本 − 实际废料抵减额。优先采用人工核定成本，留空时采用计算成本。</td></tr>
-      <tr><th scope="row">最低含税售价</th><td>抵减后成本 ÷ 0.80 × 1.10，最后向上取到分。例如抵减后成本 20.00 元，最低含税售价为 27.50 元。</td></tr>
-      <tr><th scope="row">建议含税单价</th><td>默认跟随最低含税售价。可手动调整，清空后恢复自动。抵减后成本缺失或为负时，最低售价留空。</td></tr>
+      <tr><th scope="row">计算成本</th><td>整单各项明细之和，已列的内外包装、包装工费和成品运费全部计入。只合计可计算的行。算不出金额的行保留原输入，金额留空。明确填写的 0 参与计算。</td></tr>
+      <tr><th scope="row">计算精度</th><td>下料重量、管件件价、包装分摊、废料抵减和组件引用都用精确分数计算。页面显示的小数位数不影响后续核算，只有最终售价按规则进位。</td></tr>
+      <tr><th scope="row">抵减后成本</th><td>明细合计 − 实际废料抵减额。每张成本单只扣一次废料抵减。</td></tr>
+      <tr><th scope="row">制造成本</th><td>制造明细合计 − 实际废料抵减额。计入材料、冲压、焊接、表面处理和装配等费用，排除内外包装、包装工费和运费。仅汇总归入制造类别的可计算行。</td></tr>
+      <tr><th scope="row">最低含税售价</th><td>抵减后成本 ÷ 0.80 × 1.10，最后向上取到分。例如抵减后成本 20.00 元，最低含税售价为 27.50 元。没有可计算的金额或抵减后成本为负时，最低售价留空。</td></tr>
+      <tr><th scope="row">保存成本</th><td>取重和核算完成并显示新金额后，点击保存。按下按钮后若结果变化，需重新点击。</td></tr>
+      <tr><th scope="row">核算示例</th><td>球头仅列 5 元表面处理时，制造成本 5 元，最低含税售价 6.88 元。仅列运费 5 元时，整件成本 5 元，制造成本留空。</td></tr>
+      <tr><th scope="row">建议含税单价</th><td>默认跟随最低含税售价。可手动调整，清空后恢复自动。手动建议价不改变成本和最低含税售价。</td></tr>
     </tbody>
   </table></div>
 </section>
+{% if can('view_cost_details') %}
+<section class="data-section" aria-label="成本类别与归属">
+  <div class="workspace-command">
+    <strong>成本类别与归属</strong>
+    {% if not costing_trial_mode and can('manage_users') and can('manage_costs') %}
+    <div class="command-actions">
+      <a class="linear-button subtle" href="{{ url_for('costing.categories') }}">成本类别管理</a>
+    </div>
+    {% endif %}
+  </div>
+  <p class="costing-note">每行只选一个类别，最多填写一个编码，规格单独填写。系统不会根据上一行、项目名称或产品类型代选类别。使用模板或选择自制组件时可带入默认类别。</p>
+  <p class="costing-note">在类别栏输入文字后，点击匹配项即可选中。例如输入「衬」可匹配「衬套组件」。唯一匹配时按 Tab 或回车补全，多项匹配时先用 ↑、↓ 选择，再按 Tab 或回车确认。按 Esc 收起匹配项。</p>
+  <p class="costing-note">只有类别决定费用归属。项目名称用于描述零件或工序，修改项目名称不会改变类别，也不会因文字与类别不同而拦截。例如先选外包装，再选外购球座，费用仍归外包装。管件和自制组件按件引用时须归入制造明细。</p>
+  <p class="costing-note">实际费用跨类别时请手动拆行，暂估也一样。系统不按名称拆价。例如纸箱和运费合计 3 元，分项不详时，可人工暂估外包装 1.20 元、成品运费 1.80 元。两行合计须与原金额核对，不再另计 3 元。</p>
+  <div class="data-table-scroll"><table class="data-table">
+    <thead><tr><th scope="col">成本类别</th><th scope="col">可输入的关键词示例</th></tr></thead>
+    <tbody>{% for name, words in costing_categories.items() %}
+      <tr><th scope="row">{{ name }}</th><td>{{ words[:5]|join('、') or '—' }}</td></tr>
+    {% else %}
+      <tr><td colspan="2">暂无启用的成本类别</td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  <p class="costing-note">共用装箱费请选择包装公共工费，专用装箱费归入对应的内包装或外包装。</p>
+  <p class="costing-note">单独核算球头、衬套时，制造明细请选择对应组件。随衬套交付的冲压支架、管件、焊接工费和电泳都归入衬套组件。包装和运费可以不列，也可以明确填 0。费用金额留空时只汇总其他已算出的金额。</p>
+  <p class="costing-note">将已有控制臂单转为衬套时，原制造明细转入衬套组件，包装、运费、调整行和本次手动指定的类别保持不变。</p>
+</section>
+{% endif %}
 <section class="data-section" aria-label="明细计价方式">
   <div class="workspace-command"><strong>明细计价方式</strong></div>
   <div class="data-table-scroll"><table class="data-table">
     <thead><tr><th scope="col">计价方式</th><th scope="col">本项成本（元/件）</th></tr></thead>
     <tbody>
-      <tr><th scope="row">直接金额</th><td>按填写的每件金额计入。</td></tr>
+      <tr><th scope="row">直接金额</th><td>按填写的每件金额计入。冲压工费、焊接工费、焊接物料、安装工费和包装工费可手填。</td></tr>
+      <tr><th scope="row">暂估</th><td>所有类别都可暂估，编码可留空。填写整行合计金额，允许填 0，不再乘用量或除以装箱数。暂估期间保留原计价输入和来源，更新成本时跳过该行，不计入废料。自制组件切回按件时，重新读取原组件的当前制造成本。</td></tr>
       <tr><th scope="row">按件计算</th><td>零件单价 × 每件用量。</td></tr>
+      <tr><th scope="row">外购焊接总成</th><td>物料属性选「外购」，按件计算采购单价 × 每件用量。无需填写净重、下料重或废料。采购价已包含的零件和工费不要再另列。</td></tr>
       {% if not costing_trial_mode and can('view_cost_details') %}
-      <tr><th scope="row"><a href="{{ url_for('costing_parts.index') }}">零件资料</a></th><td>在明细中选择零件，带入首选供应商和当前单价。可手填无编码暂估件，调价不改旧单。资料中的元/kg 按单价 × 1000 ÷ 单重（克）折算，仅用于比价。</td></tr>
+      <tr><th scope="row">选择来源</th><td>在项目名称或编码栏搜索零件、管件和自制组件成本单。同码时核对来源、规格和供应商，用方向键选择后按回车。仅手填编码不会建立按件引用。更改已引用的名称、编码或供应商时，请重选来源或在「资料」里解除引用。</td></tr>
+      <tr><th scope="row"><a href="{{ url_for('costing_parts.index') }}">零件资料</a></th><td>选件带入供应商和当前单价。单价可手填或改为 0，仍关联原供应商。确认更新成本时会采用该供应商的当前价。要保留手填价格，请选择暂估或先解除引用。资料中的元/kg 按单价 × 1000 ÷ 单重（克）折算，仅用于比价。</td></tr>
+      <tr><th scope="row"><a href="{{ url_for('tube_costs.index') }}">管件成本</a></th><td>外购成品取每件采购价。自购毛坯管委外加工的件价为单件耗料重量 × 管材单价 + 单件委外加工费。引用单价只读，按每件用量计算，可改用暂估。</td></tr>
+      <tr><th scope="row">自制组件</th><td>选择球头或衬套成本单时，按已保存的制造成本 × 每件用量计算，引用单价只读。例如衬套制造明细合计 13 元，废料抵减 0.50 元，引用单价为 12.50 元。控制臂使用两件计 25.00 元，不再扣子单废料，也不带入子单包装、包装工费和运费。</td></tr>
       {% endif %}
       <tr><th scope="row">按重量计算</th><td>（单价 × 单件重量 + 单件加工费）× 每件用量。重量按 kg，加工费留空按 0.00，用量留空按 1.00。</td></tr>
-      <tr><th scope="row">按重量运费</th><td>运费单价（元/kg）× 重量（kg）。</td></tr>
-      <tr><th scope="row">包装分摊</th><td>（纸箱单价 + 每箱打包带费用）÷ 每箱装箱数。打包带费用 = 用带长度（米）× 每米单价。箱尺寸按厘米输入，用带长度 = [4.00 ×（长 + 高）+ 4.00 ×（宽 + 高）+ 2.00 ×（长 + 宽）] ÷ 100.00。</td></tr>
-      <tr><th scope="row">调整 / 返还</th><td>按填写金额计入，负数抵减成本。</td></tr>
+      <tr><th scope="row">本体表面处理</th><td>处理单价（元/kg）× 手填的焊接件本体净重（kg）。</td></tr>
+      <tr><th scope="row">按重量运费</th><td>运费单价（元/kg）× 手填发运重量（kg）。表面处理和运费均不按产品编码取重。</td></tr>
+      <tr><th scope="row">包装分摊</th><td>（纸箱单价 + 每箱打包带费用）÷ 每箱装箱数。装箱数须大于 0，与每件用量分开填写。打包带费用 = 用带长度（米）× 每米单价。箱尺寸按厘米输入，用带长度 = [4.00 ×（长 + 高）+ 4.00 ×（宽 + 高）+ 2.00 ×（长 + 宽）] ÷ 100.00。</td></tr>
+      <tr><th scope="row">调整 / 返还</th><td>归入实际受影响的类别，按填写金额计入，负数抵减成本。已计入返还的金额不可再作废料抵减。</td></tr>
     </tbody>
   </table></div>
 </section>
@@ -53,22 +91,23 @@
     <thead><tr><th scope="col">项目</th><th scope="col">口径</th></tr></thead>
     <tbody>
       <tr><th scope="row">冲压件下料重</th><td>厚 × 宽 × 长（mm）× 7.85 ÷ 下料只数 ÷ 1,000,000.00，得到每个片件的耗料重量（kg）。每个成品的装配用量在成本行填写。</td></tr>
-      <tr><th scope="row">按编码取重</th><td>{% if costing_trial_mode %}试用环境可录入手工重量，已保存的重量来源可在明细资料中查看。{% else %}按重量计价时，录完产品编码即可带入唯一匹配的重量。同码有多条可选规格时选择一条。焊接管采用管件资料中的单件重量。{% endif %}</td></tr>
-      <tr><th scope="row">理论废料金额</th><td>各冲压件的（单件下料重 − 净重）× 每件用量，相加得到废料总重量，再乘废料单价（默认 2.00 元/kg）。焊接管只计材料成本。</td></tr>
-      <tr><th scope="row">实际抵减额</th><td>按材料规则核算时，默认取理论废料金额减 1.00 元，最低为 0.00。冲压件缺净重时保留核对提示，自动抵减暂按 0.00。手动输入的抵减额优先，清空恢复自动。历史成本单按原采用额核算，可主动按材料明细重算。</td></tr>
+      <tr><th scope="row">按编码取重</th><td>{% if costing_trial_mode %}试用环境可录入手工重量，已保存的重量来源可在明细资料中查看。{% else %}冲压件按重量计价时，首次请在编码栏下点击「冲压件取重」确认材料来源。唯一匹配时带入下料重量，同码多条时请核对后选择。单价留空时可带入牌号最新单价。手填单价（含 0）保留。{% endif %}</td></tr>
+      <tr><th scope="row">理论废料金额</th><td>各冲压件的（单件下料重 − 净重）× 每件用量，相加得到废料总重量，再乘废料单价（默认 2.00 元/kg）。管件按件采购或委外加工，不参与冲压废料抵减。主板酸洗、焊接物料等费用请手填，同码不会自动取重或取价。</td></tr>
+      <tr><th scope="row">实际抵减额</th><td>默认取理论废料金额减 1.00 元，最低为 0.00。手动输入的抵减额优先。自制冲压件缺净重时，可手填整单实际抵减额，确认无抵减时填 0。无法确定的抵减额保持空白，按已算出的金额计价。</td></tr>
     </tbody>
   </table></div>
 </section>
-<section class="data-section" aria-label="左右件配对">
-  <div class="workspace-command"><strong>左右件配对</strong></div>
-  <div class="data-table-scroll"><table class="data-table">
-    <thead><tr><th scope="col">明细关系</th><th scope="col">保存后的联动范围</th></tr></thead>
-    <tbody>
-      <tr><th scope="row">左右共用件</th><td>两侧联动产品编码、零件编码和计价金额或单价。共用纸箱的长、宽、高也联动。</td></tr>
-      <tr><th scope="row">左右对应件</th><td>两侧各用自己的编码，计价方式及相应金额或单价联动。数量、重量、人工核定成本及手动售价分别维护。</td></tr>
-      <tr><th scope="row">本侧独有</th><td>只计入本侧成本，另一侧可保留自己的独有零件。</td></tr>
-    </tbody>
-  </table></div>
+{% if not costing_trial_mode and can('view_cost_details') %}
+<section class="data-section" aria-label="更新成本">
+  <div class="workspace-command"><strong>更新成本</strong></div>
+  <p class="costing-note">修改来源资料不会自动改写已保存的成本单。「冲压材料单价」只维护各牌号的最新单价。更新成本时先预览差异，确认后先算组件、再算成品。暂估、未关联来源的手填项目和参考值保持原价。跨库同步的零件和管件如需跟随本机价格，请重新选择来源。</p>
+  <p class="costing-note">已确认的冲压材料更新牌号价时，保留重量、用量和加工费。已明确按冲压件核算但尚未绑定牌号价的明细，编码唯一匹配时请在更新预览中核对来源。原材料失效时，同码新料不会自动替换，相关单据和引用它们的父单保留原价。</p>
+  <p class="costing-note">仅重新取同一材料的重量时保留单价。手填重量不沿用旧废料重量，仅关联牌号单价也不会产生废料抵减。</p>
+  <p class="costing-note">新选或重选外购件时，预览和保存会复核供应商单价。管件、自制组件和新取的冲压自动价也会复核。来源价格已变请重新选取。只改用量会沿用已存单价。</p>
+  <p class="costing-note">控制臂更换自制组件时，明细类别跟随新组件。同组自定义类别保留。特殊用途请在选件后输入并确认类别，复制后须重新确认。</p>
+  <p class="costing-note">详情页只更新当前成本单。子组件按最新来源试算，不改写子单。请先保存当前修改，再更新成本。</p>
+  <p class="costing-note">需要同步保存子单时，在列表中选择「更新全部成本单」。更新范围包含筛选条件之外的型号。</p>
 </section>
+{% endif %}
 {% endif %}
 {% endblock %}

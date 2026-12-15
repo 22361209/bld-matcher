@@ -17,7 +17,7 @@ from .bom_catalog import normalize_imported_borrows, read_bom_catalog, resolve_t
 from .domain import (
     TUBE_TYPES, TubeCodeConflict, TubeImportRow, clean_text, normalize_spec_search, number_or_none, validate_unique_rows,
 )
-from .weights import WEIGHT_INPUTS, normalize_weight_values
+from .weights import MANUAL_WEIGHT_CODES, WEIGHT_INPUTS, normalize_weight_values
 
 
 def _link_key(code: str) -> str:
@@ -271,10 +271,10 @@ class TubeRepository:
             weight_values["weight_kg"],
             weight_values["weight_mode"],
             weight_values["weight_length_mm"],
-            number_or_none(data.get("tolerance_mm")),
-            number_or_none(data.get("consumption_mm")),
-            number_or_none(data.get("outer_diameter_mm")),
-            number_or_none(data.get("inner_diameter_mm")),
+            number_or_none(data.get("tolerance_mm"), WEIGHT_INPUTS["tolerance_mm"]),
+            number_or_none(data.get("consumption_mm"), WEIGHT_INPUTS["consumption_mm"]),
+            number_or_none(data.get("outer_diameter_mm"), WEIGHT_INPUTS["outer_diameter_mm"]),
+            number_or_none(data.get("inner_diameter_mm"), WEIGHT_INPUTS["inner_diameter_mm"]),
             clean_text(data.get("blank_length_text")),
             clean_text(data.get("inner_diameter_tolerance")),
             max(1, int(number_or_none(data.get("purchase_base")) or 1)),
@@ -389,19 +389,23 @@ class TubeRepository:
                 self.connection.execute("UPDATE tube_items SET borrowed_from = ?, updated_at = ? WHERE code = ?", (source_code, revision_time(), borrowed_code))
                 self._move_descendants_to_root(parent_code=borrowed_code, root_code=source_code)
                 continue
+            # A new alias inherits the dimensions, never an automatic weight's
+            # REAL projection. Detachment recomputes it unless the code is manual-only.
             self.connection.execute(
                 """
                 INSERT INTO tube_items (
-                  code, tube_type, spec_text, weight_kg, tolerance_mm, consumption_mm,
+                  code, tube_type, spec_text, weight_kg, weight_mode, weight_length_mm, tolerance_mm, consumption_mm,
                   outer_diameter_mm, inner_diameter_mm, blank_length_text, inner_diameter_tolerance,
                   purchase_base, borrowed_from, note, active, created_at, updated_at
                 )
-                SELECT ?, tube_type, spec_text, weight_kg, tolerance_mm, consumption_mm,
+                SELECT ?, tube_type, spec_text, CASE WHEN weight_mode='manual' THEN weight_kg END,
+                       CASE WHEN ? THEN 'manual' ELSE weight_mode END, weight_length_mm, tolerance_mm, consumption_mm,
                        outer_diameter_mm, inner_diameter_mm, blank_length_text, inner_diameter_tolerance,
                        purchase_base, ?, note, active, ?, ?
                 FROM tube_items WHERE code = ?
                 """,
-                (borrowed_code, source_code, now_text(), revision_time(), source_code),
+                (borrowed_code, borrowed_code.upper() in MANUAL_WEIGHT_CODES, source_code,
+                 now_text(), revision_time(), source_code),
             )
 
     def import_rows(self, rows: list[TubeImportRow], *, actor: str) -> int:

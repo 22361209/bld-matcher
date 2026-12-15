@@ -8,7 +8,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from app.modules.costing import repository as costing_repository
-from app.modules.costing.domain import MAX_REFERENCE_BYTES, CostingConflict, CostingNotFound, CostingValidationError
+from app.modules.costing.domain import (
+    MAX_REFERENCE_BYTES, CostingConflict, CostingNotFound, CostingValidationError, reference_snapshot, source_snapshot,
+)
 from app.modules.costing.repository import initialize_costing_database
 from app.modules.costing.service import CostingService
 
@@ -26,13 +28,15 @@ class CostingServiceTest(unittest.TestCase):
     @staticmethod
     def sheet(code="Q8001", **overrides):
         return {"code": code, "kind": "ball", "name": "球头", "models": "ix35",
-                "items": [{"name": "螺栓", "mode": "unit", "unit_price": "0.25", "quantity": "3"},
-                          {"name": "其余已核定明细", "mode": "fixed", "amount": "9.97"}], **overrides}
+                "items": [{"category": "球头组件", "name": "螺栓", "mode": "unit", "unit_price": "0.25", "quantity": "3"},
+                          {"category": "球头组件", "name": "其余已核定明细", "mode": "fixed", "amount": "9.97"}], **overrides}
 
     def test_real_change_persists_and_copy_stays_independent(self):
         original = self.service.create(self.sheet(), actor="lin")
         self.assertEqual(original["calculated_cost"], "10.72")
-        copied = self.service.create({**original, "code": "Q8001-COPY"}, actor="lin", source="copy")
+        draft, code = self.service.copy_draft(original["id"], self.service.category_catalog())
+        self.assertEqual(code, original["code"])
+        copied = self.service.create({**draft, "code": "Q8001-COPY"}, actor="lin", source="copy")
         items = original["items"]
         items[0]["unit_price"] = "0.30"
         after = self.service.update(original["id"], {"items": items}, expected_version=1, actor="lin")
@@ -72,19 +76,6 @@ class CostingServiceTest(unittest.TestCase):
         self.assertEqual(self.service.get(original["id"])["version"], 2)
         self.assertEqual(len(self.service.revisions(original["id"])), 2)
 
-    def test_import_is_all_or_nothing_and_does_not_overwrite(self):
-        self.service.create(self.sheet(), actor="lin")
-        with self.assertRaises(CostingConflict):
-            self.service.import_records([self.sheet("QNEW"), self.sheet()], actor="importer")
-        self.assertEqual(self.service.list()["total"], 1)
-        self.assertEqual(self.service.list(q="QNEW")["total"], 0)
-        result = self.service.import_records([self.sheet("QNEW"), self.sheet("QNEW2")], actor="importer")
-        self.assertEqual(result["imported"], 2)
-        self.assertEqual(result["records"][0]["source"], "excel")
-        with self.assertRaises(CostingConflict):
-            self.service.import_records([self.sheet("QX"), self.sheet("qx")], actor="importer")
-        self.assertEqual(self.service.list()["total"], 3)
-
     def test_revision_failure_rolls_back_both_create_and_update(self):
         original = self.service.create(self.sheet(), actor="lin")
         # Web fixtures can reload app modules; patch the class captured by this
@@ -97,101 +88,35 @@ class CostingServiceTest(unittest.TestCase):
         self.assertEqual(self.service.list()["total"], 1)
         self.assertEqual(self.service.get(original["id"]), original)
 
-    def test_line_code_cleanup_is_atomic_preserves_totals_and_exports_history(self):
-        from app.modules.costing.transfer_service import CostingTransferService
-
-        cartons = self.service.create(self.sheet("A", items=[{
-            "category": "外箱", "name": "31*22*12.5", "part_code": "QA-BOX-007",
-            "mode": "fixed", "amount": "1.234567", "source_info": {"cached": "1.234567"},
-        }]), actor="owner", source="excel")
-        bushings = self.service.create(self.sheet("B", items=[{
-            "category": "衬套", "name": "C9907", "amount": "3.21",
-        }]), actor="owner", source="excel")
-        preview = self.service.preview_line_codes()
-        self.assertEqual((preview["records"], preview["items"], preview["cartons"], preview["codes"]), (2, 2, 1, 1))
-        self.assertEqual(preview["attributes"], {"自制": 0, "外购": 2, "委外加工": 0})
-        changed = self.service.update(bushings["id"], {"remark": "库存复核"}, expected_version=1, actor="owner")
-        with self.assertRaises(CostingConflict):
-            self.service.apply_line_codes(preview["digest"], actor="admin")
-        preview = self.service.preview_line_codes()
-        repo = costing_repository.SQLiteCostingRepository
-        add_revision = repo.add_revision
-
-        def fail_second(repository, before, after, **kwargs):
-            if after["code"] == "B":
-                raise RuntimeError("audit unavailable")
-            return add_revision(repository, before, after, **kwargs)
-
-        with patch.object(repo, "add_revision", fail_second), self.assertRaisesRegex(RuntimeError, "audit unavailable"):
-            self.service.apply_line_codes(preview["digest"], actor="admin")
-        self.assertEqual(self.service.get(cartons["id"]), cartons)
-        self.assertEqual(self.service.get(bushings["id"]), changed)
-        self.assertEqual(self.service.apply_line_codes(preview["digest"], actor="admin"), preview)
-        snapshot = CostingTransferService(self.path).export_snapshot()
-        self.assertEqual(len(snapshot["revisions"]), 5)
-        for before, patch_fields in [(cartons, {"category": "外包装", "name": "纸箱", "product_code": "31*22*12.5"}),
-                                     (changed, {"product_code": "C9907"})]:
-            history = self.service.revisions(before["id"])
-            after = history[0]["after"]
-            self.assertEqual(history[0]["actor"], "admin")
-            self.assertEqual(history[0]["before"], before)
-            self.assertEqual(after["items"], [{**before["items"][0], **patch_fields, "material_attribute": "外购"}])
-            self.assertEqual(after, {**before, "version": before["version"] + 1, "updated_at": after["updated_at"],
-                                     "updated_by": "admin", "items": after["items"]})
-        self.assertEqual(self.service.apply_line_codes(preview["digest"], actor="admin")["items"], 0)
-        self.assertEqual(CostingTransferService(self.path).export_snapshot(), snapshot)
-
-    def test_reference_prices_commit_and_roll_back_with_the_imported_records(self):
-        original_references = {"cartons": [{"code": "BOX", "unit_price": "4.5"}]}
-        self.service.import_records([self.sheet()], actor="importer", references=original_references)
-        self.assertEqual(self.service.references(), original_references)
-        with self.assertRaises(CostingConflict):
-            self.service.import_records([self.sheet("QNEW"), self.sheet()], actor="importer",
-                                        references={"cartons": []})
-        self.assertEqual(self.service.references(), original_references)
-        self.assertEqual(self.service.list()["total"], 1)
-        self.service.import_records([self.sheet("QNEW")], actor="importer")
-        self.assertEqual(self.service.references(), original_references)
-        changed = {"cartons": [{"code": "BOX", "unit_price": "5"}]}
-        self.service.import_records([self.sheet("QNEW2")], actor="importer", references=changed)
-        self.assertEqual(CostingService(self.path).references(), changed)
-
-    def test_workbook_reference_budget_is_separate_from_per_line_source_budget(self):
-        references = {"cartons": [{"code": "BOX", "unit_price": "4.5"}], "source_rows": "参考" * 70_000}
-        result = self.service.import_records([self.sheet()], actor="importer", references=references)
-        self.assertEqual(result["imported"], 1)
-        self.assertEqual(CostingService(self.path).references(), references)
-        with self.assertRaises(CostingConflict):
-            self.service.import_records([self.sheet("QNEW"), self.sheet()], actor="importer",
-                                        references={"source_rows": "变更" * 70_000})
-        self.assertEqual(self.service.references(), references)
-        self.assertEqual(self.service.list()["total"], 1)
-        # Chinese text exceeds the byte budget even though its character count is smaller.
-        oversized = {"source_rows": "中" * (MAX_REFERENCE_BYTES // 3 + 1)}
+    def test_current_reference_and_source_limits_are_checked_independently(self):
+        rows = {"cartons": [{"code": "BOX", "unit_price": "4.5"}], "source_rows": "参考" * 70_000}
+        self.assertEqual(reference_snapshot(rows), rows)
         with self.assertRaisesRegex(CostingValidationError, "8 MiB"):
-            self.service.import_records([self.sheet("QTOOBIG")], actor="importer", references=oversized)
+            reference_snapshot({"source_rows": "中" * (MAX_REFERENCE_BYTES // 3 + 1)})
         with self.assertRaisesRegex(CostingValidationError, "来源资料过大"):
-            self.service.create(self.sheet("QSOURCE", source_info={"raw": "x" * 128_001}), actor="lin")
+            source_snapshot({"raw": "x" * 128_001})
         with self.assertRaisesRegex(CostingValidationError, "参考资料格式无效"):
-            self.service.import_records([self.sheet("QNAN")], actor="importer", references={"price": float("nan")})
-        self.assertEqual(self.service.list()["total"], 1)
-        self.assertEqual(self.service.references(), references)
+            reference_snapshot({"price": float("nan")})
 
-    def test_attribution_and_source_snapshots_cannot_be_replaced_on_update(self):
-        raw = self.sheet(source_info={"sheet": "球头成本核算"})
-        raw["items"][0]["source_info"] = {"row": 29, "formula": "=I29*J29"}
-        original = self.service.create(raw, actor="trusted", source="excel")
+    def test_attribution_and_source_snapshots_cannot_be_forged_on_create_or_update(self):
+        raw = self.sheet(source_info={"forged": True})
+        raw["items"][0]["source_info"] = {"forged": True}
+        with self.assertRaises(CostingValidationError):
+            self.service.create(raw, actor="trusted", source="excel")
+        original = self.service.create(raw, actor="trusted")
+        self.assertEqual(original["source_info"], {})
+        self.assertEqual(original["items"][0]["source_info"], {})
         items = original["items"]
-        items[0]["source_info"] = {"row": 999}
+        items[0]["source_info"] = {"forged": True}
         after = self.service.update(original["id"], {
-            "items": items, "created_by": "spoof", "updated_by": "spoof", "source": "manual",
-            "source_info": {"sheet": "spoof"},
+            "items": items, "created_by": "spoof", "updated_by": "spoof", "source": "api",
+            "source_info": {"forged": True},
         }, expected_version=1, actor="real-editor")
         self.assertEqual(after["created_by"], "trusted")
         self.assertEqual(after["updated_by"], "real-editor")
-        self.assertEqual(after["source"], "excel")
-        self.assertEqual(after["source_info"], {"sheet": "球头成本核算"})
-        self.assertEqual(after["items"][0]["source_info"]["row"], 29)
+        self.assertEqual(after["source"], "manual")
+        self.assertEqual(after["source_info"], {})
+        self.assertEqual(after["items"][0]["source_info"], {})
 
     def test_search_pagination_drafts_and_empty_result(self):
         for code in ("K_01", "KX01", "K_02"):

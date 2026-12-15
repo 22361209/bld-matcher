@@ -1,0 +1,23 @@
+.cost-refresh {
+  width: min(46rem, 92vw);
+  max-height: 85dvh;
+  border: 1px solid var(--border, #d1dae4);
+  border-radius: 12px;
+  padding: 1.3rem;
+  color: inherit;
+  box-shadow: 0 12px 44px #14253c21;
+}
+.cost-refresh[open] { display: flex; flex-direction: column; gap: 12px; }
+.cost-refresh::backdrop { background: #15213555; }
+.cost-refresh h2 { margin: 0; font-size: 18px; }
+.cost-refresh p { margin: 6px 0; line-height: 1.5; overflow-wrap: anywhere; }
+.cost-refresh-results { overflow: auto; font-variant-numeric: tabular-nums; }
+.cost-refresh-results details { padding-block: .5rem; border-top: 1px solid var(--border, #d1dae4); }
+.cost-refresh-results summary { cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }
+.cost-refresh-results .review { color: #85430f; }
+.cost-refresh .form-actions { margin: 0; justify-content: end; }
+/* Keep the quote options and search input clear of the extra pricing actions. */
+@media (min-width: 1200px) {
+  .costing-page .costing-list-command:has([data-cost-refresh="all"]) { flex-wrap: wrap; }
+  .costing-page .costing-list-command:has([data-cost-refresh="all"]) .costing-list-search { flex: 1 1 630px; }
+}

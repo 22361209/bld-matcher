@@ -57,6 +57,17 @@ class MaterialWeightsTest(unittest.TestCase):
         self.assertEqual([row["sync_id"] for row in self.repo.costing_candidates("KA8057")],
                          [get_material_item(self.conn, valid)["sync_id"]])
 
+    def test_material_inputs_reject_real_precision_loss_but_text_net_weight_is_preserved(self):
+        item_id = upsert_material_item(self.conn, self.row | {"net_weight": "0.080000000000000001"})
+        before = get_material_item(self.conn, item_id)
+        self.assertEqual(before["net_weight"], "0.080000000000000001")
+        for fields in ({"spec_text": "2.0000000000000001×100×1000"}, {"pieces": "1.0000000000000001"}):
+            with self.subTest(fields=fields), self.assertRaisesRegex(ValueError, "精确保存"):
+                upsert_material_item(self.conn, self.row | {"id": item_id} | fields)
+        with self.assertRaisesRegex(ValueError, "精确保存"):
+            import_materials_from_excel(self.conn, self.workbook("100.000000000000001"))
+        self.assertEqual(get_material_item(self.conn, item_id), before)
+
     def test_material_dimensions_and_pieces_must_be_finite_and_positive(self):
         for spec in ("0×100×100", "2×-100×100", "-2×100×100", "2--100-100", "2 -100 100", "NaN×10×1", "2×inf×1"):
             with self.subTest(spec=spec), self.assertRaises(ValueError):

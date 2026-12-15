@@ -3,7 +3,8 @@ from __future__ import annotations
 from datetime import datetime
 from hashlib import sha256
 import json
-from math import isfinite
+
+from app.modules.exact_money import exact_real
 
 
 ASSEMBLY = "焊接件"
@@ -26,11 +27,8 @@ def assembly_revision(assembly, links):
 
 
 def positive(value, label):
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        raise ValueError(f"{label}必须是正数。") from None
-    if not isfinite(number) or not 0 < number <= 1e12:
+    number = exact_real(value, label)
+    if not 0 < number <= 1e12:
         raise ValueError(f"{label}超出有效范围。")
     return number
 

@@ -43,7 +43,7 @@ class TestInquiryQuotePrices(WebAppTestBase):
 
         get_customer_service().create("报价确认客户", actor="tester")
         cls.quotes = get_quote_service()
-        for code, price in [("KWQ01", "80"), ("KWQ02", "88"), ("KWQ03", "80.19")]:
+        for code, price in [("KWQ01", "80"), ("KWQ02", "88"), ("KWQ03", "80.19"), ("KWQ04", "1.10")]:
             get_product_service().save({
                 "bld_no": code, "oe_no_1": "OE-" + code, "price_cny": price, "active": "1",
             }, actor="tester")
@@ -234,6 +234,65 @@ class TestInquiryQuotePrices(WebAppTestBase):
             book = load_workbook(io.BytesIO(response.get_data()), data_only=True)
             self.assertEqual(book.active.cell(2, 3).value, 10.13)
             book.close()
+
+    def test_rate_beyond_float_precision_agrees_across_workbooks_web_and_both_apis(self):
+        for suffix in ("xls", "xlsx"):
+            with self.subTest(suffix=suffix):
+                form = self.upload([["A", "OE-KWQ03"]], suffix=suffix)
+                form.update(price_mode="usd", exchange_rate="7.2000000000000001")
+                receipt = self.write(form)
+                record, = self.quotes.records_by_quote_no(receipt["quote_no"])
+                self.assertEqual((record.tax_price, record.currency), (10.12, "USD"))
+                self.assertEqual(self.attachment(receipt)[0][3], 10.12)
+        token = self.create_internal_api_token(scopes=["inquiries:run"])
+        headers = {"Authorization": f"Bearer {token}", "Idempotency-Key": "exact-usd"}
+        raw = '{"numbers":["OE-KWQ03"],"price_mode":"usd","exchange_rate":7.2000000000000001}'
+        for path in ("/api/internal/inquiry/numbers", "/api/v1/inquiries/analyze"):
+            response = self.client.post(path, data=raw, content_type="application/json", headers=headers)
+            self.assertEqual(response.status_code, 200)
+            payload = response.get_json()
+            self.assertEqual(payload.get("data", payload)["rows"][0]["export_price"], 10.12)
+
+    def test_xlsx_exports_reject_lossy_numeric_cells_before_publishing(self):
+        form = self.upload([["A", "OE-KWQ04"]])
+        token = self.create_internal_api_token(scopes=["inquiries:run", "artifacts:read"])
+        auth = {"Authorization": f"Bearer {token}"}
+
+        def number_export(rate):
+            return self.client.post(
+                "/api/v1/inquiries/export",
+                json={"numbers": ["OE-KWQ04"], "price_mode": "usd", "exchange_rate": rate, "source_name": "precise"},
+                headers={**auth, "Idempotency-Key": f"xlsx-precision-{rate}"},
+            )
+
+        # The settled value 555555555555555.56 fits a Python float round trip.
+        # XLSX would publish 555555555555555.6 instead.
+        before = self.state()
+        rate = "1.8e-15"
+        response = number_export(rate)
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.get_json()["error"]["code"], "inquiry.xlsx_price_precision")
+        form.update(price_mode="usd", exchange_rate=rate)
+        response = self.client.post("/match/download", data=form, headers={"Accept": "application/json"})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("XLSX 无法精确保存", response.get_json()["error"])
+        self.assertIn("XLSX 无法精确保存", self.write(form, status=400)["error"])
+        self.assertEqual(self.state(), before)
+
+        # 0.07 must still read back as a numeric cell in both workbooks.
+        response = number_export("14")
+        self.assertEqual(response.status_code, 201)
+        data = response.get_json()["data"]
+        self.assertEqual(data["rows"][0]["export_price"], 0.07)
+        with self.client.get(data["artifact"]["download_url"], headers=auth) as download:
+            self.assertEqual(download.status_code, 200)
+            book = load_workbook(io.BytesIO(download.get_data()), data_only=True)
+            try:
+                self.assertEqual(book.active["C2"].value, 0.07)
+            finally:
+                book.close()
+        receipt = self.write({**form, "exchange_rate": "14"})
+        self.assertEqual(self.attachment(receipt)[0][3], 0.07)
 
     def test_exchange_rate_errors_do_not_create_quotes_or_exports(self):
         form = self.upload([["A", "OE-KWQ03"]])

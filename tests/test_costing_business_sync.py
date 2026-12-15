@@ -6,10 +6,12 @@ import tempfile
 import unittest
 
 from app.modules.costing.business_sync import apply_costing, costing_state, export_costing, preview_costing, validate_costing
-from app.modules.costing.domain import CostingValidationError
+from app.modules.costing.component_usage import component_origin
+from app.modules.costing.domain import CostingValidationError, calculate_cost
 from app.modules.costing.repository import SQLiteCostingRepository, initialize_costing_database
 from app.modules.costing.service import CostingService
-from app.modules.costing.transfer_service import snapshot_digest
+from app.modules.costing.transfer_service import CostingTransferService, snapshot_digest
+from scripts.prepare_costing_baseline import build_baseline
 
 
 class CostingBusinessSyncTest(unittest.TestCase):
@@ -24,7 +26,8 @@ class CostingBusinessSyncTest(unittest.TestCase):
     @staticmethod
     def create(path, code):
         return CostingService(path).create({"code": code, "items": [
-            {"name": "测试件", "product_code": "TEST-007", "material_attribute": "外购", "amount": "23.47"}
+            {"name": "测试件", "category": "球头组件", "product_code": "0007", "spec": "10×20",
+              "material_attribute": "外购", "amount": "23.47"}
         ]}, actor="测试人")
 
     @staticmethod
@@ -118,6 +121,49 @@ class CostingBusinessSyncTest(unittest.TestCase):
         self.assertEqual(self.apply(self.export(self.source))["conflict"], 1)
         self.assertEqual(CostingService(self.target).get(record["id"])["code"], "A")
 
+    @staticmethod
+    def register_category(path, key, group):
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("INSERT INTO costing_line_categories VALUES (?, '支架组', ?, '[]', 1, 1)", (key, group))
+
+    def test_compares_category_history_even_when_both_current_sheets_removed_the_lines(self):
+        for path, code, group in ((self.target, "LOCAL", "球头组件"), (self.source, "REMOTE", "衬套组件")):
+            service = CostingService(path)
+            self.register_category(path, "d" * 32, group)
+            item = {"name": "焊接工费", "amount": "8", "category": "支架组"}
+            record = service.create({"code": code, "items": [item]}, actor="fixture")
+            self.assertEqual(record["items"][0]["category_id"], "d" * 32)
+            service.update(record["id"], {"items": []}, expected_version=1, actor="fixture")
+            with closing(sqlite3.connect(path)) as db, db:
+                # Simulate a foreign category present only in the revision.
+                db.execute("DELETE FROM costing_line_categories WHERE id=?", ("d" * 32,))
+        self.create(self.source, "OTHER")
+        self.references(self.source, {"rates": [{"name": "安装工费"}]})
+        local = self.export(self.target)
+        snapshot = self.export(self.source)
+        for operation in (self.preview, self.apply):
+            with self.assertRaisesRegex(CostingValidationError, "报价归属"):
+                operation(snapshot)
+        self.assertEqual(self.export(self.target), local)
+
+    def test_rechecks_local_dictionary_on_apply_and_allows_renamed_matching_groups(self):
+        self.register_category(self.source, "f" * 32, "衬套组件")
+        item = {"name": "支架", "amount": "8", "category": "支架组"}
+        CostingService(self.source).create({"code": "REMOTE", "items": [item]}, actor="fixture")
+        snapshot = self.export(self.source)
+        self.assertEqual(self.preview(snapshot)["counts"]["new"], 1)
+        with closing(sqlite3.connect(self.target)) as db, db:
+            db.execute("INSERT INTO costing_line_categories VALUES (?, '另一名称', '焊接组件', '[]', 1, 1)",
+                       ("f" * 32,))
+        for operation in (self.apply, self.preview):
+            with self.assertRaisesRegex(CostingValidationError, "报价归属"):
+                operation(snapshot)
+        self.assertEqual(self.export(self.target)["records"], [])
+        with closing(sqlite3.connect(self.target)) as db, db:
+            db.execute("UPDATE costing_line_categories SET group_key='衬套组件'")
+        self.assertEqual(self.apply(snapshot)["new"], 1)
+        self.assertEqual(self.export(self.target), snapshot)
+
     def test_tampering_and_partial_writes_use_caller_rollback(self):
         self.create(self.source, "ROLLBACK")
         snapshot = self.export(self.source)
@@ -180,17 +226,165 @@ class CostingBusinessSyncTest(unittest.TestCase):
         snapshot["digest"] = snapshot_digest(snapshot)
         self.assertEqual(self.apply(snapshot)["conflict"], 1)
 
-    def test_historical_amounts_sources_attributes_and_missing_fields_survive_round_trip(self):
-        self.create(self.source, "HIST")
-        snapshot = deepcopy(dict(self.export(self.source)))
-        for sheet in (snapshot["records"][0], snapshot["revisions"][0]["after"]):
-            sheet["items"][0]["line_total"] = "25.6000"
-            sheet["items"][0]["source_info"] = {"cell": "C41"}
-            sheet.update(known_subtotal="25.6000", calculated_cost="25.6000", net_cost="25.6000",
-                         effective_cost="25.6000", minimum_tax_price="30")
-            del sheet["suggested_tax_price"]
-        snapshot["digest"] = snapshot_digest(snapshot)
+    def test_changed_derived_values_and_old_row_formats_are_rejected_even_if_redigested(self):
+        original = self.create(self.source, "CURRENT")
+        snapshot = self.export(self.source)
+        self.assertEqual(snapshot["format_version"], 8)
+        for field, value in (("line_total", "25.6000"), ("source_info", {"cell": "C41"}),
+                             ("quote_role", "assembly"), ("part_code", "OLD"), ("category", "未规范")):
+            with self.subTest(field=field):
+                altered = deepcopy(dict(snapshot))
+                for sheet in (altered["records"][0], altered["revisions"][0]["after"]):
+                    sheet["items"][0][field] = value
+                altered["digest"] = snapshot_digest(altered)
+                for operation in (self.preview, self.apply):
+                    with self.assertRaises(CostingValidationError):
+                        operation(altered)
+                self.assertEqual(self.export(self.target)["records"], [])
         self.apply(snapshot)
-        returned = self.export(self.target)
-        self.assertEqual(returned["records"], snapshot["records"])
-        self.assertEqual(returned["revisions"], snapshot["revisions"])
+        recovered = CostingService(self.target).get(original["id"])
+        self.assertEqual(recovered, original)
+        row, = recovered["items"]
+        self.assertEqual((row["product_code"], row["spec"], row["material_attribute"]), ("0007", "10×20", "外购"))
+
+    def test_receiver_rejects_pre_cutover_snapshots_and_retired_links_inside_revisions(self):
+        receiver = CostingTransferService(self.target)
+        current = self.create(self.source, "K8301LA")
+        CostingService(self.source).update(current["id"], {"remark": "已核对"}, expected_version=1, actor="核算")
+        snapshot = self.export(self.source)
+        for version in range(1, 8):
+            old = {**snapshot, "format_version": version}
+            old["digest"] = snapshot_digest(old)
+            with self.subTest(version=version), self.assertRaises(CostingValidationError):
+                receiver.preview(old)
+            with self.assertRaises(CostingValidationError):
+                receiver.apply(old, expected_digest=old["digest"], actor="本机")
+        for key, value in (("pair", {"id": "a" * 32, "peer_id": "b" * 32}), ("peer_item_id", "c" * 32),
+                           ("pair_kind", "shared"), ("estimate_link", True)):
+            altered = deepcopy(dict(snapshot))
+            first, second = altered["revisions"]
+            for record in (first["after"], second["before"]):
+                target = record if key == "pair" else record["items"][0]
+                target[key] = value
+            altered["digest"] = snapshot_digest(altered)
+            for operation in (receiver.preview, self.preview, self.apply):
+                with self.subTest(field=key, operation=operation), self.assertRaises(CostingValidationError):
+                    operation(altered)
+        self.assertEqual(self.export(self.target)["records"], [])
+
+    def test_estimated_carton_restores_per_box_count_without_reusing_it_as_piece_quantity(self):
+        source = CostingService(self.source)
+        sheet = source.create({"code": "K8301A", "items": [
+            {"category": "外包装", "name": "纸箱", "mode": "estimate", "amount": "1", "unit_price": "12",
+             "estimate_mode": "package", "units_per_box": "24", "strap_rate": "0"},
+        ]}, actor="核算")
+        snapshot = self.export(self.source)
+        for value in ("estimate", None, []):
+            bad = deepcopy(dict(snapshot))
+            for record in (bad["records"][0], bad["revisions"][0]["after"]):
+                record["items"][0]["estimate_mode"] = value
+            bad["digest"] = snapshot_digest(bad)
+            with self.assertRaisesRegex(CostingValidationError, "原计价方式"):
+                self.apply(bad)
+        self.apply(snapshot)
+        target = CostingService(self.target)
+        self.assertEqual(target.get(sheet["id"]), sheet)
+        row, = sheet["items"]
+        self.assertEqual(row["units_per_box"], "24")
+        self.assertIsNone(row["quantity"])
+        restored = target.update(sheet["id"], {"items": [dict(row, mode="package")]}, expected_version=1, actor="核算")
+        self.assertEqual(restored["net_cost"], "0.5")
+        by_unit = target.update(sheet["id"], {"items": [dict(restored["items"][0], mode="unit", unit_price="3",
+                                                             quantity="1")]}, expected_version=2, actor="核算")
+        self.assertEqual(by_unit["net_cost"], "3")
+        self.assertEqual(by_unit["items"][0]["quantity"], "1")
+        self.assertNotIn("estimate_mode", by_unit["items"][0])
+
+    def test_conflicting_left_does_not_block_independent_right_sheet_or_its_revision(self):
+        left = self.create(self.source, "K8301LA")
+        right = self.create(self.source, "K8301RA")
+        base = self.export(self.source)
+        self.assertEqual(self.apply(base)["new"], 2)
+        local, remote = CostingService(self.target), CostingService(self.source)
+        saved = local.update(left["id"], {"remark": "本机"}, expected_version=1, actor="本机")
+        remote.update(right["id"], {"remark": "异机"}, expected_version=1, actor="异机")
+        summary = self.apply(self.export(self.source))
+        self.assertEqual((summary["stale"], summary["updated"]), (1, 1))
+        remote.update(left["id"], {"remark": "不同修改"}, expected_version=1, actor="异机")
+        third = remote.update(right["id"], {"remark": "第三版"}, expected_version=2, actor="异机")
+        snapshot = self.export(self.source)
+        preview = self.preview(snapshot)
+        self.assertEqual([row["label"] for row in preview["conflicts"]], ["K8301LA"])
+        self.assertEqual([row["label"] for row in preview["rows"]], ["K8301RA"])
+        self.assertFalse(preview["conflicts"][0]["selectable"])
+        summary = self.apply(snapshot)
+        self.assertEqual((summary["conflict"], summary["updated"]), (1, 1))
+        self.assertEqual(local.get(left["id"]), saved)
+        self.assertEqual(local.get(right["id"]), third)
+        self.assertEqual(self.apply(base)["stale"], 2)
+
+    @staticmethod
+    def baseline():
+        def use(code, qty):
+            return dict(category="球头组件", name="球头", mode="unit", product_code=code, component=True, quantity=qty)
+
+        return build_baseline(dict(batch="B", actor="核算", date="2026-01-01T08:00:00+08:00", sheets=[
+            dict(code="B1", kind="ball", expected_net=16, expected_manufacturing="12.5", items=[
+                dict(category="球头组件", name="球销", amount=13),
+                dict(category="外包装", name="外箱", amount="3.5")], scrap_credit_override="0.5"),
+            dict(code="B2", kind="ball", expected_net=25, expected_manufacturing=25, items=[use("B1", 2)]),
+            dict(code="A1", kind="arm", expected_net=25, expected_manufacturing=25, items=[use("B2", 1)]),
+            dict(code="A2", kind="arm", expected_net=2, expected_manufacturing=2, items=[
+                dict(category="焊接组件", name="主板", amount=2)]),
+        ]))
+
+    def test_recomputed_first_revision_cannot_swap_or_underprice_a_child_even_with_a_new_digest(self):
+        transfer = CostingTransferService(self.target)
+        for change in ("missing", "code", "type", "price", "delivery", "source"):
+            snapshot = self.baseline()
+            if change == "missing":
+                snapshot["records"] = [s for s in snapshot["records"] if s["code"] != "B1"]
+                snapshot["revisions"] = [r for r in snapshot["revisions"] if r["after"]["code"] != "B1"]
+            else:
+                record = next(r for r in snapshot["records"] if r["code"] == "B2")
+                line, = record["items"]
+                if change == "code":
+                    line["product_code"] = line["cost_source"]["code"] = "A2"
+                elif change == "type":
+                    line["cost_source"]["origin"] = component_origin("bushing", line["cost_source"]["id"])
+                else:
+                    if change == "source":
+                        record["source"] = "manual"
+                    line["unit_price"] = "0.5" if change == "price" else "16"
+                record.update(calculate_cost(record))
+                next(r for r in snapshot["revisions"] if r["record_id"] == record["id"])["after"] = record
+            snapshot["digest"] = snapshot_digest(snapshot)
+            for operation in (transfer.preview, self.preview, self.apply):
+                reason = "修订操作" if change == "source" else "子单"
+                with self.subTest(change=change, operation=operation), self.assertRaisesRegex(CostingValidationError, reason):
+                    operation(snapshot)
+            self.assertEqual(self.export(self.target)["records"], [])
+
+    def test_child_repriced_and_renamed_later_preserves_the_original_baseline_price(self):
+        initial = self.baseline()
+        CostingTransferService(self.source).apply(initial, expected_digest=initial["digest"], actor="核算")
+        child = next(r for r in initial["records"] if r["code"] == "B1")
+        source = CostingService(self.source)
+        updated = source.update(child["id"], {"code": "B1-NEW", "items": [
+            dict(category="球头组件", name="球销", amount=20)]}, expected_version=1, actor="核算")
+        self.assertEqual(updated["net_cost"], "19.5")
+        self.assertEqual(self.apply(self.export(self.source))["new"], 4)
+        restored = {r["code"]: r for r in self.export(self.target)["records"]}
+        self.assertEqual(restored["B2"]["items"][0]["unit_price"], "12.5")
+        self.assertEqual(restored["A1"]["net_cost"], "25")
+
+    def test_conflicting_child_blocks_dependent_writes_but_not_independent_sheets(self):
+        existing = self.create(self.target, "B1")
+        incoming = self.baseline()
+        preview = self.preview(incoming)
+        self.assertEqual([row["label"] for row in preview["conflicts"]], ["A1", "B1", "B2"])
+        self.assertEqual([row["label"] for row in preview["rows"]], ["A2"])
+        self.assertEqual(self.apply(incoming), preview["counts"])
+        records = {r["code"]: r for r in self.export(self.target)["records"]}
+        self.assertEqual(set(records), {"B1", "A2"})
+        self.assertEqual(records["B1"], existing)

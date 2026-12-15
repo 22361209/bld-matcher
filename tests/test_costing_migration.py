@@ -4,10 +4,13 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from flask import Flask
 
+from app import migrations
 from app.migrations import MIGRATIONS, run_migrations
+from app.modules.costing.domain import CostingNotFound
 from app.modules.costing.parts_service import PartsService
 from app.modules.costing.repository import initialize_costing_database
 from app.modules.costing.schema import COSTING_TABLES, install_schema
@@ -71,7 +74,7 @@ class CostingMigrationTest(unittest.TestCase):
             ).fetchone()[0], 1)
             service = CostingService(self.path)
             record = service.create({"code": "KEEP-PRODUCT", "kind": "arm", "items": [
-                {"name": "材料", "amount": "100"},
+                {"category": "焊接组件", "name": "材料", "amount": "100"},
             ]}, actor="keep-user")
             self.assertEqual(service.get(record["id"])["minimum_tax_price"], "137.5")
             self.assertEqual(service.revisions(record["id"])[0]["actor"], "keep-user")
@@ -91,27 +94,176 @@ class CostingMigrationTest(unittest.TestCase):
         finally:
             connection.close()
 
-    def test_part_library_upgrade_keeps_existing_cost_snapshots_and_starts_empty(self):
-        with sqlite3.connect(self.path) as db:
-            db.row_factory = sqlite3.Row
+    def legacy_ledger(self, *, trial=False):
+        db = sqlite3.connect(self.path)
+        self.addCleanup(db.close)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
+        dict(MIGRATIONS)["044_costing"](db)
+        if trial:
+            db.execute("CREATE TABLE costing_schema(version INTEGER PRIMARY KEY CHECK(version=1))")
+            db.execute("INSERT INTO costing_schema VALUES(1)")
+        else:
             db.execute("CREATE TABLE schema_migrations(id TEXT PRIMARY KEY)")
-            db.executemany("INSERT INTO schema_migrations VALUES (?)",
-                           [(key,) for key, _ in MIGRATIONS if key < "059_costing_parts"])
-            install_schema(db)
-            db.commit()
-            costs = CostingService(self.path)
-            original = costs.create({"code": "K-OLD", "kind": "arm", "items": [
-                {"name": "螺栓", "product_code": "001", "supplier": "甲", "amount": "3.8"},
-                {"name": "防尘罩", "amount": "2"},
-            ]}, actor="fixture")
-            revisions = costs.revisions(original["id"])
+            db.executemany("INSERT INTO schema_migrations VALUES (?)", [(k,) for k, _ in MIGRATIONS if k < "063"])
+        db.execute("""INSERT INTO costing_records VALUES
+            ('a','OLD','arm','历史','甲','乙','ready',2,'2020','2021','{"category": "旧分类", "amount": "2.0000"}')""")
+        db.execute("""INSERT INTO costing_revisions VALUES
+            (9,'a',1,'create','甲','2020',NULL,'{"amount": "1.0"}'),
+            (17,'a',2,'edit','乙','2021','{"amount": "1.0"}','{"category": "旧分类", "amount": "2.0000"}')""")
+        db.execute("INSERT INTO costing_reference_data VALUES ('workbook', '{}')")
+        db.commit()
+        return db
+
+    @staticmethod
+    def migrate_until(db, last):
+        steps = tuple(step for step in MIGRATIONS if step[0][:3] <= last)
+        with patch.object(migrations, "MIGRATIONS", steps):
             run_migrations(db)
+
+    def test_063_preserves_ledger_indexes_and_foreign_keys_and_allows_bushing(self):
+        db = self.legacy_ledger()
+        tables = ("costing_records", "costing_revisions", "costing_reference_data")
+        before = {name: db.execute(f"SELECT * FROM {name} ORDER BY 1").fetchall() for name in tables}
+        self.migrate_until(db, "063")
+        for table in tables:
+            self.assertEqual(db.execute(f"SELECT * FROM {table} ORDER BY 1").fetchall(), before[table])
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM costing_line_categories").fetchone()[0], 0)
+        self.assertEqual(db.execute("PRAGMA foreign_key_list(costing_revisions)").fetchone()["table"], "costing_records")
+        self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+        self.assertIn("costing_records_status", {r["name"] for r in db.execute("PRAGMA index_list(costing_records)")})
+        for sql in ("UPDATE costing_records SET kind='unsupported'", "DELETE FROM costing_records",
+                    "INSERT INTO costing_line_categories VALUES('x','测试','成品总装','[]',2,1)",
+                    "INSERT INTO costing_line_categories VALUES('x','测试','成品总装','[]',1,0)"):
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute(sql)
+        db.rollback()
+        db.execute("UPDATE costing_records SET kind='bushing'")
+        db.execute("INSERT INTO costing_revisions(record_id, version, action, actor, created_at, after_json) "
+                   "VALUES ('a',3,'edit','乙','2022','{}')")
+        self.assertGreater(db.execute("SELECT MAX(id) FROM costing_revisions").fetchone()[0], 17)
+        db.commit()
+        changes = db.total_changes
+        self.migrate_until(db, "063")
+        self.assertEqual(db.total_changes, changes)
+
+    def test_064_preserves_ledger_and_does_not_seed_prices_or_change_instance_identity(self):
+        db = self.legacy_ledger()
+        dict(MIGRATIONS)["063_costing_line_categories_and_bushing"](db)
+        db.execute("INSERT INTO schema_migrations VALUES ('063_costing_line_categories_and_bushing')")
+        db.commit()
+        before = list(db.iterdump())
+        db.set_authorizer(lambda action, name, *rest: sqlite3.SQLITE_DENY
+                          if action == sqlite3.SQLITE_CREATE_TABLE and name == "costing_source_identity" else sqlite3.SQLITE_OK)
+        with self.assertRaises(sqlite3.DatabaseError):
             run_migrations(db)
-            self.assertEqual(costs.get(original["id"]), original)
-            self.assertEqual(costs.revisions(original["id"]), revisions)
-            for table in ("costing_parts", "costing_part_prices", "costing_part_suppliers"):
-                self.assertEqual(db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0)
-            self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+        db.set_authorizer(None)
+        self.assertEqual(list(db.iterdump()), before)
+        self.migrate_until(db, "064")
+        after = set(db.iterdump())
+        self.assertTrue(set(before) <= after)
+        for name in ("tube_item_costs", "costing_grade_rates"):
+            self.assertEqual(db.execute(f"SELECT count(*) FROM {name}").fetchone()[0], 0)
+        identity, = db.execute("SELECT id FROM costing_source_identity").fetchall()
+        self.assertRegex(identity[0], r"^[0-9a-f]{32}$")
+        self.migrate_until(db, "064")
+        self.assertEqual(set(db.iterdump()), after)
+
+    def test_065_archives_ledger_verbatim_without_mixing_same_code_or_touching_related_data(self):
+        db = self.legacy_ledger()
+        self.migrate_until(db, "064")
+        db.execute("INSERT INTO costing_line_categories VALUES (?, '定制', '衬套组件', '[]', 1, 2)", ("b" * 32,))
+        db.execute("INSERT INTO costing_grade_rates VALUES (3, 'SPHC', '3.7000', '采购', '2025')")
+        db.execute("INSERT INTO tube_items(id,code,created_at,updated_at) VALUES (7,'KG-01','2025','2025')")
+        db.execute("INSERT INTO tube_item_costs VALUES (7, '外购', '1.02', NULL, NULL, 2, '2025', '采购')")
+        db.commit()
+        tables = ("costing_records", "costing_revisions", "costing_reference_data")
+        retained = ("costing_line_categories", "costing_source_identity", "costing_grade_rates", "tube_items", "tube_item_costs")
+
+        def rows(table):
+            return [tuple(r) for r in db.execute(f"SELECT * FROM {table} ORDER BY 1")]
+
+        before = {name: rows(name) for name in (*tables, *retained)}
+        run_migrations(db)
+        for name in tables:
+            self.assertEqual(rows(name), [])
+        for prefix, suffix in (("archive_", "_064"), ("", "")):
+            parent = db.execute(f"PRAGMA foreign_key_list({prefix}costing_revisions{suffix})").fetchone()
+            self.assertEqual(parent["table"], f"{prefix}costing_records{suffix}")
+        self.assertIn("costing_records_status", {r["name"] for r in db.execute("PRAGMA index_list(costing_records)")})
+        costs = CostingService(self.path)
+        self.assertEqual(costs.list()["total"], 0)
+        for read in (costs.get, costs.revisions):
+            with self.assertRaises(CostingNotFound):
+                read("a")
+        new = costs.create({"kind": "bushing", "code": "OLD", "items": [
+            {"name": "内套", "category": "衬套组件", "amount": "8"},
+        ]}, actor="tester")
+        self.assertEqual(costs.list(kind="bushing")["records"], [new])
+        self.assertEqual(costs.filter_options(kind="bushing")["kind"], [{"value": "bushing", "label": "衬套", "count": 1}])
+        self.assertEqual([r["actor"] for r in costs.revisions(new["id"])], ["tester"])
+        self.assertEqual(db.execute("SELECT ledger_format FROM costing_records").fetchone()[0], 8)
+        for sql in ("UPDATE costing_records SET ledger_format=7", "DELETE FROM costing_records",
+                    "DELETE FROM archive_costing_records_064"):
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute(sql)
+        db.rollback()
+        changes = db.total_changes
+        run_migrations(db)
+        self.assertEqual(db.total_changes, changes)
+        for name in retained:
+            self.assertEqual(rows(name), before[name], name)
+        for name in tables:
+            self.assertEqual(rows(f"archive_{name}_064"), before[name], name)
+        self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+    def test_065_interrupted_after_archive_rolls_back_renames_index_and_version(self):
+        db = self.legacy_ledger()
+        self.migrate_until(db, "064")
+        original = list(db.iterdump())
+        db.set_authorizer(lambda action, name, *rest: sqlite3.SQLITE_DENY
+                          if action == sqlite3.SQLITE_CREATE_TABLE and name == "costing_revisions" else sqlite3.SQLITE_OK)
+        with self.assertRaises(sqlite3.DatabaseError):
+            run_migrations(db)
+        db.set_authorizer(None)
+        self.assertEqual(list(db.iterdump()), original)
+        run_migrations(db)
+        self.assertEqual(db.execute("SELECT count(*) FROM archive_costing_revisions_064").fetchone()[0], 2)
+        self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+    def test_063_interrupted_rebuild_rolls_back_both_tables_and_version(self):
+        db = self.legacy_ledger()
+        original = list(db.iterdump())
+        db.set_authorizer(lambda action, name, *rest: sqlite3.SQLITE_DENY
+                          if action == sqlite3.SQLITE_DROP_TABLE and name == "costing_records_062" else sqlite3.SQLITE_OK)
+        with self.assertRaises(sqlite3.DatabaseError):
+            run_migrations(db)
+        db.set_authorizer(None)
+        self.assertEqual(list(db.iterdump()), original)
+        run_migrations(db)
+        self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+    def test_trial_rejects_legacy_data_without_mutating_history_or_creating_an_archive(self):
+        db = self.legacy_ledger(trial=True)
+        original = list(db.iterdump())
+        with self.assertRaisesRegex(ValueError, "备份"):
+            initialize_costing_database(self.path)
+        self.assertEqual(list(db.iterdump()), original)
+        self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+    def test_part_library_upgrade_keeps_existing_cost_snapshots_and_starts_empty(self):
+        db = self.legacy_ledger()
+        db.execute("DELETE FROM schema_migrations WHERE id >= '059_costing_parts'")
+        db.commit()
+        before = db.execute("SELECT * FROM costing_records").fetchall()
+        revisions = db.execute("SELECT * FROM costing_revisions ORDER BY id").fetchall()
+        run_migrations(db)
+        run_migrations(db)
+        self.assertEqual(db.execute("SELECT * FROM archive_costing_records_064").fetchall(), before)
+        self.assertEqual(db.execute("SELECT * FROM archive_costing_revisions_064 ORDER BY id").fetchall(), revisions)
+        for table in ("costing_parts", "costing_part_prices", "costing_part_suppliers"):
+            self.assertEqual(db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0)
+        self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
     def test_upgrade_from_059_backfills_categories_and_supplier_links_once_without_repricing(self):
         db = sqlite3.connect(self.path)
@@ -260,10 +412,14 @@ class CostingMigrationTest(unittest.TestCase):
         initialize_costing_database(self.path)
         service = CostingService(self.path)
         record = service.create({"code": "TRIAL", "kind": "ball", "items": []}, actor="trial")
+        with sqlite3.connect(self.path) as connection:
+            connection.execute("INSERT INTO costing_line_categories VALUES(?, '定制', '衬套组件', '[]', 1, 2)", ("a" * 32,))
         initialize_costing_database(self.path)
         self.assertEqual(service.get(record["id"]), record)
         with sqlite3.connect(self.path) as connection:
-            self.assertEqual(connection.execute("SELECT version FROM costing_schema").fetchall(), [(1,)])
+            self.assertEqual(connection.execute("SELECT version FROM costing_schema").fetchall(), [(8,)])
+            self.assertEqual(connection.execute("SELECT ledger_format FROM costing_records").fetchall(), [(8,)])
+            self.assertEqual(connection.execute("SELECT version FROM costing_line_categories").fetchall(), [(2,)])
 
     def test_cost_permissions_are_explicit_for_non_admin_and_support_cost_only_landing(self):
         levels = ("view_costs", "view_cost_list_full", "view_cost_details", "manage_costs")

@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
 from pathlib import Path
 from zoneinfo import ZoneInfo
+
+from app.modules.exact_money import fraction, quantize
 
 from .domain import CostingConflict, CostingNotFound, CostingValidationError
 from .grid import EMPTY_FILTER_VALUE, column_filter_options
@@ -18,7 +20,6 @@ TEXT_FIELDS = {"code": "零件编码", "category": "零件类别", "name": "零�
                "finish": "表面处理", "supplier": "供应商"}
 NUMERIC_FIELDS = ("weight_g", "unit_price", "kg_price")
 COLUMNS = (*TEXT_FIELDS, *NUMERIC_FIELDS)
-FOUR_PLACES = Decimal("0.0001")
 PAGE_SIZE = 50
 
 
@@ -45,7 +46,7 @@ def _amount(value: object, *, weight: bool = False) -> str:
         return ""
     if parsed is None or (weight and not parsed):
         raise CostingValidationError("单重必须大于零或留空。" if weight else "请填写报价单价。", field)
-    if parsed > 10_000_000 or parsed != parsed.quantize(FOUR_PLACES):
+    if parsed > 10_000_000 or parsed != quantize(fraction(parsed), 4):
         label = "单重" if weight else "单价"
         raise CostingValidationError(f"{label}不能超过 10000000，最多四位小数。", field)
     return format(parsed or Decimal(0), ".4f")
@@ -88,8 +89,8 @@ def _price(repository: PartsRepository, raw: object) -> dict | None:
 def _with_kg_price(row: dict) -> dict:
     row["kg_price"] = ""
     if row["unit_price"] and row["weight_g"]:
-        price = Decimal(row["unit_price"]) * 1000 / Decimal(row["weight_g"])
-        row["kg_price"] = str(price.quantize(FOUR_PLACES, rounding=ROUND_HALF_UP))
+        price = fraction(row["unit_price"]) * 1000 / fraction(row["weight_g"])
+        row["kg_price"] = str(quantize(price, 4))
     return row
 
 

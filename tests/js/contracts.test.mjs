@@ -17,6 +17,13 @@ test("preview rounds half cents up per line and strips only insignificant price 
   assert.equal(preview.upper, "壹元零贰分");
 });
 
+test("a product just below half a cent never rounds through an intermediate precision", () => {
+  const quantity = "0.004" + "9".repeat(80);
+  const preview = contractPreview([{ quantity, unitPrice: "1" }]);
+  assert.equal(preview.amount, "0.00");
+  assert.equal(preview.quantity, quantity);
+});
+
 test("preview preserves large amounts, zero separators and foreign currencies", () => {
   const preview = contractPreview([
     { quantity: "1", unitPrice: "100,010,001.06" },

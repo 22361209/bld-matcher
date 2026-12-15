@@ -7,10 +7,25 @@
 .costing-secondary { display: block; color: var(--linear-muted); max-width: 350px; white-space: normal; overflow-wrap: anywhere; }
 .costing-number { font-variant-numeric: tabular-nums; }
 .costing-row-actions { display: flex; gap: 14px; white-space: nowrap; }
+.costing-page .costing-list-command { display: flex; align-items: center; gap: 8px 14px; }
+.costing-list-command .costing-list-search { flex: 1 1 auto; min-width: 0; align-items: center; }
+.costing-list-search .costing-keyword { flex: 0 1 var(--search-field-width); }
+.costing-keyword input[name="q"] { width: 100%; min-width: 0; }
+.costing-list-command .command-actions { margin-block: 0; gap: 6px; }
+@media (min-width: 1200px) {
+  .costing-page .costing-list-command,
+  .costing-list-command .costing-list-search,
+  .costing-list-command .command-actions { flex-wrap: nowrap; }
+}
+@media (max-width: 760px) {
+  .costing-list-command .costing-list-search { flex: 1 1 100%; }
+  .costing-list-search .costing-keyword { flex: 1 1 120px; }
+  .costing-list-command .command-actions { margin-left: 0; justify-content: flex-start; }
+}
 .costing-list-table col[data-col="code"] { width: 146px; }
 .costing-list-table col[data-col="name"] { width: 180px; }
 .costing-list-table col[data-col="kind"] { width: 90px; }
-.costing-list-table col[data-col="calculated"], .costing-list-table col[data-col="approved"], .costing-list-table col[data-col="scrap"] { width: 110px; }
+.costing-list-table col[data-col="calculated"], .costing-list-table col[data-col="scrap"] { width: 110px; }
 .costing-list-table col[data-col="net"] { width: 125px; }
 .costing-list-table col[data-col="minimum_price"], .costing-list-table col[data-col="suggested_price"] { width: 140px; }
 .costing-list-table col[data-col="status"] { width: 135px; }
@@ -83,12 +98,17 @@
   .costing-summary-section .form-actions { border-top: 1px solid var(--linear-line); padding-top: 10px; }
   .costing-summary-section .form-actions .muted-text { font-size: 12px; }
 }
-.data-grid .costing-edit-table { width: 100%; min-width: 940px; }
+.data-grid .costing-edit-table { width: 100%; min-width: 1040px; }
 .costing-edit-table col[data-col="row"] { width: 56px; }
-.costing-edit-table col[data-col="category"] { width: 7%; }
-.costing-edit-table col[data-col="name"] { width: 11%; }
+.costing-edit-table col[data-col="category"] { width: 108px; }
+.costing-edit-table input[data-item-field="category"][aria-invalid="true"] {
+  border-color: var(--precision-danger);
+  box-shadow: inset 0 0 0 1px var(--precision-danger);
+}
+.costing-edit-table col[data-col="name"] { width: 10%; }
+.costing-edit-table col[data-col="spec"] { width: 8%; }
 .costing-edit-table col[data-col="product_code"] { width: 10%; }
-.costing-edit-table col[data-col="supplier"], .costing-edit-table col[data-col="material_attribute"] { width: 9%; }
+.costing-edit-table col[data-col="supplier"], .costing-edit-table col[data-col="material_attribute"] { width: 8%; }
 .costing-edit-table col[data-col="mode"] { width: 10%; }
 .costing-edit-table col[data-col="price"] { width: 12%; }
 .costing-edit-table col[data-col="usage"] { width: 10%; }

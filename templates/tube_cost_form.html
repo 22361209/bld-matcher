@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% set active_page = "tubes" if can("manage_tube_items") else "costs" %}
+{% block page_title %}{{ row.code }} · 单件成本{% endblock %}
+{% block page_id %}tubes.cost_edit{% endblock %}
+{% block page_type %}edit{% endblock %}
+{% block page_class %}shell narrow app-surface{% endblock %}
+{% block page_head %}<link rel="stylesheet" href="{{ url_for('static', filename='pages/tubes.css', v=static_version('pages/tubes.css')) }}">{% endblock %}
+{% block page_scripts %}<script type="module" src="{{ url_for('static', filename='pages/tube_cost_form.js', v=static_version('pages/tube_cost_form.js')) }}"></script>{% endblock %}
+{% block page_content %}
+<form class="form-card tube-form" method="post" action="{{ edit_url }}" data-tube-cost-form>
+  {{ csrf_field() }}
+  <input type="hidden" name="revision" value="{{ fields.revision }}">
+  <div class="form-span-2 tube-cost-identity">
+    <strong>{{ row.code }} · {{ row.name }}</strong>
+    <span>{{ row.spec }}</span>
+    <span>单根耗料重量 {% if row.weight_kg is not none %}{{ row.weight_kg }} kg{% else %}未填写{% endif %}</span>
+    <span>当前单件成本 {% if row.unit_price %}{{ row.unit_price }} 元{% else %}—{% endif %}</span>
+  </div>
+  {% if error %}<div class="message error form-span-2" role="alert">{{ error }}</div>{% endif %}
+  <fieldset class="tube-weight-fields form-span-2">
+    <legend>单件成本计价方式</legend>
+    <div class="tube-cost-options">
+      <div data-tube-price-option>
+        <label class="checkbox-field"><input type="radio" name="material_attribute" value="外购" required{% if fields.material_attribute == '外购' %} checked{% endif %}>外购成品</label>
+        <label>成品单价（元/件）<input name="purchase_price" inputmode="decimal" value="{{ fields.purchase_price or '' }}"></label>
+      </div>
+      <div data-tube-price-option>
+        <label class="checkbox-field"><input type="radio" name="material_attribute" value="委外加工" required{% if fields.material_attribute == '委外加工' %} checked{% endif %}>自购毛坯管，委外加工</label>
+        <label>管材单价（元/kg）<input name="raw_price" inputmode="decimal" value="{{ fields.raw_price or '' }}"></label>
+        <label>委外加工费（元/件）<input name="processing_fee" inputmode="decimal" value="{{ fields.processing_fee or '' }}"></label>
+        <p class="tube-field-help">单件成本 = 单根耗料重量 × 管材单价 + 委外加工费</p>
+      </div>
+    </div>
+  </fieldset>
+  <p class="tube-field-help form-span-2">单件成本不乘采购基数。只保存选中的计价方式及对应单价。借用编号沿用来源管件的成本，已保存的成本单保持原价。</p>
+  <div class="form-actions form-span-2">
+    <a class="linear-button subtle" href="{{ back_url }}">返回管件成本</a>
+    {% if stale %}<a class="linear-button primary" href="{{ edit_url }}">重新核对</a>
+    {% else %}<button class="linear-button primary" type="submit">保存单件成本</button>{% endif %}
+  </div>
+</form>
+{% endblock %}

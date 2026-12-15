@@ -6,12 +6,12 @@ from openpyxl import Workbook, load_workbook
 
 from app.database import connect
 from app.modules.costing.domain import CostingValidationError
-from app.modules.costing.weight_lookup import CostWeightLookup
+from app.modules.costing.service import CostingService
 from app.modules.materials.bom_query import MaterialBOM
 from app.modules.materials.bom_store import update_bom
 from app.modules.tubes.repository import TubeUnitOfWork
 from app.modules.tubes.service import TubeService
-from tests.test_costing_import import write_fixture
+from tests.workbook_fixture import write_fixture
 
 
 class TubeCodeIdentityTest(unittest.TestCase):
@@ -61,10 +61,12 @@ class TubeCodeIdentityTest(unittest.TestCase):
         lower = self.detail("ke1001")
         self.assertEqual((lower["code"], lower["spec_text"], lower["weight_kg"]), ("ke1001", "Ø40×32", None))
         self.assertEqual(self.detail("KE1001")["weight_kg"], 0.5)
-        lookup = CostWeightLookup("fixture", tubes=self.tubes)
+        costs = CostingService(self.path)
         for code in ("ke1001", "Ke1001", "KE1001"):
             with self.assertRaisesRegex(CostingValidationError, "大小写"):
-                lookup.candidates(code, "tube")
+                costs.lookup_prices(code)
+            with self.assertRaisesRegex(ValueError, "大小写"):
+                self.tubes.costing_candidates(code)
         for fields in ({"borrowed_codes": "ke1001"}, {"borrowed_from": "ke1001"}):
             with self.assertRaisesRegex(ValueError, "大小写"):
                 self.tubes.save(self.tube | {"code": "SECOND"} | fields, actor="test")

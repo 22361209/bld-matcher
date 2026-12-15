@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from contextlib import closing
 from datetime import date, datetime
+from decimal import Decimal, InvalidOperation
 import json
-import math
 import re
 from pathlib import Path
 
@@ -12,6 +12,7 @@ from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
 
 from .matcher import compact_text
+from .modules.exact_money import fraction
 from .platform.excel_cells import MISSING_FORMULA_RESULT, identifier_value, xls_input_problem, xls_number_format
 
 
@@ -37,14 +38,16 @@ def _norm_header(value: object) -> str:
     return re.sub(r"[^A-Z0-9\u4e00-\u9fff]+", "", str(value or "").upper())
 
 
-def _parse_price(value: object) -> float | None:
+def _parse_price(value: object) -> str | None:
     text = re.sub(r"^[¥￥]\s*", "", compact_text(value))
     if not text or ("," in text and not re.fullmatch(r"[+-]?\d{1,3}(?:,\d{3})+(?:\.\d*)?(?:[eE][+-]?\d+)?", text)):
         return None
     try:
-        amount = float(text.replace(",", ""))
-        return amount if math.isfinite(amount) else None
-    except ValueError:
+        # Keep all source digits until the quote service settles the four-place unit price.
+        amount = Decimal(text.replace(",", ""))
+        fraction(amount)
+        return str(amount)
+    except (InvalidOperation, ValueError):
         return None
 
 

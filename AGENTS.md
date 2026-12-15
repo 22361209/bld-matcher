@@ -135,6 +135,7 @@ missing or insufficient.
 - AI and automation must use authenticated application APIs, never direct runtime database access.
 - Architecture, framework, database, queue, external AI provider, or breaking API changes require an ADR under `docs/adr/`.
 - Existing exceptions are frozen in `policy/legacy_allowlist.json`. Do not add new entries merely to make a check pass.
+- Use exact fractions for every calculation affecting money. Round only at the final business settlement defined in [ADR 0066](docs/adr/0066-exact-money.md). Cover new formulas in the mandatory pricing tests.
 - Before commit or deployment, run `uv run python scripts/verify.py`. Required checks must pass.
 
 Full rules live in `PROJECT_CONSTITUTION.md`. The machine-enforced subset lives in `scripts/check_project_contract.py`.

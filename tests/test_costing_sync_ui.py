@@ -11,6 +11,7 @@ class CostingSyncWebPreviewTest(WebAppTestBase):
         from app.database import connect
         from app.modules.business_sync.infrastructure import BusinessSyncRepository
         from app.modules.business_sync.service import BusinessSyncService
+        from app.modules.costing.repository import SQLiteCostingRepository
         from app.modules.costing.service import CostingService
 
         self.login()
@@ -19,11 +20,13 @@ class CostingSyncWebPreviewTest(WebAppTestBase):
             pass
         source = CostingService(source_db)
         local = self.web.app.extensions["costing_service"]
-        common = {"code": "SYNC-UI-CONFLICT", "items": [{"name": "示例工序", "amount": "12"}]}
-        source.import_records([common, {**common, "code": "SYNC-UI-NEW"}], actor="源端",
-                              references={"rates": [{"name": "示例工序", "amount": "15"}]})
-        existing = local.import_records([common], actor="当前端",
-                                        references={"rates": [{"name": "示例工序", "amount": "10"}]})["records"][0]
+        common = {"code": "SYNC-UI-CONFLICT", "items": [{"category": "焊接组件", "name": "示例工序", "amount": "12"}]}
+        source.create(common, actor="源端")
+        source.create({**common, "code": "SYNC-UI-NEW"}, actor="源端")
+        existing = local.create(common, actor="当前端")
+        for path, amount in ((source_db, "15"), (local.db_path, "10")):
+            with connect(path) as db:
+                SQLiteCostingRepository(db).save_references({"rates": [{"name": "示例工序", "amount": amount}]})
         package = BusinessSyncService(BusinessSyncRepository(source_db, allow_costing=True)).export(
             output_path=self.root / "costs-ui.tar.gz", selected=("costing",), actor="源端",
         )
@@ -34,6 +37,7 @@ class CostingSyncWebPreviewTest(WebAppTestBase):
         html = preview.get_data(as_text=True)
         self.assertIn('id="import-preview-costing"', html)
         self.assertIn("2 张成本单、2 行明细、2 条修改记录及参考资料", html)
+        self.assertIn("每张成本单独立同步", html)
         self.assertIn("SYNC-UI-CONFLICT", html)
         self.assertIn("有冲突的成本单保留当前端版本", html)
         self.assertIn("SYNC-UI-NEW", html)

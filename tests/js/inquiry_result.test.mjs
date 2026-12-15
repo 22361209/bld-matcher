@@ -43,6 +43,15 @@ test("inquiry prices reject touched blanks, out-of-range values, and fractional 
   });
 });
 
+test("fractional cents have no tolerance even beyond binary float precision", () => {
+  for (const text of ["80.0000000001", "1.00000000000000000001", "99999999.990000000001", "1e-99999"]) {
+    assert.equal(validateInquiryPrice(text).valid, false);
+  }
+  assert.equal(validateInquiryPrice("99999999.990000").normalized, "99999999.99");
+  assert.equal(validateInquiryPrice("1e-2").normalized, "0.01");
+  assert.equal(inquiryPriceAdjustment("2.67", "2.67499999999999999999").override, null);
+});
+
 test("zero remains an explicit override when the catalog price is missing or nonzero", () => {
   assert.equal(inquiryPriceAdjustment("0", "").override, "0.00");
   assert.equal(inquiryPriceAdjustment("0.00", "58").override, "0.00");

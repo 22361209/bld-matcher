@@ -32,17 +32,20 @@ def list_audit_logs(
     actor: str = "",
     limit: int = 300,
     include_catalog_prices: bool = True,
+    include_cost_prices: bool = False,
 ) -> list[sqlite3.Row]:
-    sql = "SELECT * FROM audit_logs"
-    if not include_catalog_prices:
-        # Apply the same redaction to text search and rendered log entries.
-        sql = """SELECT * FROM (
-            SELECT id, action, target_type, target_key, actor, created_at,
-                CASE WHEN target_type = 'product' AND detail LIKE '%含税单价%'
-                     THEN '该操作涉及目录单价，详情已隐藏。' ELSE detail END AS detail
-            FROM audit_logs
-        )"""
-    params: list[object] = []
+    # Filter and render the same projection. Earlier steel price logs stored
+    # the amounts in detail, including the price before the change.
+    sql = """SELECT * FROM (
+        SELECT id, action, target_type, target_key, actor, created_at,
+            CASE WHEN NOT ? AND target_type = 'product' AND detail LIKE '%含税单价%'
+                 THEN '该操作涉及目录单价，详情已隐藏。'
+                 WHEN NOT ? AND target_type = 'costing_grade_rate'
+                 THEN '该操作涉及冲压材料单价，详情已隐藏。'
+                 ELSE detail END AS detail
+        FROM audit_logs
+    )"""
+    params: list[object] = [include_catalog_prices, include_cost_prices]
     clauses: list[str] = []
     if query.strip():
         key = f"%{query.strip()}%"

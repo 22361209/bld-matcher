@@ -13,7 +13,7 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.chart import BarChart, Reference
 
 from app import material_sheet as sheets
-from tests.test_costing_import import write_fixture
+from tests.workbook_fixture import write_fixture
 
 
 class MaterialSheetTest(unittest.TestCase):

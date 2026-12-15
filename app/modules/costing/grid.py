@@ -9,7 +9,7 @@ from .formatters import format_cost_money
 
 
 COLUMN_FILTER_FIELDS = (
-    "code", "name", "kind", "calculated", "approved", "scrap", "net",
+    "code", "name", "kind", "calculated", "scrap", "net",
     "minimum_price", "suggested_price", "status",
 )
 PRICE_LIST_COLUMNS = ("code", "name", "kind", "minimum_price", "suggested_price")
@@ -19,11 +19,11 @@ EMPTY_FILTER_VALUE = "__empty__"
 _VEHICLE_LITERAL = "__vehicle__:"
 _LEGACY_ARM_PREFIX = "摆臂 / "
 MONEY_FIELDS = {
-    "calculated": "calculated_cost", "approved": "approved_cost", "scrap": "scrap_credit",
+    "calculated": "calculated_cost", "scrap": "scrap_credit",
     "net": "net_cost", "minimum_price": "minimum_tax_price", "suggested_price": "suggested_tax_price",
 }
 FULL_LIST_RECORD_FIELDS = (*LIST_IDENTITY_FIELDS, *MONEY_FIELDS.values(), "status")
-LABELS = {"kind": COST_KIND_LABELS, "status": {"ready": "资料完整", "draft": "待补充 / 核对"}}
+LABELS = {"kind": COST_KIND_LABELS, "status": {"ready": "已计价", "draft": "—"}}
 
 
 def _vehicle_value(label: str) -> str:
@@ -74,8 +74,7 @@ def vehicle_parts(record: Mapping[str, object]) -> tuple[str, ...]:
 def column_value(record: Mapping[str, object], field: str) -> str:
     if field in MONEY_FIELDS:
         value = record.get(MONEY_FIELDS[field])
-        # An empty legacy deduction applies zero, while its editable input stays empty.
-        displayed = format_cost_money("0" if field == "scrap" and value in (None, "") else value)
+        displayed = format_cost_money(value)
         return EMPTY_FILTER_VALUE if displayed == "—" else displayed
     if field == "name":
         return _vehicle_value(" / ".join(vehicle_parts(record)))

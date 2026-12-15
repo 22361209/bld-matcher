@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from app.matcher import compact_text
+from app.modules.exact_money import exact_real
 
 from .bom_common import positive
 from .domain import material_grade_for_code
@@ -14,10 +15,7 @@ def _parse_required_float(value: object, label: str) -> float:
     text = compact_text(value)
     if not text:
         raise ValueError(f"{label}不能为空。")
-    try:
-        return float(text)
-    except ValueError as exc:
-        raise ValueError(f"{label}必须是数字：{text}") from exc
+    return exact_real(text, label)
 
 
 def _format_material_int(value: float) -> int | float:

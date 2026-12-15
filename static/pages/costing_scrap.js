@@ -1,33 +1,17 @@
 import {costQuantityLabel} from "./costing_numbers.js";
 
-export function createScrapSummary(form, format, editable) {
-  const mode = form.elements.namedItem("scrap_mode");
-  const auto = () => mode.value === "auto";
-  const applyMode = () => {
-    for (const [selector, show] of [["[data-scrap-auto]", auto()], ["[data-scrap-legacy]", !auto()]]) {
-      for (const node of form.querySelectorAll(selector)) {
-        node.hidden = !show;
-        for (const input of node.querySelectorAll("input")) input.disabled = !show;
-      }
-    }
-  };
-  const adopt = () => {
-    if (!editable || auto()) return;
-    mode.value = "auto";
-    applyMode();
-  };
+export function createScrapSummary(form, format) {
   const update = (calculated) => {
     const known = calculated.scrap_known_weight;
     const knownText = known == null ? "—" : format(known);
-    form.querySelector("[data-scrap-weight]").textContent = auto() ? knownText : "—";
-    form.querySelector("[data-scrap-complete]").textContent = auto() ? calculated.scrap_complete === false ? `已知片件小计 ${format(calculated.scrap_known_amount)} 元，部分重量待补` : "" : "沿用历史抵减额";
+    form.querySelector("[data-scrap-weight]").textContent = knownText;
+    form.querySelector("[data-scrap-complete]").textContent = calculated.scrap_complete === false && calculated.scrap_known_amount != null ? `已知片件小计 ${format(calculated.scrap_known_amount)} 元` : "";
     const actual = form.elements.namedItem("scrap_credit_override");
     actual.placeholder = "自动跟随";
-    form.querySelector("[data-scrap-applied]").textContent = calculated.scrap_credit == null ? "自动抵减待核对。" :
+    form.querySelector("[data-scrap-applied]").textContent = calculated.scrap_credit == null ? "" :
       actual.value === "" ? `自动采用 ${format(calculated.scrap_credit)} 元/件。` : `手动采用 ${format(calculated.scrap_credit)} 元/件。`;
     const container = form.querySelector("[data-linked-scrap]");
     container.replaceChildren();
-    if (!auto()) return;
     const lines = calculated.items.filter((item) => item.weight_source?.kind === "stamping" || item.scrap_expected);
     if (!lines.length) return;
     const table = document.createElement("table"); table.className = "data-table costing-scrap-table";
@@ -42,11 +26,10 @@ export function createScrapSummary(form, format, editable) {
       const src = item.weight_source;
       row.insertCell().textContent = [item.name, item.product_code].filter(Boolean).join(" · ");
       for (const [index, value] of [src?.gross_weight, src?.net_weight, item.scrap_weight, item.quantity ?? "1", item.scrap_total_weight].entries()) {
-        row.insertCell().textContent = (index === 3 ? costQuantityLabel : format)(value, "待补");
+        row.insertCell().textContent = (index === 3 ? costQuantityLabel : format)(value, "—");
       }
     }
     const scroll = document.createElement("div"); scroll.className = "data-table-scroll"; scroll.append(table); container.append(scroll);
   };
-  applyMode();
-  return {auto, adopt, update};
+  return {update};
 }

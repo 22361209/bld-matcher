@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-16",
+  "version": "unreleased",
+  "title": "成本单标题显示产品类型，精简列表页脚",
+  "entries": [
+    "成本单型号旁显示当前产品类型、车系和适用车型。切换类型时标题同步更新，原产品名称保留在资料中。",
+    "成本列表底部移除单位和最低含税售价公式，保留翻页、跳转和条数。"
+  ],
+  "impact": {"data": "none", "api": "compatible", "operations": "quick-update"}
+}

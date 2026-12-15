@@ -1,12 +1,12 @@
 import { renderInquiryProductImage } from "./inquiry_result_images.js?v=20260808-1";
-import { applyInquiryRowProduct, resetInquirySelection } from "./inquiry_result_options.js?v=20261213-3";
+import { applyInquiryRowProduct, resetInquirySelection } from "./inquiry_result_options.js?v=20261214-1";
 import {
   createInquiryRequestGate,
   formatCatalogPrice,
   inquiryProductDisplay,
   rankInquiryProducts,
   validateInquiryPrice,
-} from "./inquiry_result_rules.js?v=20261213-3";
+} from "./inquiry_result_rules.js?v=20261214-1";
 
 export const setupInquiryProductPicker = (root, adjustments) => {
   const doc = root.nodeType === 9 ? root : root.ownerDocument;

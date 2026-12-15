@@ -1,0 +1,53 @@
+.costing-transfer .workspace-command {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.costing-transfer-upload {
+  display: grid;
+  grid-template-columns: minmax(0, 520px) max-content;
+  align-items: center;
+  padding: 16px 16px 0;
+}
+
+.costing-transfer-upload .file-picker {
+  display: block;
+  cursor: pointer;
+}
+
+.costing-transfer-upload .file-picker-input {
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+}
+
+.costing-transfer-upload .file-picker-button {
+  gap: 6px;
+}
+
+.costing-transfer .costing-note {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.costing-transfer .costing-note + .costing-note {
+  padding-top: 0;
+}
+
+.costing-transfer .form-actions {
+  padding: 12px 16px;
+}
+
+@media (max-width: 600px) {
+  .costing-transfer-upload {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 12px 12px 0;
+  }
+
+  .costing-transfer .costing-note,
+  .costing-transfer .form-actions {
+    padding-inline: 12px;
+  }
+}

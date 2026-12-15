@@ -239,25 +239,18 @@
       "rule": "/costs/<record_id>"
     },
     {
-      "endpoint": "costing_import.import_page",
+      "endpoint": "costing.categories",
       "methods": [
         "GET"
       ],
-      "rule": "/costs/import"
+      "rule": "/costs/categories"
     },
     {
-      "endpoint": "costing_import.apply_import",
+      "endpoint": "costing.change_category",
       "methods": [
         "POST"
       ],
-      "rule": "/costs/import/apply"
-    },
-    {
-      "endpoint": "costing_import.preview_import",
-      "methods": [
-        "POST"
-      ],
-      "rule": "/costs/import/preview"
+      "rule": "/costs/categories"
     },
     {
       "endpoint": "costing_material_prices.page",
@@ -293,34 +286,6 @@
         "POST"
       ],
       "rule": "/costs/new"
-    },
-    {
-      "endpoint": "costing.pairs",
-      "methods": [
-        "GET"
-      ],
-      "rule": "/costs/pairs"
-    },
-    {
-      "endpoint": "costing.mirror_selected",
-      "methods": [
-        "POST"
-      ],
-      "rule": "/costs/pairs"
-    },
-    {
-      "endpoint": "costing.pair_review",
-      "methods": [
-        "GET"
-      ],
-      "rule": "/costs/pairs/<record_id>"
-    },
-    {
-      "endpoint": "costing.apply_pair",
-      "methods": [
-        "POST"
-      ],
-      "rule": "/costs/pairs/<record_id>"
     },
     {
       "endpoint": "costing_parts.index",
@@ -393,6 +358,20 @@
       "rule": "/costs/preview"
     },
     {
+      "endpoint": "costing_refresh.reference_lookup",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/costs/references/lookup"
+    },
+    {
+      "endpoint": "costing_refresh.refresh",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/costs/refresh/<action>"
+    },
+    {
       "endpoint": "costing.rules",
       "methods": [
         "GET"
@@ -419,41 +398,6 @@
         "GET"
       ],
       "rule": "/costs/transfer/export"
-    },
-    {
-      "endpoint": "costing_transfer.historical_scrap",
-      "methods": [
-        "GET"
-      ],
-      "rule": "/costs/transfer/historical-scrap"
-    },
-    {
-      "endpoint": "costing_transfer.apply_historical_scrap",
-      "methods": [
-        "POST"
-      ],
-      "rule": "/costs/transfer/historical-scrap"
-    },
-    {
-      "endpoint": "costing_transfer.preview_historical_scrap",
-      "methods": [
-        "POST"
-      ],
-      "rule": "/costs/transfer/historical-scrap/preview"
-    },
-    {
-      "endpoint": "costing_transfer.line_codes",
-      "methods": [
-        "GET"
-      ],
-      "rule": "/costs/transfer/line-codes"
-    },
-    {
-      "endpoint": "costing_transfer.apply_line_codes",
-      "methods": [
-        "POST"
-      ],
-      "rule": "/costs/transfer/line-codes"
     },
     {
       "endpoint": "costing_transfer.preview",
@@ -1469,6 +1413,41 @@
         "GET"
       ],
       "rule": "/tubes/<int:item_id>/edit"
+    },
+    {
+      "endpoint": "tube_costs.index",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/tubes/costs"
+    },
+    {
+      "endpoint": "tube_costs.edit",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/tubes/costs/<int:item_id>"
+    },
+    {
+      "endpoint": "tube_costs.save",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/tubes/costs/<int:item_id>"
+    },
+    {
+      "endpoint": "tube_costs.apply",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/tubes/costs/apply"
+    },
+    {
+      "endpoint": "tube_costs.preview",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/tubes/costs/preview"
     },
     {
       "endpoint": "tube_items_fragment",

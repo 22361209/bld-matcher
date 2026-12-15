@@ -42,6 +42,8 @@
 | `OPS-003` | 自动 | Web 与 API 使用结构化日志字段与稳定错误；异常文本外泄计数为零 | 将日志 Schema 接入集中采集验证 |
 | `OPS-004` | 自动 | 无副作用 Web readiness 分项检查 DB/迁移/业务探针，`runtime_probe` 校验 live/ready/login | 部署平台把 probe 设为发布阻断 |
 | `OPS-005` | 部分自动 | 可配置保留期、默认 dry-run、受控路径、活跃 artifact 保护、应用清理审计与测试 | 在生产调度 maintenance profile 并监控执行结果 |
+| `MONEY-001` | 部分自动 | [运算检查](../../scripts/check_money.py)与[金额结算](../../app/modules/exact_money.py)，成本、询价、报价、合同分数边界实测 | 评审新增公式的完整数据流和结算点，补充业务样单 |
+| `MONEY-002` | 部分自动 | [必测组](../../scripts/run_unittests.py)在专项、快速和全量验收中阻断缺组、跳过和失败 | 新增业务结算点同时核对 ADR、界面和验收数据 |
 | `GOV-001` | 自动 | 代码/配置/页面变化必须有 JSON change fragment | 发布汇总器 |
 | `GOV-002` | 部分自动 | 核心文件变化必须有 ADR | 扩大 ADR 触发器覆盖外部数据流 |
 | `GOV-003` | 自动 | 本机和 CI 共用 `scripts/verify.py`，阻断平台、合同、材料、询价 Excel 与运行边界类型漂移，并从隔离数据库精确比较 Flask 路由与 OpenAPI 提交快照 | 逐步把其余历史领域模块纳入 Pyright |

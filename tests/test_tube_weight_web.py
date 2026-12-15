@@ -72,10 +72,10 @@ class TubeWeightWebTest(WebAppTestBase):
     def csrf(self):
         return FormFields(self.client.get("/tubes/new").get_data(as_text=True)).field("csrf_token")["value"]
 
-    def lookup(self, code):
-        response = self.client.get("/costs/weight-lookup", query_string={"code": code, "kind": "tube"})
-        self.assertEqual(response.status_code, 200)
-        return response.get_json()["candidates"]
+    def resolved_weight(self, code):
+        row = self.tubes.bom_detail(code)
+        self.assertEqual(row["code"], code)
+        return Decimal(str(row["weight_kg"])) if row["weight_kg"] is not None else None
 
     def test_new_form_defaults_to_auto_without_guessing_length(self):
         response = self.client.get("/tubes/new")
@@ -153,7 +153,7 @@ class TubeWeightWebTest(WebAppTestBase):
         current = self.tubes.get_item(item_id)
         self.assertEqual((current["weight_mode"], current["weight_kg"], current["weight_length_mm"]),
                          ("manual", float(precision), 50))
-        self.assertEqual(Decimal(self.lookup("KG6028")[0]["gross_weight"]), Decimal(precision))
+        self.assertEqual(self.resolved_weight("KG6028"), Decimal(precision))
 
     def test_other_kg_code_keeps_general_automatic_calculation(self):
         response = self.client.post("/tubes/save", data=self.payload(code="KG8097"))
@@ -184,7 +184,7 @@ class TubeWeightWebTest(WebAppTestBase):
         self.assertEqual(record["weight_mode"], "auto")
         self.assertIsNone(record["weight_length_mm"])
         self.assertIsNone(record["weight_kg"])
-        self.assertEqual(self.lookup(self.code), [])
+        self.assertIsNone(self.resolved_weight(self.code))
 
     def test_invalid_new_input_returns_400_and_preserves_values_and_new_title(self):
         data = self.payload(weight_length_mm="不是数字", active="0", note="保留备注 & 尺寸", weight_kg="123")
@@ -275,12 +275,12 @@ class TubeWeightWebTest(WebAppTestBase):
             alias_edit = self.payload(id=str(alias_id), code=alias, borrowed_from=other, weight_mode=mode,
                                       weight_kg="", note="只改备注")
             self.assertEqual(self.client.post("/tubes/save", data=alias_edit).status_code, 302)
-            self.assertEqual(Decimal(self.lookup(alias)[0]["gross_weight"]), Decimal(".4"))
+            self.assertEqual(self.resolved_weight(alias), Decimal(".4"))
             self.tubes.save(dict(owner, borrowed_codes=""), actor="qa")
             self.assertEqual(self.client.post("/tubes/save", data=stale).status_code, 409)
             self.assertEqual(self.tubes.get_item(alias_id)["weight_mode"], mode)
             expected = Decimal(".9" if mode == "manual" else ".1353899503125")
-            self.assertEqual(Decimal(self.lookup(alias)[0]["gross_weight"]), expected)
+            self.assertEqual(self.resolved_weight(alias), expected)
             fresh = self.payload(id=str(first_id), borrowed_codes=alias)
             self.assertEqual(self.client.post("/tubes/save", data=fresh).status_code, 302)
             old = self.payload(id=str(owner_id), code=other, borrowed_codes=alias)
@@ -355,42 +355,61 @@ class TubeWeightWebTest(WebAppTestBase):
                     saved = self.tubes.get_item(alias_id)
                     self.assertEqual(saved["weight_kg"], expected)
                     self.assertEqual(saved["note"], "只更新备注")
-                    self.assertEqual(Decimal(self.lookup(alias)[0]["gross_weight"]), Decimal("0.1353899503125"))
+                    self.assertEqual(self.resolved_weight(alias), Decimal("0.1353899503125"))
 
         source = self.tubes.get_item(source_id)
         self.tubes.save({**source, "borrowed_codes": ""}, actor="fixture")
-        detached = self.lookup(self.code + "-MANUAL")
-        self.assertEqual(Decimal(detached[0]["gross_weight"]), Decimal("0.123456789123"))
-        automatic, = self.lookup(self.code + "-AUTO")
-        self.assertEqual(Decimal(automatic["gross_weight"]), Decimal("0.1353899503125"))
+        self.assertEqual(self.resolved_weight(self.code + "-MANUAL"), Decimal("0.123456789123"))
+        self.assertEqual(self.resolved_weight(self.code + "-AUTO"), Decimal("0.1353899503125"))
 
     def test_borrowed_cost_lookup_refreshes_source_but_keeps_saved_cost_snapshot(self):
+        from app.modules.tubes.cost_service import TubeCostService
+
         alias = self.code + "-ALIAS"
         source_id = self.tubes.save(self.payload(borrowed_codes=alias), actor="fixture")
-        candidate, = self.lookup(alias)
-        self.assertEqual((candidate["source_id"], candidate["product_code"]), (self.code, alias))
-        self.assertEqual(Decimal(candidate["gross_weight"]), Decimal("0.1353899503125"))
+        prices = TubeCostService(self.tubes.unit_of_work_factory)
+        prices.save(source_id, {**prices.get(source_id), "material_attribute": "委外加工",
+                               "raw_price": "6", "processing_fee": "0.12"}, actor="fixture")
+
+        def unit_quote():
+            response = self.client.get("/costs/references/lookup", query_string={"q": alias})
+            self.assertEqual(response.status_code, 200)
+            row, = response.get_json()["candidates"]
+            self.assertEqual((row["code"], row["cost_source"]["kind"]), (alias, "tube"))
+            self.assertNotIn("weight_source", row)
+            return row
+
+        candidate = unit_quote()
+        self.assertEqual(self.tubes.bom_detail(alias)["source_code"], self.code)
+        self.assertEqual(self.resolved_weight(alias), Decimal("0.1353899503125"))
+        self.assertEqual(candidate["unit_price"], "0.932339701875")
         draft = {"code": self.code + "-COST", "kind": "arm", "name": "管件成本快照",
-                 "items": [{"name": "焊接管", "product_code": alias, "mode": "weight", "unit_price": "6",
-                            "weight_choice": candidate["token"]}]}
+                 "items": [{"category": "焊接组件", "product_code": alias, "mode": "unit", "quantity": "2",
+                            "picked_price_fraction": candidate.get("unit_price_fraction"),
+                            **{key: candidate[key] for key in ("name", "supplier", "unit_price", "cost_source")}}]}
         headers = {"Accept": "application/json", "X-CSRF-Token": self.csrf()}
         created = self.client.post("/costs/new", json=draft, headers=headers)
         self.assertEqual(created.status_code, 201, created.get_json())
         record = created.get_json()["record"]
-        old_weight = record["items"][0]["weight"]
-        self.assertEqual(Decimal(old_weight), Decimal("0.1353899503125"))
+        prior = record["items"][0]
+        self.assertEqual(prior["line_total"], "1.86467940375")
+        self.assertIsNone(prior["weight_source"])
 
         changed = self.client.post("/tubes/save", data=self.payload(id=str(source_id), weight_length_mm="50"))
         self.assertEqual(changed.status_code, 302)
-        latest, = self.lookup(alias)
-        self.assertEqual(Decimal(latest["gross_weight"]), Decimal("0.1611064771875"))
+        self.assertEqual(self.resolved_weight(alias), Decimal("0.1611064771875"))
+        latest = unit_quote()
+        self.assertEqual(latest["cost_source"], candidate["cost_source"])
+        self.assertEqual(latest["unit_price"], "1.086638863125")
         self.assertEqual(self.client.post("/costs/preview", json=draft, headers=headers).status_code, 409)
         retained = self.client.post(created.get_json()["url"], json={"version": record["version"], "remark": "来源已改长"},
                                     headers=headers)
         self.assertEqual(retained.status_code, 200, retained.get_json())
-        self.assertEqual(retained.get_json()["record"]["items"][0]["weight"], old_weight)
+        self.assertEqual(retained.get_json()["record"]["items"][0], prior)
 
-        # Clearing a required source dimension must not resurrect the alias's old stored weight.
+        # Clearing a required source dimension must not resurrect the alias's old stored weight or price.
         missing = self.client.post("/tubes/save", data=self.payload(id=str(source_id), weight_length_mm=""))
         self.assertEqual(missing.status_code, 302)
-        self.assertEqual(self.lookup(alias), [])
+        self.assertIsNone(self.resolved_weight(alias))
+        self.assertEqual(unit_quote()["unit_price"], "")
+        self.assertEqual(self.client.post("/costs/preview", json=draft, headers=headers).status_code, 409)

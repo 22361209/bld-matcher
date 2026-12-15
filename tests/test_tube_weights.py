@@ -77,6 +77,49 @@ class TubeWeightPersistenceTests(unittest.TestCase):
             pass
         self.service = TubeService(lambda: TubeUnitOfWork(self.path))
 
+    def test_raw_inputs_that_would_change_price_at_the_real_boundary_do_not_write(self):
+        item_id = self.service.save(inputs(), actor="fixture")
+        before = self.service.get_item(item_id)
+        for fields in (
+            dict(weight_mode="manual", weight_kg="0.080000000000000001"),
+            dict(outer_diameter_mm="20.000000000000001", inner_diameter_mm="0", weight_length_mm="5000",
+                 tolerance_mm="0", consumption_mm="0"),
+            dict(weight_length_mm="50.0000000000000001"),
+            dict(weight_mode="manual", tolerance_mm="0.10000000000000001"),
+        ):
+            with self.subTest(fields=fields), self.assertRaisesRegex(ValueError, "精确保存"):
+                self.service.save(inputs(id=item_id, **fields), actor="qa")
+            self.assertEqual(self.service.get_item(item_id), before)
+
+    def test_workbook_converts_metres_exactly_and_refuses_lossy_amounts(self):
+        row = ["", "", "", "KE-TEST", "tube", "", "", "", "", "", "", "",
+               40, 32, "0.1", "0.00003", 0, 1, "0.355104"]
+        parsed = row_from_2026(row, 2)
+        self.assertEqual(parsed.tolerance_mm, 0.03)
+        self.assertEqual(parsed.consumption_mm, 0)
+        for column, value in ((12, "40.000000000000001"), (18, "0.080000000000000001")):
+            bad = row.copy()
+            bad[column] = value
+            with self.subTest(column=column), self.assertRaisesRegex(ValueError, "第 2 行 KE-TEST.*精确保存"):
+                row_from_2026(bad, 2)
+
+    def test_auto_recomputes_from_dimensions_even_if_display_weight_is_approximate(self):
+        from fractions import Fraction
+        from app.modules.tubes.costing import _unit_fraction
+
+        dimensions = inputs(outer_diameter_mm="40.12345", inner_diameter_mm="30.98765",
+                            weight_length_mm="100.1234", consumption_mm=0, tolerance_mm=0)
+        item_id = self.service.save(dimensions, actor="qa")
+        saved = self.service.get_item(item_id)
+        cost = _unit_fraction({**saved, "material_attribute": "委外加工", "raw_price": "1", "processing_fee": "0"})
+        self.assertEqual(cost, Fraction(20050382148349699809, 50000000000000000000))
+        self.assertNotEqual(cost, Fraction(str(saved["weight_kg"])))
+        # The legacy importer writes a manual snapshot, so it cannot safely use the projection.
+        row = ["", "", "", "KE-TEST", "tube", "", "", "", "", "", "", "",
+               "40.12345", "30.98765", "0.1001234", 0, 0, 1, None]
+        with self.assertRaisesRegex(ValueError, "精确保存.*自动计重"):
+            row_from_2026(row, 2)
+
     def test_concurrent_edits_with_one_revision_only_commit_once(self):
         item_id = self.service.save(inputs(), actor="fixture")
         revision = self.service.get_item(item_id, for_edit=True)["revision"]
@@ -122,6 +165,24 @@ class TubeWeightPersistenceTests(unittest.TestCase):
         current = self.service.get_item(item_id)
         self.assertEqual(current["outer_diameter_mm"], 41)
         self.assertAlmostEqual(current["weight_kg"], calculate_single_weight(current))
+
+    def test_auto_source_never_converts_a_cache_to_a_manual_alias_weight(self):
+        manual_id = self.service.save(inputs(code="KE-OLD", weight_mode="manual", weight_kg="0.123456789012345"),
+                                      actor="qa")
+        root_id = self.service.save(inputs(borrowed_codes="kg6028,KE-OLD,KE-NEW"), actor="qa")
+        self.assertEqual(self.service.bom_detail("KG6028")["source_code"], "KE8001")
+        self.service.save(inputs(id=root_id, borrowed_codes="", weight_length_mm="55"), actor="qa")
+        rows = {row["code"]: row for row in self.service.list_items(filters={}, limit=10, offset=0)["records"]}
+        self.assertEqual((rows["KG6028"]["weight_mode"], rows["KG6028"]["weight_kg"]), ("manual", None))
+        self.assertEqual(self.service.get_item(manual_id)["weight_kg"], 0.123456789012345)
+        self.assertEqual((rows["KE-NEW"]["weight_mode"], rows["KE-NEW"]["weight_length_mm"],
+                          rows["KE-NEW"]["weight_kg"]), ("auto", 41.5, 0.1353899503125))
+
+    def test_manual_source_retains_its_original_snapshot_for_a_new_alias(self):
+        root_id = self.service.save(inputs(weight_mode="manual", weight_kg=".4321", borrowed_codes="KE-NEW"),
+                                    actor="qa")
+        self.service.save(dict(self.service.get_item(root_id), borrowed_codes="", weight_kg=".9"), actor="qa")
+        self.assertEqual(self.service.bom_detail("KE-NEW")["weight_kg"], .4321)
 
     def test_borrowed_cost_weight_tracks_source_and_never_falls_back_to_stale_copy(self):
         source_id = self.service.save(inputs(), actor="test")

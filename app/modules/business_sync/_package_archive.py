@@ -8,13 +8,17 @@ import tempfile
 import uuid
 from collections.abc import Callable
 from datetime import datetime
+from decimal import Decimal, InvalidOperation
 from pathlib import Path, PurePosixPath
 
 from app.database import connect
 from app.modules.costing.business_sync import export_costing, validate_costing
-from app.modules.costing.transfer_service import MAX_TRANSFER_BYTES
+from app.modules.costing.transfer_codec import read_transfer, transfer_chunks
 from app.modules.development.worksheet import LEGACY_MATERIALS
 from app.modules.materials.plate_codes import normalize_package_plate_codes
+from app.modules.exact_money import exact_real, fraction
+from app.modules.products.domain import MAX_CATALOG_PRICE
+from app.modules.quotes.domain import QUOTE_MAX_PRICE
 from app.platform.audit_store import log_event
 from app.product_image_processing import PRODUCT_IMAGE_LARGE_MAX_BYTES, validate_synced_product_image
 
@@ -39,7 +43,7 @@ from ._quote_customers import quote_customer_ids, validate_quote_customer_ids
 from ._quote_numbers import quote_batch_peers, validate_quote_batch_peers
 from ._schema import (
     DATASETS, DATE_DATASETS, DATE_PACKAGE_VERSION,
-    COSTING_PACKAGE_VERSION,
+    STRUCTURED_COSTING_VERSION,
     BOM_PACKAGE_VERSION, BOM_REMOVAL_PACKAGE_VERSION, BOM_PARENT_PACKAGE_VERSION, BOM_PLATE_CODE_PACKAGE_VERSION, BOM_DATASETS,
     COMPLETED_WORKSHEET_VERSION,
     CUSTOM_WORKSHEET_MATERIAL_VERSION,
@@ -52,7 +56,6 @@ from ._schema import (
     MEDIA_DATASETS,
     MEDIA_DIRECTORIES,
     PACKAGE_TYPE,
-    PAIRED_COSTING_PACKAGE_VERSION,
     PRICE_CONDITIONS_VERSION,
     SUPPORTED_PACKAGE_VERSIONS,
     TUBE_WEIGHT_PACKAGE_VERSION,
@@ -69,6 +72,7 @@ MediaAdder = Callable[[tarfile.TarFile, str], int]
 COSTING_MEMBER = "costing.json"
 
 
+
 def _members(archive: tarfile.TarFile) -> dict[str, tarfile.TarInfo]:
     members = {}
     total = 0
@@ -78,7 +82,7 @@ def _members(archive: tarfile.TarFile) -> dict[str, tarfile.TarInfo]:
         if member.name in {"manifest.json", "data.json"}:
             limit = MAX_PACKAGE_METADATA_SIZE
         elif member.name == COSTING_MEMBER:
-            limit = MAX_TRANSFER_BYTES
+            limit = MAX_PACKAGE_TOTAL_SIZE  # Costing reads one bounded revision at a time.
         if (len(members) >= MAX_PACKAGE_MEMBER_COUNT or member.name in members or not member.isfile()
                 or not 0 <= member.size <= limit or total > MAX_PACKAGE_TOTAL_SIZE):
             raise ValueError("业务数据包格式或文件大小无效。")
@@ -93,37 +97,80 @@ def _json_member(archive: tarfile.TarFile, member: tarfile.TarInfo):
     if stream is None:
         raise ValueError("业务数据包内容不完整。")
     with stream:
-        return json.loads(stream.read().decode("utf-8"))
+        text = stream.read().decode("utf-8")
+    if member.name == "data.json":
+        # Retain the original numeric token until the REAL round-trip check.
+        return json.loads(text, parse_float=exact_real, parse_constant=exact_real)
+    return json.loads(text)
+
+
+_BLANK_INPUTS = ("thickness", "width", "length", "pieces")
+_REAL_INPUTS = {
+    "materials": _BLANK_INPUTS, "bom_parts": _BLANK_INPUTS,
+    "bom_links": ("qty",), "bom_removed_links": ("qty",),
+    "tubes": ("weight_kg", "weight_length_mm", "outer_diameter_mm", "inner_diameter_mm", "tolerance_mm", "consumption_mm"),
+    "products": ("price_cny",), "quotes": ("tax_price", "net_price"),
+}
+_PRICE_LIMITS = {"products": MAX_CATALOG_PRICE, "quotes": QUOTE_MAX_PRICE}
+
+
+def _normalize_real_inputs(key: str, row: dict) -> None:
+    # Old packages can also carry numeric strings and integers. Bind a checked
+    # float so that SQLite does not round text a second time via column affinity.
+    for field in _REAL_INPUTS.get(key, ()):
+        value = row.get(field)
+        if value is None:
+            continue
+        if key in _PRICE_LIMITS:
+            # A package carries stored prices, including older extra digits. Do
+            # not settle them again or let nonnumeric text reach a REAL column.
+            label = f"{DATASETS[key][2]} {field}"
+            if isinstance(value, str) and "_" in value:
+                raise ValueError(f"{label} 必须是数字。")
+            price = exact_real(value, label)
+            if not 0 <= fraction(price) <= fraction(_PRICE_LIMITS[key]):
+                raise ValueError(f"{label} 超出允许的单价范围。")
+            row[field] = price
+            continue
+        if isinstance(value, float):
+            continue
+        if isinstance(value, str):
+            try:
+                value = Decimal(value)
+            except InvalidOperation:
+                continue  # Preserve nonnumeric legacy descriptions for the domain validators.
+        row[field] = exact_real(value, f"{DATASETS[key][2]} {field}")
 
 
 def _manifest_datasets(manifest: object) -> tuple[str, ...]:
     if not isinstance(manifest, dict) or manifest.get("package_type") != PACKAGE_TYPE:
         raise ValueError("不是受支持的业务数据包。")
     version = manifest.get("version")
-    if type(version) is not int or version not in SUPPORTED_PACKAGE_VERSIONS:
-        raise ValueError("业务数据包版本不受支持，请先升级系统后再导入。")
     selected = manifest.get("datasets")
     if (not isinstance(selected, list) or not selected
             or any(not isinstance(key, str) or key not in DATASETS for key in selected)
             or len(set(selected)) != len(selected)):
         raise ValueError("业务数据包缺少可导入的数据集。")
+    if type(version) is int and version < STRUCTURED_COSTING_VERSION and "costing" in selected:
+        raise ValueError("旧成本数据须规范后重新导出。也可重新导出不含成本的业务包。")
+    if type(version) is not int or version not in SUPPORTED_PACKAGE_VERSIONS:
+        raise ValueError("业务数据包版本不受支持，请先升级系统后再导入。")
     if version == DATE_PACKAGE_VERSION:
         validate_date_export(tuple(selected))
     elif "date_changes" in manifest:
         raise ValueError("日期业务包需使用新版格式。")
     core_bom = ("bom_parts", "bom_links", "bom_source_aliases")
-    has_bom = bool(set(core_bom).intersection(selected))
+    has_bom = bool(set(BOM_DATASETS).intersection(selected))
     bom_versions = (BOM_PACKAGE_VERSION, BOM_REMOVAL_PACKAGE_VERSION, BOM_PARENT_PACKAGE_VERSION, BOM_PLATE_CODE_PACKAGE_VERSION)
     required_bom = core_bom if version == BOM_PACKAGE_VERSION else BOM_DATASETS
-    if (has_bom != (version in bom_versions)
-            or (has_bom and not {"materials", *required_bom}.issubset(selected))):
+    # v16–19 always carry a BOM. Newer full cost packages can also include one.
+    if ((has_bom or version in bom_versions) and (version not in (*bom_versions, STRUCTURED_COSTING_VERSION)
+            or not {"materials", *required_bom}.issubset(selected))):
         raise ValueError("BOM 物料及装配关系必须使用完整的新版数据包。")
     if "development" in selected and version < 5:
         raise ValueError("旧版业务数据包不支持开发资料。")
-    if "costing" in selected and version < COSTING_PACKAGE_VERSION:
-        raise ValueError("旧版业务数据包不支持成本核算。")
-    if version == PAIRED_COSTING_PACKAGE_VERSION and "costing" not in selected:
-        raise ValueError("左右件业务包缺少成本核算数据集。")
+    if version == STRUCTURED_COSTING_VERSION and "costing" not in selected:
+        raise ValueError("成本业务包缺少成本核算数据集。")
     if version == WEIGHT_PACKAGE_VERSION and "costing" not in selected and "materials" not in selected:
         raise ValueError("重量资料业务包缺少材料或成本数据集。")
     if version == PRICE_CONDITIONS_VERSION and not {"materials", "costing"}.intersection(selected):
@@ -219,21 +266,13 @@ def read_package(package_path: Path) -> tuple[Manifest, Payload]:
             has_grades = isinstance(materials, list) and any(isinstance(row, dict) and "material_grade" in row for row in materials)
             if has_grades and version < PRICE_CONDITIONS_VERSION:
                 raise ValueError("含材料牌号的业务包需使用新版格式。")
-            has_quote_roles = False
             if "costing" in selected:
-                snapshot = _json_member(archive, members[COSTING_MEMBER])
-                supported_costs = {COSTING_PACKAGE_VERSION: (1,), PAIRED_COSTING_PACKAGE_VERSION: (2,),
-                                   WEIGHT_PACKAGE_VERSION: (1, 2, 3), HANDED_WORKSHEET_PACKAGE_VERSION: (1, 2, 3),
-                                   WORKSHEET_PACKAGE_VERSION: (1, 2, 3), PRICE_CONDITIONS_VERSION: (1, 2, 3, 4),
-                                   CUSTOM_WORKSHEET_MATERIAL_VERSION: (1, 2, 3, 4), COMPLETED_WORKSHEET_VERSION: (1, 2, 3, 4),
-                                   TUBE_WEIGHT_PACKAGE_VERSION: (1, 2, 3, 4), WORKSHEET_ROW_NOTE_PACKAGE_VERSION: (1, 2, 3, 4),
-                                   BOM_PACKAGE_VERSION: (1, 2, 3, 4), BOM_REMOVAL_PACKAGE_VERSION: (1, 2, 3, 4),
-                                   BOM_PARENT_PACKAGE_VERSION: (1, 2, 3, 4), BOM_PLATE_CODE_PACKAGE_VERSION: (1, 2, 3, 4)}
-                if not isinstance(snapshot, dict) or snapshot.get("format_version") not in supported_costs[version]:
-                    raise ValueError("成本快照版本与业务包版本不一致，请重新导出。")
-                payload["costing"] = [validate_costing(snapshot)]
-                has_quote_roles = snapshot["format_version"] == 4
-            if version == PRICE_CONDITIONS_VERSION and not (has_grades or has_quote_roles):
+                stream = archive.extractfile(members[COSTING_MEMBER])
+                if stream is None:
+                    raise ValueError("业务数据包缺少成本资料。")
+                with stream:
+                    payload["costing"] = [validate_costing(read_transfer(stream))]
+            if version == PRICE_CONDITIONS_VERSION and not has_grades:
                 raise ValueError("业务包版本与材料牌号或报价归类不一致。")
             if version >= 4:
                 for member in members.values():
@@ -306,6 +345,7 @@ def read_package(package_path: Path) -> tuple[Manifest, Payload]:
         for row in rows:
             if not isinstance(row, dict) or not str(row.get(identity) or "").strip():
                 raise ValueError(f"{DATASETS[key][2]}包含无效编号。")
+            _normalize_real_inputs(key, row)
             # A date subset must never activate the full-package "disable local-only" option.
             if version != DATE_PACKAGE_VERSION and key in DATE_DATASETS and ("change_at" in row or "change_kind" in row):
                 raise ValueError("日期变更明细不能按完整数据包导入，请重新导出。")
@@ -351,7 +391,7 @@ def read_package(package_path: Path) -> tuple[Manifest, Payload]:
     for aggregate in development:
         validate_aggregate(aggregate)
     expected_version = _worksheet_package_version(development)
-    if has_grades or has_quote_roles:
+    if has_grades:
         expected_version = max(expected_version, PRICE_CONDITIONS_VERSION)
     if has_tube_weights:
         expected_version = max(expected_version, TUBE_WEIGHT_PACKAGE_VERSION)
@@ -361,8 +401,10 @@ def read_package(package_path: Path) -> tuple[Manifest, Payload]:
             expected_version = BOM_PLATE_CODE_PACKAGE_VERSION if version >= BOM_PLATE_CODE_PACKAGE_VERSION else BOM_PARENT_PACKAGE_VERSION
         else:
             expected_version = BOM_REMOVAL_PACKAGE_VERSION if set(BOM_DATASETS).issubset(selected) else BOM_PACKAGE_VERSION
-    if version in (BOM_PARENT_PACKAGE_VERSION, BOM_PLATE_CODE_PACKAGE_VERSION) and any("model" not in row for row in bom_parts):
+    if version >= BOM_PARENT_PACKAGE_VERSION and any("model" not in row for row in bom_parts):
         raise ValueError("BOM 母件型号与业务包版本不一致，请重新导出。")
+    if typed_payload.get("costing"):
+        expected_version = STRUCTURED_COSTING_VERSION
     if (version != DATE_PACKAGE_VERSION and (expected_version or version >= HANDED_WORKSHEET_PACKAGE_VERSION)
             and version != expected_version):
         if {BOM_PARENT_PACKAGE_VERSION, BOM_PLATE_CODE_PACKAGE_VERSION}.intersection((expected_version, version)):
@@ -464,17 +506,16 @@ def export_package(
     }
     version = 5
     if costing is not None:
-        version = {1: COSTING_PACKAGE_VERSION, 2: PAIRED_COSTING_PACKAGE_VERSION,
-                   3: WEIGHT_PACKAGE_VERSION, 4: PRICE_CONDITIONS_VERSION}[costing["format_version"]]
+        version = STRUCTURED_COSTING_VERSION
     if any("net_weight" in row for row in payload.get("materials", [])):
         version = max(version, WEIGHT_PACKAGE_VERSION)
     if any("material_grade" in row for row in payload.get("materials", [])):
-        version = PRICE_CONDITIONS_VERSION
+        version = max(version, PRICE_CONDITIONS_VERSION)
     version = max(version, _worksheet_package_version(payload.get("development", [])))
     if has_tube_weights:
         version = max(version, TUBE_WEIGHT_PACKAGE_VERSION)
     if set(BOM_DATASETS).intersection(selected):
-        version = BOM_PLATE_CODE_PACKAGE_VERSION
+        version = max(version, BOM_PLATE_CODE_PACKAGE_VERSION)
     manifest: Manifest = {
         "package_type": PACKAGE_TYPE,
         "version": version,
@@ -518,8 +559,8 @@ def export_package(
             with tarfile.open(temporary, "w:gz") as archive:
                 archive.add(root / "data.json", arcname="data.json")
                 if costing is not None:
-                    with (root / COSTING_MEMBER).open("w", encoding="utf-8") as output:
-                        json.dump(costing, output, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+                    with (root / COSTING_MEMBER).open("wb") as output:
+                        output.writelines(transfer_chunks(costing))
                     archive.add(root / COSTING_MEMBER, arcname=COSTING_MEMBER)
                     del costing
                 add_archive_files(archive, development_file_dir, payload.get("development", []))

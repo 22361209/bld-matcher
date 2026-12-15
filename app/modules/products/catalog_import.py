@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import uuid
 from dataclasses import dataclass, field as dataclass_field
@@ -11,6 +12,7 @@ from pathlib import Path
 from typing import Iterable
 
 from openpyxl import load_workbook
+from openpyxl.utils import get_column_letter
 from werkzeug.datastructures import FileStorage
 
 from app.matcher import compact_text, find_catalog_header_row
@@ -138,12 +140,18 @@ class CatalogImportStorage:
     thumb_dir: Path
 
 
-def _price(value: object, *, row_number: int) -> float:
-    text = compact_text(value).replace(",", "").removeprefix("¥")
+def _price(value: object, *, row_number: int, column: str) -> float:
     try:
-        return validated_price_value(text)
+        # Excel number formats (including thousands separators) do not change the cell value.
+        if isinstance(value, str):
+            value = value.strip()
+            if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", value):
+                raise ValueError("文本单价请填整数或用英文小数点的数字，如 12.50。请勿使用逗号或货币符号。")
+        elif isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError("请填写数字。")
+        return validated_price_value(value)
     except ValueError as exc:
-        raise ValueError(f"第 {row_number} 行“导入单价”无效。{exc}") from exc
+        raise ValueError(f"第 {row_number} 行“导入单价”（{column}{row_number}）无效。{exc}") from exc
 
 
 def _nonempty_row(row: tuple[object, ...]) -> bool:
@@ -219,6 +227,12 @@ def read_catalog_import(path: Path, *, choices: CatalogImportChoices, include_pr
         missing_headers = [field for field in required if field not in headers]
         if missing_headers:
             raise ValueError(f"目录缺少必填列：{'、'.join(missing_headers)}。")
+        price_column = None
+        if include_price:
+            columns = [get_column_letter(i) for i, header in enumerate(headers, 1) if header == "导入单价"]
+            if len(columns) > 1:
+                raise ValueError(f"第 {header_index + 1} 行“导入单价”列重复（{'、'.join(columns)}）。")
+            price_column = columns[0]
         images = _image_map(sheet, headers, header_index)
         rows: list[CatalogImportRow] = []
         errors: list[str] = []
@@ -227,6 +241,13 @@ def read_catalog_import(path: Path, *, choices: CatalogImportChoices, include_pr
             if not _nonempty_row(raw) and row_number not in images:
                 continue
             source = {header: value for header, value in zip(headers, raw) if header}
+            price_cny = None
+            if price_column:
+                try:
+                    price_cny = _price(source["导入单价"], row_number=row_number, column=price_column)
+                except ValueError as exc:
+                    errors.append(str(exc))
+                    continue
             missing = [field for field in required if not compact_text(source.get(field))]
             if missing:
                 errors.append(f"第 {row_number} 行缺少：{'、'.join(missing)}")
@@ -253,7 +274,6 @@ def read_catalog_import(path: Path, *, choices: CatalogImportChoices, include_pr
                 continue
             seen[key] = row_number
             try:
-                price_cny = _price(source["导入单价"], row_number=row_number) if include_price else None
                 optional = {field: source[header] for field, header in CATALOG_IMPORT_HEADERS.items()
                             if header in source and source[header] is not None}
                 normalized_optional = catalog_values(optional, {})

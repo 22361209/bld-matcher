@@ -1,0 +1,18 @@
+.costing-category-options {
+  position: fixed;
+  right: auto;
+  width: min(184px, calc(100vw - 16px));
+  overscroll-behavior: contain;
+  font-size: 13px;
+}
+.costing-category-options .combobox-option {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--linear-text);
+}
+.costing-category-options .combobox-option[aria-selected="true"] {
+  background: var(--linear-subtle);
+  box-shadow: inset 3px 0 var(--linear-accent);
+  color: var(--linear-accent);
+}

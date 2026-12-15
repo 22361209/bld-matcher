@@ -210,6 +210,45 @@ class ProductInquiryModuleTest(unittest.TestCase):
         self.assertLessEqual(saved_image.stat().st_size, 500 * 1024)
         self.assertFalse((image_dir / "K-IMPORT-001.webp").exists())
 
+    def test_catalog_import_validates_actual_price_column_before_replacing_existing_records(self) -> None:
+        self.add_catalog_import_choices()
+        self.add_product("K-OLD", "OLD-OE", item="BALL JOINT", series="TOYOTA")
+        original = self.product_service.find_by_bld("K-OLD")
+        source = self.root / "catalog-prices.xlsx"
+        saved = self.root / "data" / "catalog.xlsx"
+        saved.write_bytes(b"previous catalog")
+        workbook = Workbook()
+        self.addCleanup(workbook.close)
+        sheet = workbook.active
+        sheet.append(["产品目录"])
+        sheet.append(["BLD NO.", "UNIT PRICE", "SERIES", "ITEM", "OE NO.1", "Models", "产品状态"])
+        for code, price in (("K-OLD", "2.675"), ("K-NEW", "10"), ("K-ROUND", 2.675)):
+            sheet.append([code, price, "TOYOTA", "BALL JOINT", "NEW-OE", "CAMRY", "1 个球头"])
+        sheet["B5"].number_format = "#,##0.0"
+        workbook.save(source)
+        preview = self.product_service.preview_catalog_import(source)
+        self.assertEqual(preview.conflicts[0].row.price_cny, 2.68)
+        self.assertEqual([row.price_cny for row in preview.new_rows], [10, 2.68])
+
+        sheet["B3"], sheet["B4"] = "1,234.56", "0,125"
+        workbook.save(source)
+        with patch.object(product_repository.SQLiteProductRepository, "upsert") as write:
+            with self.assertRaisesRegex(ValueError, "第 3 行.*B3.*第 4 行.*B4"):
+                self.product_service.apply_catalog_import(
+                    source, expected_digest=preview.digest, update_bld_nos={"K-OLD"}, actor="module-test",
+                )
+            write.assert_not_called()
+        self.assertEqual(self.product_service.find_by_bld("K-OLD"), original)
+        self.assertIsNone(self.product_service.find_by_bld("K-NEW", active_only=False))
+        self.assertIsNone(self.product_service.find_by_bld("K-ROUND", active_only=False))
+        self.assertEqual(saved.read_bytes(), b"previous catalog")
+
+        sheet["H2"] = "导入单价"
+        sheet["H3"], sheet["H4"], sheet["H5"] = 1, 2, 3
+        workbook.save(source)
+        with self.assertRaisesRegex(ValueError, "第 2 行.*导入单价.*列重复.*B、H"):
+            self.product_service.preview_catalog_import(source)
+
     def test_catalog_import_rejects_missing_required_value_before_writing(self) -> None:
         self.add_catalog_import_choices()
         catalog_path = self.root / "catalog-invalid.xlsx"

@@ -1,4 +1,4 @@
-"""Authenticated review and application of the cost sheets' stamping-price changes."""
+"""Authenticated confirmation of a local steel-grade price."""
 from __future__ import annotations
 
 from flask import Blueprint, current_app, flash, jsonify, redirect, render_template, request, url_for
@@ -19,7 +19,7 @@ def _signer():
     secret = current_app.secret_key
     if not secret:
         raise RuntimeError("缺少应用签名配置。")
-    return URLSafeTimedSerializer(secret, salt="costing-stamping-price-v1")
+    return URLSafeTimedSerializer(secret, salt="costing-grade-rate-v2")
 
 
 def _form(catalog, *, grade="SPHC", price="", error=None):
@@ -60,14 +60,14 @@ def apply():
     try:
         owner, change, digest = _signer().loads(request.form.get("token", ""), max_age=30 * 60)
     except BadData:
-        return _form(catalog, error=CostingValidationError("调价预览已过期或无效，请重新预览。"))
+        return _form(catalog, error=CostingValidationError("单价预览已过期或无效，请重新预览。"))
     try:
         if owner != import_owner():
-            raise CostingValidationError("请用当前账号重新预览调价。")
+            raise CostingValidationError("请用当前账号重新预览单价。")
         result = catalog.apply(change, digest, actor=actor_name())
     except (CostingValidationError, CostingConflict) as error:
         return _form(catalog, grade=change["grade"], price=change["price"], error=error)
     if wants_json_response():
-        return jsonify(ok=True, models=result["updated_models"], rows=result["updated_rows"])
-    flash(f"已调整 {result['grade']} 单价，更新 {result['updated_models']} 个型号、{result['updated_rows']} 行明细。", "success")
+        return jsonify(ok=True, grade=result["grade"], price=result["price"], models=0, rows=0)
+    flash(f"已保存 {result['grade']} 单价 {result['price']} 元/kg。已有成本单保持原价。", "success")
     return redirect(url_for("costing_material_prices.page", grade=change["grade"]))

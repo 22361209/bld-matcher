@@ -222,7 +222,7 @@
             </label>
             <label class="exchange-rate-field" data-exchange-rate-field>
               <span>汇率</span>
-              <input name="exchange_rate" type="number" step="0.0001" min="0.0001" placeholder="例如 7.20" data-exchange-rate>
+              <input name="exchange_rate" type="text" inputmode="decimal" pattern="(?=[0-9.]*[1-9])(?:[0-9]+(?:[.][0-9]*)?|[.][0-9]+)(?:[eE](?:[+]|-)?[0-9]+)?" title="汇率须为大于 0 的数字" placeholder="例如 7.20" data-exchange-rate>
             </label>
             {% if can_view_product_price and can("add_customer_prices") %}
               <label>

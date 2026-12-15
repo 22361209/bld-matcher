@@ -7,11 +7,10 @@ from .bom_common import (
     ASSEMBLY, KINDS, PLATE, STAMP, TUBE_KINDS,
     assembly_revision, link_id, part, plate_code, positive, revision_time,
 )
-from .bom_parts import PlateConflict, reserved_plate_code, save_part, stock
+from .bom_parts import PlateConflict, reserved_plate_code, reserved_stamp_codes, save_part, stamp_fields, stock
 from .bom_pending import check_pending, merge_revision, pending_rows
 from .bom_removal import delete_part, install_removals, remove_link, restore_link
 from .domain import material_grade_for_code
-from .specification import _parse_material_spec_text
 from .tube_references import check_assembly_tubes
 from .weights import validated_net_weight, validated_part_weight
 
@@ -67,6 +66,7 @@ def migrate_rows(conn):
         groups[row["code"]].append(row)
     parents = {str(r["model"] or "").casefold() for r in pending}
     spellings = Counter(str(c).casefold() for c in groups)
+    reserved = reserved_stamp_codes(conn) if groups else set()
     for code, rows in groups.items():
         signatures = {(r["part"], r["thickness"], r["width"], r["length"], r["pieces"], r["material_grade"]) for r in rows}
         weights = {r["net_weight"] for r in rows if r["net_weight"]}
@@ -84,6 +84,8 @@ def migrate_rows(conn):
             continue
         r = rows[0]
         existing = part(conn, code)
+        if not existing and code.casefold() in reserved:
+            continue  # Keep the raw rows pending instead of replacing a missing cost source.
         if any((parent := part(conn, m)) and (parent["kind"] != ASSEMBLY or parent["code"] != m) for m in models):
             continue
         if any(conn.execute("SELECT 1 FROM bom_links WHERE parent=? AND child=?", (m, code)).fetchone() for m in models):
@@ -168,6 +170,7 @@ def save_assembly(conn, data, actor):
     if count > 500 or any(len(values) not in (0, count) for key, values in columns.items() if key != "child_code"):
         raise ValueError("子件清单行数或字段不完整，请重新录入。")
     submitted = []
+    reserved = reserved_stamp_codes(conn) if STAMP in columns["new_kind"] else set()
     for index, raw_code in enumerate(columns["child_code"]):
         child_code = str(raw_code).strip()
         if not child_code:
@@ -184,9 +187,9 @@ def save_assembly(conn, data, actor):
                 raise ValueError(f"子件 {child_code} 已存在，请直接选择，不要重复新建。")
         else:
             new_values = {key: (columns[key][index] if columns[key] else "") for key in fields}
-            update_bom(conn, dict(action="create", code=child_code, name=new_values["new_name"],
-                                  kind=new_kind, spec=new_values["new_spec"], pieces=new_values["new_pieces"],
-                                  net_weight=new_values["new_net_weight"]), actor)
+            _write_part(conn, dict(action="create", code=child_code, name=new_values["new_name"],
+                                   kind=new_kind, spec=new_values["new_spec"], pieces=new_values["new_pieces"],
+                                   net_weight=new_values["new_net_weight"]), actor, reserved=reserved)
         qty = positive(columns["child_qty"][index], f"第 {index + 1} 行装配用量")
         link = conn.execute("SELECT qty,active FROM bom_links WHERE parent=? AND child=?", (code, child_code)).fetchone()
         if link:
@@ -206,11 +209,14 @@ def save_assembly(conn, data, actor):
 def update_bom(conn, data, actor="local"):
     action = data.get("action")
     if action == "assembly_save":
-        save_assembly(conn, data, actor)
-        return
+        return save_assembly(conn, data, actor)
     if action == "merge":
-        resolve_duplicate(conn, data)
-        return
+        return resolve_duplicate(conn, data)
+    _write_part(conn, data, actor)
+
+
+def _write_part(conn, data, actor, *, reserved=None):
+    action = data.get("action")
     code = str(data.get("code", "")).strip()
     parent = part(conn, data.get("parent", ""))
     current = part(conn, code)
@@ -286,12 +292,7 @@ def update_bom(conn, data, actor="local"):
         raise ValueError("请填写物料类型和名称。")
     values: dict = dict(code=code, name=name, model=str(data.get("model", "")).strip(), kind=kind)
     if kind == STAMP:
-        grade = material_grade_for_code(code)
-        dims = _parse_material_spec_text(data.get("spec"))
-        plate = stock(conn, grade, dims, stamp_code=code)
-        pieces = positive(data.get("pieces"), "下料只数")
-        net = validated_net_weight(dict(thickness=dims[0], width=dims[1], length=dims[2], pieces=pieces), data.get("net_weight"))
-        values.update(plate=plate, pieces=pieces, net_weight=net)
+        values.update(stamp_fields(conn, code, data, creating=current is None, reserved=reserved))
     elif kind == ASSEMBLY:
         values["net_weight"] = validated_part_weight(data.get("net_weight"))
     save_part(conn, values)

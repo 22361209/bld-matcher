@@ -2,9 +2,13 @@
 from __future__ import annotations
 
 from app.modules.tubes.bom_catalog import require_bom_tube
+from app.platform.stamping_references import current_stamping_source_ids
 
 from .bom_common import PART_FIELDS, PLATE, TUBE_KINDS, part, plate_code, positive, revision_time
 from .costing_grades import MATERIAL_GRADES
+from .domain import material_grade_for_code
+from .specification import _parse_material_spec_text
+from .weights import validated_net_weight
 
 
 class PlateConflict(ValueError):
@@ -24,6 +28,21 @@ def reserved_plate_code(code):
         return False
     row = dict(zip(("thickness", "width", "length"), dims, strict=True))
     return code.casefold() == plate_code(grade, row).casefold()
+
+
+def reserved_stamp_codes(conn):
+    # The code itself is the durable source ID for a locally created BOM stamp.
+    return {key[4:].casefold() for key in current_stamping_source_ids(conn) if key.startswith("bom/")}
+
+
+def stamp_fields(conn, code, data, *, creating, reserved):
+    if creating and code.casefold() in (reserved_stamp_codes(conn) if reserved is None else reserved):
+        raise ValueError("成本单仍在引用此编码的原材料来源，请先解除引用或使用其他编码。")
+    dims = _parse_material_spec_text(data.get("spec"))
+    plate = stock(conn, material_grade_for_code(code), dims, stamp_code=code)
+    pieces = positive(data.get("pieces"), "下料只数")
+    blank = dict(thickness=dims[0], width=dims[1], length=dims[2], pieces=pieces)
+    return dict(plate=plate, pieces=pieces, net_weight=validated_net_weight(blank, data.get("net_weight")))
 
 
 def save_part(conn, values):

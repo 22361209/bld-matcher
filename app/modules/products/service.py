@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
 from contextlib import ExitStack, contextmanager
+from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Lock
@@ -552,7 +553,7 @@ class ProductService:
         self,
         product_id: int,
         *,
-        price_cny: float,
+        price_cny: Decimal | float,
         expected_updated_at: str,
         actor: str,
         transaction: object | None = None,

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {applyCostPart, attachPartPicker, beginPartSearch, changeCostMode, partSelectionProblem} from "../../static/pages/costing_part_picker.js";
+import {applyCostPart, attachPartPicker, beginPartSearch, changeCostMode, currentComponent} from "../../static/pages/costing_part_picker.js";
+import {createLineCategories} from "../../static/pages/costing_line_category.js";
 import {matchPartCategories} from "../../static/pages/costing_part_category.js";
 import {blankCostItem, editableCostPayload} from "../../static/pages/costing_edit.js";
 import {createWeightLookup} from "../../static/pages/costing_weight_lookup.js";
@@ -33,150 +34,123 @@ test("selecting a part copies only the cost snapshot, converting to per-unit pri
   assert.ok(applyCostPart(item, part, {previousCode: "", confirmReplace: noPrompt}));
   const [saved] = editableCostPayload({items: [item]}).items;
   assert.deepEqual(saved, {
-    name: part.name, product_code: part.code, category: "配件", material_attribute: "外购",
+    name: part.name, product_code: part.code, spec: part.spec, category: "", material_attribute: "外购",
     supplier: "甲", unit_price: "0.2500", mode: "unit", quantity: "1", review_note: "",
   });
   assert.equal(item.amount, undefined);
   assert.equal(item.weight, undefined);
 });
 
+test("a purchase never assigns a group from the name or procurement category", () => {
+  const bush = {...part, name: "大衬套", category: "橡胶件"};
+  const matchCategory = name => name === "大衬套" ? "衬套组件" : "";
+  for (const category of ["", "包装公共工费", "本体表面处理", "成品运费"]) {
+    const item = {...blankCostItem(), category};
+    assert.ok(applyCostPart(item, bush, {matchCategory, confirmReplace: () => true}));
+    assert.equal(item.category, category);
+    assert.equal(item.spec, part.spec);
+  }
+  const unassigned = blankCostItem();
+  assert.ok(applyCostPart(unassigned, {...part, category: "紧固件"}, {matchCategory, confirmReplace: noPrompt}));
+  assert.equal(unassigned.category, "");
+  for (const category of ["焊接组件", "衬套组件", "球头组件", "成品总装"]) {
+    const assigned = {...blankCostItem(), category};
+    assert.ok(applyCostPart(assigned, part, {matchCategory, confirmReplace: noPrompt}));
+    assert.equal(assigned.category, category);
+  }
+});
+
+test("a renamed cost category is evaluated by its group, not by words in its display name", () => {
+  const matchCategory = () => "悬挂球头";
+  const bushing = {...blankCostItem(), category: "单独包装衬套"};
+  assert.ok(applyCostPart(bushing, part, {categoryGroup: "衬套组件", matchCategory, confirmReplace: noPrompt}));
+  assert.equal(bushing.category, "单独包装衬套");
+  const carton = {...blankCostItem(), category: "箱材"};
+  assert.ok(applyCostPart(carton, part, {categoryGroup: "外包装", matchCategory, confirmReplace: () => true}));
+  assert.equal(carton.category, "箱材");
+});
+
 test("an unknown supplier or missing quote does not silently keep the previous price", () => {
-  const item = {mode: "unit", id: "stable", supplier: "乙", unit_price: "2", quantity: "0.25", pair_kind: "shared",
-    peer_item_id: "peer", part_code: "旧单零件编码", remark: "保留", category: "球头", material_attribute: "自制"};
+  const item = {mode: "unit", id: "stable", supplier: "乙", unit_price: "2", quantity: "0.25",
+    product_code: "旧单零件编码", spec: "原规格", remark: "保留", category: "球头组件", material_attribute: "自制"};
   const before = {...item};
   const missing = {...part, supplier: "", unit_price: ""};
   assert.ok(applyCostPart(item, missing, {keepAttribute: true, confirmReplace: (message) => {
     assert.match(message, /未报价/);
-    assert.match(message, /对侧/);
     assert.match(message, /旧单零件编码/);
     return true;
   }}));
-  assert.deepEqual(item, {...before, name: part.name, product_code: part.code, part_code: "", unit_price: "", supplier: ""});
+  assert.deepEqual(item, {...before, name: part.name, product_code: part.code, spec: part.spec, unit_price: "", supplier: ""});
   assert.ok(applyCostPart(item, {...part, unit_price: "0"}, {confirmReplace: () => true}));
   assert.equal(item.unit_price, "0");
 });
 
-test("only an explicit current selection on a linked row requests propagation, with the live entered price", () => {
-  const item = {id: "row", peer_item_id: "peer", pair_kind: "shared", mode: "unit", quantity: "3"};
-  const payload = () => editableCostPayload({items: [item], pair: {id: "p"}}).items[0];
-  assert.ok(applyCostPart(item, part, {confirmReplace: () => true}));
+test("a replacement keeps the live entered price and original row identity", () => {
+  const item = {id: "row", mode: "unit", quantity: "3"};
+  assert.ok(applyCostPart(item, part, {confirmReplace: noPrompt}));
   item.unit_price = "0.19";
-  assert.equal(payload().selected_part_code, part.code);
-  assert.equal(payload().unit_price, "0.19");
-  assert.equal(editableCostPayload({items: [item]}).items[0].selected_part_code, undefined);
-  const copy = {...item, selected_part_code: part.code};
-  assert.equal(editableCostPayload({items: [copy], pair: {id: "p"}}).items[0].selected_part_code, undefined);
-  for (const [key, changed] of Object.entries({name: "手填", supplier: "乙", product_code: "TEMP", mode: "fixed",
-    part_code: "P", peer_item_id: "other", pair_kind: "local"})) {
-    const prior = item[key];
-    item[key] = changed;
-    assert.equal(payload().selected_part_code, undefined, key);
-    item[key] = prior;
+  const [saved] = editableCostPayload({items: [item]}).items;
+  assert.equal(saved.id, "row");
+  assert.equal(saved.product_code, part.code);
+  assert.equal(saved.quantity, "3");
+  assert.equal(saved.unit_price, "0.19");
+});
+
+test("carton and assembly inputs are independent in each serialized formula", () => {
+  for (const mode of ["unit", "weight"]) {
+    const item = {mode: "package", units_per_box: "24"};
+    const payload = () => editableCostPayload({items: [item]}).items[0];
+    changeCostMode(item, mode);
+    assert.equal(payload().quantity, "1");
+    assert.ok(!("units_per_box" in payload()));
+    item.quantity = "2.5";
+    changeCostMode(item, "package");
+    assert.equal(payload().units_per_box, "24");
+    assert.ok(!("quantity" in payload()));
+    changeCostMode(item, mode);
+    assert.equal(payload().quantity, "2.5");
+    assert.ok(applyCostPart(item, part, {confirmReplace: () => true}));
+    assert.equal(payload().quantity, "2.5");
   }
 });
 
-test("a paired directional component cannot convert the peer's pricing by selecting a different part", () => {
-  const item = {mode: "package", peer_item_id: "other", pair_kind: "handed", quantity: "24"};
-  const before = {...item};
-  let warning;
-  assert.equal(applyCostPart(item, part, {confirmReplace: noPrompt, warn: message => { warning = message; }}), false);
-  assert.match(warning, /左右对应件/);
-  assert.deepEqual(item, before);
-});
-
-test("cartons and assembly usage keep separate quantities before choosing a part", () => {
-  for (const relation of [{}, {pair_kind: "local"}, {pair_kind: "shared", peer_item_id: "peer"}]) {
-    for (const mode of ["unit", "weight"]) {
-      const item = {mode: "package", quantity: "24", ...relation};
-      changeCostMode(item, mode);
-      assert.equal(item.quantity, "1");
-      assert.ok(applyCostPart(item, part, {savedMode: "package", confirmReplace: () => true}));
-      assert.equal(item.quantity, "1");
-      item.quantity = "2.5";
-      changeCostMode(item, "package");
-      assert.equal(item.quantity, "24");
-      changeCostMode(item, mode);
-      assert.ok(applyCostPart(item, part, {savedMode: "package", confirmReplace: () => true}));
-      assert.equal(item.quantity, "2.5");
-    }
-  }
-});
-
-test("first carton entry requires a count and direct selection never swaps it for an old part usage", () => {
+test("first carton entry requires a count and direct selection never reuses an old part usage", () => {
   const item = {mode: "unit", quantity: "3"};
   changeCostMode(item, "package");
-  assert.equal(item.quantity, "");
-  item.quantity = "24";
-  assert.ok(applyCostPart(item, part, {savedMode: "unit", confirmReplace: () => true}));
+  assert.ok(!item.units_per_box);
+  item.units_per_box = "24";
+  assert.ok(applyCostPart(item, part, {confirmReplace: () => true}));
   assert.equal(item.quantity, "1");
+  assert.ok(!("units_per_box" in editableCostPayload({items: [item]}).items[0]));
   changeCostMode(item, "package");
-  assert.equal(item.quantity, "24");
+  assert.equal(item.units_per_box, "24");
   changeCostMode(item, "unit");
   assert.equal(item.quantity, "1");
 });
 
-test("a manual change after converting a linked carton must not silently reuse the old carton count", () => {
-  const item = {mode: "unit", pair_kind: "shared", peer_item_id: "peer", quantity: "24"};
-  const choose = () => applyCostPart(item, part, {savedMode: "package", confirmReplace: () => true});
-  assert.equal(partSelectionProblem(item, "package"), "");
-  choose();
+test("converting a saved carton uses one piece until the user enters a new quantity", () => {
+  const item = {mode: "package", units_per_box: "24"};
+  const choose = () => applyCostPart(item, part, {confirmReplace: () => true});
+  assert.ok(choose());
   assert.equal(item.quantity, "1");
-  item.supplier = "其他";
-  assert.match(partSelectionProblem(item, "package"), /重新选择零件.*本侧独有/);
-  assert.equal(item.supplier, "其他");
-  item.pair_kind = "local";
-  assert.equal(partSelectionProblem(item, "package"), "");
-  item.pair_kind = "shared";
   item.quantity = "3";
-  choose();
+  assert.ok(choose());
   assert.equal(item.quantity, "3");
-  assert.equal(partSelectionProblem(item, "package"), "");
 });
 
-test("a part picked while temporarily local must be confirmed again before replacing the peer", () => {
-  const item = {mode: "package", pair_kind: "local", peer_item_id: "peer", quantity: "24"};
-  const payload = () => editableCostPayload({items: [item], pair: {id: "p"}}).items[0];
-  const choose = (confirmReplace) => applyCostPart(item, part, {savedMode: "package", confirmReplace});
-  assert.ok(choose(() => true));
-  assert.equal(item.quantity, "1");
-  assert.equal(partSelectionProblem(item, "package"), "");
-  assert.equal(payload().selected_part_code, undefined);
-  item.pair_kind = "shared";
-  assert.match(partSelectionProblem(item, "package"), /重新选择零件.*对侧/);
-  assert.equal(payload().selected_part_code, undefined);
-  assert.equal(choose(() => false), false);
-  assert.match(partSelectionProblem(item, "package"), /重新选择零件/);
-  assert.ok(choose(message => {
-    assert.match(message, /对侧共用行/);
-    return true;
-  }));
-  assert.equal(partSelectionProblem(item, "package"), "");
-  assert.equal(payload().selected_part_code, part.code);
-});
-
-test("shared unit selections allow entering missing prices but never silently detach an edited identity", () => {
-  const item = {mode: "unit", pair_kind: "shared", peer_item_id: "peer", quantity: "2"};
-  const payload = () => editableCostPayload({items: [item], pair: {id: "p"}}).items[0];
-  assert.ok(applyCostPart(item, {...part, unit_price: ""}, {confirmReplace: () => true}));
+test("a part without a quote allows entering a price after selection", () => {
+  const item = {mode: "unit", quantity: "2"};
+  assert.ok(applyCostPart(item, {...part, unit_price: ""}, {confirmReplace: noPrompt}));
   item.unit_price = "1.2350";
-  assert.equal(partSelectionProblem(item, "unit"), "");
-  assert.equal(payload().unit_price, "1.2350");
-  assert.equal(payload().selected_part_code, part.code);
-  for (const [key, value] of Object.entries({name: "别名", supplier: "乙", product_code: "P", part_code: "P"})) {
-    const before = item[key];
-    item[key] = value;
-    assert.match(partSelectionProblem(item, "unit"), /重新选择零件.*本侧独有/);
-    assert.equal(payload().selected_part_code, undefined);
-    item[key] = before;
-  }
-  item.pair_kind = "local";
-  item.supplier = "乙";
-  assert.equal(partSelectionProblem(item, "unit"), "");
+  const [saved] = editableCostPayload({items: [item]}).items;
+  assert.equal(saved.unit_price, "1.2350");
+  assert.equal(saved.product_code, part.code);
+  assert.equal(saved.quantity, "2");
 });
 
 test("replacing earlier codes, prices including zero, weights or suppliers can be declined", () => {
   for (const changes of [{product_code: "P-1"}, {amount: "0"}, {unit_price: "0"}, {weight_source: {kind: "tube"}},
-    {weight: "0.125"}, {supplier: "乙"}, {mode: "package", quantity: "20"}]) {
+    {weight: "0.125"}, {supplier: "乙"}, {mode: "package", units_per_box: "20"}]) {
     const item = {...blankCostItem(), ...changes};
     const before = structuredClone(item);
     assert.equal(applyCostPart(item, part, {confirmReplace: () => false}), false);
@@ -230,31 +204,31 @@ test("manual Enter in the last row starts a fresh checkpoint without consuming n
   }
 });
 
-test("a replacement cannot be omitted from a quote as an old coating or transport fee", () => {
-  for (const attrs of [{category: "表面处理"}, {quote_role: "ecoat"}, {category: "电泳"}, {quote_role: "freight"}]) {
+test("changing the purchase does not change a confirmed group", () => {
+  for (const attrs of [{category: "本体表面处理"}, {category: "成品运费"}]) {
     const item = {...blankCostItem(), ...attrs};
     assert.equal(applyCostPart(item, part, {confirmReplace: () => true}), true);
-    assert.equal(item.quote_role, "");
-    assert.equal(item.category, "配件");
+    assert.ok(!("quote_role" in editableCostPayload({items: [item]}).items[0]));
+    assert.equal(item.category, attrs.category);
   }
 });
 
-test("converting a carton does not keep box counts or optional packaging classification", () => {
-  const item = {mode: "package", category: "外包装", quote_role: "outer", quantity: "24", length: "42", strap_rate: "0.06"};
+test("a carton keeps its category but not the box count as assembly usage", () => {
+  const item = {mode: "package", category: "外包装", units_per_box: "24", length: "42", strap_rate: "0.06"};
   assert.ok(applyCostPart(item, part, {confirmReplace: () => true}));
   assert.equal(item.quantity, "1");
-  assert.equal(item.category, "配件");
-  assert.equal(item.quote_role, "");
+  assert.equal(item.category, "外包装");
+  assert.ok(!("quote_role" in editableCostPayload({items: [item]}).items[0]));
   assert.equal(item.length, undefined);
   assert.equal(item.strap_rate, undefined);
 });
 
 test("a late weight response does not restore stale weight or override a newly selected part", async () => {
-  const item = {name: "主板", mode: "weight", product_code: "OLD", weight: "0.8", processing_fee: "1", quantity: "2"};
+  const item = {name: "主板", category: "焊接组件", mode: "weight", product_code: "OLD", weight: "0.8", processing_fee: "1", quantity: "2"};
   let resolve;
   const weights = createWeightLookup({items: [item], notify() {}, lookup: () => new Promise((done) => { resolve = done; })});
   weights.changed(item);
-  const pending = weights.resolve(item);
+  const pending = weights.resolve(item, true);
   assert.ok(applyCostPart(item, part, {confirmReplace: (message) => {
     assert.match(message, /取重来源/);
     return true;
@@ -269,4 +243,78 @@ test("a late weight response does not restore stale weight or override a newly s
   assert.equal(item.quantity, "2");
   assert.equal(item.unit_price, part.unit_price);
   assert.equal(weights.unresolved(), undefined);
+});
+
+const refs = {
+  category_aliases: {球头组件: ["球座"], 胶芯: ["衬套"], 内包装: ["内袋"], 包装公共工费: ["装箱工费"], 成品运费: ["配送费"], 外包装: ["纸箱"]},
+  category_groups: {球头组件: "球头组件", 胶芯: "衬套组件", 内包装: "内包装", 包装公共工费: "包装公共工费", 成品运费: "成品运费", 外包装: "外包装"},
+  category_keys: {球头组件: "球头组件", 胶芯: "custom", 外包装: "外包装"},
+  category_versions: {球头组件: 1, custom: 2, 外包装: 1},
+  category_context_terms: ["球座"],
+};
+const seat = {name: "球座", code: "SEAT", unit_price: "2.3", supplier: "", category: "采购目录"};
+const savedRow = {id: "row", mode: "fixed", amount: "1"};
+
+function choose(item, part, key = "name") {
+  const record = {items: [item]};
+  const categories = createLineCategories(refs, record.items);
+  const original = beginPartSearch(item, key);
+  item[key] = key === "name" ? part.name : part.code;
+  assert.ok(applyCostPart(item, part, {
+    previousCode: original.code, confirmReplace: () => true, categoryGroup: categories.itemGroup(item),
+    onPicked: categories.partSelected, defaultCategory: categories.defaultName,
+    matchCategory: name => categories.match(name, item),
+  }));
+  return editableCostPayload(record, {}, categories).items[0];
+}
+
+test("reselecting a purchased package keeps the confirmed category and its identity", () => {
+  const part = {...seat, name: "定制小盒", cost_source: {kind: "part", id: "part-1", code: seat.code}};
+  for (const category of ["外包装", "内包装"]) {
+    const item = {...savedRow, name: part.name, category, mode: "unit", cost_source: part.cost_source};
+    const result = choose(item, part);
+    assert.equal(item.category, category);
+    assert.equal(result.category ?? item.category, category);
+  }
+});
+
+test("selecting a purchase by name or code never changes a saved category", () => {
+  for (const category of ["内包装", "外包装", "包装公共工费", "成品运费", "胶芯", "焊接组件"]) {
+    for (const key of ["name", "product_code"]) {
+      const item = {...savedRow, category, name: "旧项目"};
+      const row = choose(item, seat, key);
+      assert.equal(item.category, category);
+      assert.ok(!("category" in row));
+      assert.equal(row.product_code, seat.code);
+      assert.equal(row.quantity, "1");
+      assert.equal(row.unit_price, "2.3");
+    }
+  }
+});
+
+test("resuming a component takes only its current exact manufacturing price or keeps the estimate", async () => {
+  const source = {kind: "component", id: "ball", origin: "origin", code: "A-1", supplier_id: ""};
+  const panel = {dataset: {partLookupUrl: "/costs/references/lookup"}};
+  const candidates = [
+    {cost_source: {...source, kind: "part"}, unit_price: "99"},
+    {cost_source: {...source, id: "other"}, unit_price: "30"},
+    {cost_source: {...source, origin: "other"}, unit_price: "30"},
+    {cost_source: source, unit_price: "0.333333333333333333", unit_price_fraction: "1/3"},
+  ];
+  const {fetch, location} = globalThis;
+  globalThis.location = {href: "https://example.invalid/"};
+  globalThis.fetch = async url => {
+    assert.equal(url.searchParams.get("q"), "A-1");
+    return {ok: true, json: async () => ({ok: true, candidates})};
+  };
+  try {
+    assert.equal((await currentComponent(panel, source)).unit_price_fraction, "1/3");
+    candidates[3].unit_price = "";
+    assert.equal(await currentComponent(panel, source), undefined);
+    candidates[3].unit_price = "0";
+    assert.equal((await currentComponent(panel, source)).unit_price, "0");
+  } finally {
+    globalThis.fetch = fetch;
+    globalThis.location = location;
+  }
 });
