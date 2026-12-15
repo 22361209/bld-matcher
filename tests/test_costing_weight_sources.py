@@ -6,6 +6,7 @@ import tempfile
 import unittest
 
 from app.modules.costing.business_sync import validate_costing
+from app.modules.costing.cost_basis import manufacturing_cost
 from app.modules.costing.domain import CostingValidationError, calculate_cost
 from app.modules.costing.grid import EMPTY_FILTER_VALUE
 from app.modules.costing.repository import initialize_costing_database
@@ -61,6 +62,62 @@ class CostingWeightSourceTest(unittest.TestCase):
         self.assertEqual((r["scrap_credit"], r["net_cost"]), ("5", "38.8"))
         self.assertEqual(r, self.service.get(r["id"]))
 
+    def test_missing_net_accepts_only_explicit_actual_credit_and_preserves_the_source(self):
+        source = stamp(gross_weight="2", net_weight=None, scrap_weight=None)
+        row = dict(sheet()["items"][0], material_attribute="自制", weight_source=source)
+        freight = {"name": "运费", "category": "成品运费", "mode": "fixed", "amount": "5"}
+        record = self.service.create(sheet(kind="bushing", items=[row, freight]), actor="qa")
+        self.assertIsNone(record["minimum_tax_price"])
+        self.assertIsNone(manufacturing_cost(record))
+        for override, net, minimum, manufacturing in (("2", "43", "59.13", "38"), ("0", "45", "61.88", "40"),
+                                                       ("", None, None, None)):
+            patch = {"scrap_credit_override": override}
+            preview = self.service.preview(patch, previous=record)
+            record = self.update(record, **patch)
+            for result in (preview, record, self.service.get(record["id"])):
+                self.assertEqual((result["net_cost"], result["minimum_tax_price"], manufacturing_cost(result)),
+                                 (net, minimum, manufacturing))
+                self.assertEqual(result["status"], "ready" if override else "draft")
+                self.assertFalse(result["scrap_complete"])
+                self.assertIsNone(result["theoretical_scrap"])
+                self.assertEqual(result["items"][0]["weight_source"], source)
+                self.assertIn("缺净重", result["items"][0]["scrap_issue"])
+                self.assertIsNone(result["items"][0]["scrap_total_weight"])
+        validate_costing(CostingTransferService(self.path).export_snapshot())
+
+    def test_manual_credit_cannot_replace_stamping_inputs_or_allow_negative_amounts(self):
+        source = stamp(gross_weight="2", net_weight=None, scrap_weight=None)
+        row = dict(sheet()["items"][0], material_attribute="自制", weight_source=source)
+        for invalid in (dict(source, gross_weight=None), dict(source, source_id=""),
+                        dict(source, product_code="OTHER"), dict(source, net_weight="-1")):
+            with self.subTest(source=invalid), self.assertRaises(CostingValidationError):
+                calculate_cost(sheet(items=[dict(row, weight_source=invalid)], scrap_credit_override="2"))
+        with self.assertRaises(CostingValidationError):
+            calculate_cost(sheet(items=[row], scrap_credit_override="-1"))
+        for invalid in (dict(row, unit_price=None), dict(row, material_attribute="外购"),
+                        dict(row, weight_source=None, scrap_expected=True, weight="2"),
+                        dict(row, weight_source=None, scrap_expected=True, product_code="", weight="2")):
+            result = calculate_cost(sheet(items=[invalid], scrap_credit_override="2"))
+            self.assertIsNone(result["minimum_tax_price"])
+            self.assertIsNone(manufacturing_cost(result))
+        excess = calculate_cost(sheet(items=[row], scrap_credit_override="41"))
+        self.assertIsNone(excess["minimum_tax_price"])
+        self.assertIsNone(manufacturing_cost(excess))
+
+    def test_purchased_weld_assembly_uses_piece_price_without_material_weights(self):
+        item = {"category": "焊接组件", "name": "焊接总成", "material_attribute": "外购",
+                "mode": "unit", "unit_price": "12.50", "quantity": "2"}
+        record = self.service.create(sheet(items=[item]), actor="qa")
+        result = self.service.get(record["id"])
+        self.assertEqual((result["net_cost"], result["minimum_tax_price"], manufacturing_cost(result)), ("25", "34.38", "25"))
+        self.assertEqual(result["status"], "ready")
+        line, = result["items"]
+        self.assertFalse(line["scrap_expected"])
+        self.assertIsNone(line["weight"])
+        self.assertIsNone(line["weight_source"])
+        weighted = calculate_cost(sheet(items=[dict(item, mode="weight", weight="3")]))
+        self.assertEqual(weighted["net_cost"], "75")
+
     def test_names_neither_trigger_pending_scrap_nor_revoke_a_confirmed_source(self):
         saved = self.service.create(sheet(), actor="qa")
         source = saved["items"][0]
@@ -75,7 +132,7 @@ class CostingWeightSourceTest(unittest.TestCase):
                 self.assertEqual(saved["items"][0]["weight_source"], source["weight_source"])
                 self.assertEqual((saved["scrap_credit"], saved["net_cost"]), ("3", "40.8"))
 
-    def test_omitted_scrap_flag_preserves_a_mark_but_false_removes_an_unbound_mark(self):
+    def test_missing_stamp_identity_cannot_be_cleared_by_flag_but_purchased_unit_needs_no_stamp(self):
         manual = {"category": "焊接组件", "name": "主板", "mode": "weight", "product_code": "A1000",
                   "weight": "2", "unit_price": "5", "scrap_expected": True}
         original = self.service.create(sheet(items=[manual]), actor="qa")
@@ -83,10 +140,14 @@ class CostingWeightSourceTest(unittest.TestCase):
         del line["scrap_expected"]
         edited = self.update(original, items=[dict(line, name="加工费")])
         self.assertFalse(edited["scrap_complete"])
-        cleared = self.update(edited, items=[dict(edited["items"][0], scrap_expected=False)])
+        for actual in (None, "0", "2"):
+            with self.assertRaisesRegex(CostingValidationError, "冲压件取重依据"):
+                self.update(edited, items=[dict(edited["items"][0], scrap_expected=False)], scrap_credit_override=actual)
+        purchased = dict(edited["items"][0], material_attribute="外购", mode="unit", quantity="2", scrap_expected=False)
+        cleared = self.update(edited, items=[purchased])
         self.assertTrue(cleared["scrap_complete"])
         self.assertFalse(cleared["items"][0]["scrap_expected"])
-        self.assertEqual((original["net_cost"], edited["net_cost"], cleared["net_cost"]), ("10", "10", "10"))
+        self.assertEqual((original["net_cost"], edited["net_cost"], cleared["net_cost"]), (None, None, "10"))
 
     def test_partial_stamps_preserve_manual_actual_and_unrelated_rows(self):
         rows = sheet()["items"]
@@ -100,36 +161,44 @@ class CostingWeightSourceTest(unittest.TestCase):
         ])
         r = calculate_cost(sheet(items=rows, scrap_credit="9", theoretical_scrap="99"))
         self.assertEqual((r["scrap_known_amount"], r["scrap_complete"], r["scrap_credit"], r["net_cost"]),
-                         ("4", False, "0", "47.09"))
+                         ("4", False, None, None))
+        self.assertEqual(r["calculated_cost"], "47.09")
         self.assertIsNone(r["theoretical_scrap"])
-        self.assertEqual(r["minimum_tax_price"], "64.75")
+        self.assertIsNone(r["minimum_tax_price"])
         self.assertEqual([x["scrap_expected"] for x in r["items"]], [True, True, True, True, False, False])
         self.assertIn("缺净重", r["items"][1]["scrap_issue"])
         self.assertIn("缺产品编码", r["items"][2]["scrap_issue"])
         self.assertIn("来源待确认", r["items"][3]["scrap_issue"])
+        # A sheet amount is applied once, not added to the known rows' automatic credit.
+        covered = calculate_cost(sheet(items=rows[:2], scrap_credit_override="2"))
+        self.assertEqual((covered["scrap_known_amount"], covered["theoretical_scrap"], covered["scrap_credit"]),
+                         ("4", None, "2"))
+        self.assertEqual((covered["net_cost"], manufacturing_cost(covered)), ("43.99", "43.99"))
         actual = calculate_cost(sheet(items=rows, scrap_credit_override="2"))
         self.assertEqual((actual["scrap_credit"], actual["net_cost"], actual["minimum_tax_price"], actual["status"]),
-                         ("2", "45.09", "62", "draft"))
+                         ("2", None, None, "draft"))
+        self.assertIsNone(manufacturing_cost(actual))
         self.assertEqual(calculate_cost(sheet(items=[rows[-1]]))["scrap_credit"], "0")
 
-    def test_missing_scrap_uses_manual_override_or_zero_without_inventing_missing_cost(self):
+    def test_unknown_weight_source_keeps_manual_inputs_without_inventing_missing_cost(self):
         rows = [{"category": "焊接组件", "name": "主板", "mode": "weight", "unit_price": "5", "weight": "4", "scrap_expected": True},
                 {"category": "焊接组件", "name": "加工费", "mode": "fixed"}]
         r = self.service.create(sheet(items=rows), actor="qa")
         self.assertEqual((r["scrap_credit"], r["known_subtotal"], r["calculated_cost"], r["net_cost"],
-                          r["minimum_tax_price"], r["status"]), ("0", "20", None, None, None, "draft"))
-        for override, credit in (("4", "4"), ("0", "0"), (None, "0")):
+                          r["minimum_tax_price"], r["status"]), (None, "20", None, None, None, "draft"))
+        for override in ("4", "0", None):
             r = self.update(r, scrap_credit_override=override, suggested_tax_price_override="30")
             self.assertEqual((r["scrap_credit_override"], r["scrap_credit"], r["net_cost"], r["minimum_tax_price"]),
-                             (override, credit, None, None))
-            self.assertEqual(r["suggested_tax_price"], "30")
+                             (override, override, None, None))
+            self.assertEqual((r["suggested_tax_price_override"], r["suggested_tax_price"]), ("30", None))
             self.assertIsNone(r["calculated_cost"])
             self.assertFalse(r["scrap_complete"])
             self.assertEqual(r["status"], "draft")
         r = self.update(r, items=[r["items"][0], dict(r["items"][1], mode="estimate", amount="0")])
-        for override, net, price in (("4", "16", "22"), ("0", "20", "27.5"), (None, "20", "27.5")):
+        for override in ("4", "0", None):
             r = self.update(r, scrap_credit_override=override)
-            self.assertEqual((r["net_cost"], r["minimum_tax_price"], r["suggested_tax_price"]), (net, price, "30"))
+            self.assertEqual(r["calculated_cost"], "20")
+            self.assertEqual((r["net_cost"], r["minimum_tax_price"], r["suggested_tax_price"]), (None, None, None))
 
     def test_automatic_zero_credit_survives_get_edit_roundtrip(self):
         record = self.service.create({"code": "LEGACY", "items": [{"category": "焊接组件", "name": "零件", "amount": "10"}]}, actor="qa")
@@ -142,12 +211,11 @@ class CostingWeightSourceTest(unittest.TestCase):
 
     def test_pending_snapshot_is_readable_filterable_and_preserved_across_sync(self):
         rows = [{"category": "焊接组件", "name": "主板", "mode": "weight", "weight": "2", "unit_price": "9.916696", "scrap_expected": True}]
-        record = self.service.create(sheet(code="K6001B", items=rows), actor="qa")
+        record = self.service.create(sheet(code="QA-DRAFT-FILTER", items=rows), actor="qa")
         snapshot = CostingTransferService(self.path).export_snapshot()
         broken = deepcopy(snapshot)
         for version in (broken["records"][0], broken["revisions"][0]["after"]):
-            for key in ("scrap_credit", "net_cost", "minimum_tax_price", "suggested_tax_price"):
-                version[key] = None
+            version.update(scrap_credit="0", net_cost="19.833392", minimum_tax_price="27.28", suggested_tax_price="27.28")
         broken["digest"] = snapshot_digest(broken)
         with self.assertRaises(CostingValidationError):
             validate_costing(broken)
@@ -159,22 +227,23 @@ class CostingWeightSourceTest(unittest.TestCase):
         reopened = installed.get(record["id"])
         self.assertEqual((reopened["calculated_cost"], reopened["scrap_credit"], reopened["net_cost"],
                           reopened["minimum_tax_price"], reopened["suggested_tax_price"], reopened["status"]),
-                         ("19.833392", "0", "19.833392", "27.28", "27.28", "draft"))
+                         ("19.833392", None, None, None, None, "draft"))
         self.assertFalse(reopened["scrap_complete"])
         self.assertIsNone(reopened["theoretical_scrap"])
         filters = {"scrap": "0", "net": "19.833392", "minimum_price": "27.28", "status": "draft"}
-        self.assertEqual(installed.list(q="K6001B", column_filters=filters)["records"], [reopened])
-        options = installed.filter_options(q="K6001B")
-        current_filters = {"scrap": "0.0000", "net": "19.8334", "minimum_price": "27.2800", "status": "draft"}
+        self.assertEqual(installed.list(q="QA-DRAFT-FILTER", column_filters=filters)["records"], [])
+        options = installed.filter_options(q="QA-DRAFT-FILTER")
+        current_filters = {"scrap": EMPTY_FILTER_VALUE, "net": EMPTY_FILTER_VALUE,
+                           "minimum_price": EMPTY_FILTER_VALUE, "status": "draft"}
         for field, value in current_filters.items():
             self.assertEqual([row["value"] for row in options[field]], [value])
-        self.assertEqual(installed.list(q="K6001B", column_filters=current_filters)["records"], [reopened])
-        self.assertEqual(installed.list(column_filters={"net": EMPTY_FILTER_VALUE})["total"], 0)
+        self.assertEqual(installed.list(q="QA-DRAFT-FILTER", column_filters=current_filters)["records"], [reopened])
+        self.assertEqual(installed.list(column_filters={"net": EMPTY_FILTER_VALUE})["total"], 1)
         self.assertEqual(receiver.export_snapshot(), snapshot)
         updated = installed.update(record["id"], {**reopened, "remark": "已复核"},
                                    expected_version=1, actor="qa")
         self.assertEqual(updated["items"], record["items"])
-        self.assertEqual(updated["net_cost"], "19.833392")
+        self.assertIsNone(updated["net_cost"])
         self.assertEqual(installed.revisions(record["id"])[0]["before"], snapshot["records"][0])
         current = receiver.export_snapshot()
         self.assertEqual(validate_costing(current)["records"], current["records"])
@@ -201,7 +270,7 @@ class CostingWeightSourceTest(unittest.TestCase):
         self.assertIsNotNone(r["items"][0]["weight_source"])
         r = self.update(r, items=[{**unmodified_weight, "weight": "2.25"}])
         self.assertIsNone(r["items"][0]["weight_source"])
-        self.assertEqual(r["scrap_credit"], "0")
+        self.assertIsNone(r["scrap_credit"])
         self.assertEqual(r["items"][0]["weight"], "2.25")
         self.assertEqual(self.service.revisions(r["id"])[-1]["after"]["scrap_credit"], "4.38")
 

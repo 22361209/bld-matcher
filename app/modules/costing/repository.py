@@ -15,6 +15,7 @@ from .schema import COSTING_TABLES, install_current_schema
 
 SCHEMA_VERSION = 8
 TRIAL_ARCHIVE_NOTICE = "成本试用库格式不受支持。请保留原目录和备份，在新目录初始化后导入已核对的资料。"
+OLD_LEDGER_NOTICE = "旧成本账本不能直接使用，请先核对备份并在空账本接入首批资料。"
 LIST_ORDER = {"updated": "updated_at DESC, code ASC", "code": "code ASC", "code_desc": "code DESC"}
 SUMMARY_COLUMNS = ("id", "code", "kind", "name", "brand", "models", "status")
 # Check the retired field even for price-only reads. displayed_cost strips its null placeholder.
@@ -77,6 +78,13 @@ def _json(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
 
 
+def _current(payload):
+    record = json.loads(payload)
+    if "migration" in record or "migration_review" in record:
+        raise CostingConflict(OLD_LEDGER_NOTICE)
+    return record
+
+
 def _check_time(previous: str, updated: str) -> None:
     # Imported timestamps can use a different offset. Compare instants, not ISO text.
     if datetime.fromisoformat(updated) < datetime.fromisoformat(previous):
@@ -108,11 +116,11 @@ class SQLiteCostingRepository:
 
     def get(self, record_id: str) -> dict | None:
         row = self.connection.execute("SELECT payload_json FROM costing_records WHERE id=?", (record_id,)).fetchone()
-        return json.loads(row[0]) if row else None
+        return _current(row[0]) if row else None
 
     def find_code(self, code: str) -> dict | None:
         row = self.connection.execute("SELECT payload_json FROM costing_records WHERE code=?", (code,)).fetchone()
-        return json.loads(row[0]) if row else None
+        return _current(row[0]) if row else None
 
     def check_new_code(self, code: str, record_id: str) -> None:
         # Match the transfer/sync uniqueness rule on interactive creation or rename.
@@ -133,13 +141,16 @@ class SQLiteCostingRepository:
             "SELECT payload_json FROM costing_records" + clause + f" ORDER BY {order} LIMIT ? OFFSET ?",
             [*parameters, limit, offset],
         ).fetchall()
-        return [json.loads(row[0]) for row in rows]
+        return [_current(row[0]) for row in rows]
 
     def summaries(self, *, q: str, kind: str, status: str, sort: str) -> list[dict]:
         """Read list values only; large detail and import snapshots stay out of filter scans."""
         clause, parameters = _filters(q, kind, status)
         expressions = [*SUMMARY_COLUMNS, *(f"json_extract(payload_json, '$.{field}')" for field in SUMMARY_FIELDS)]
-        expressions.append("json_extract(payload_json, '$.migration.pending')")
+        expressions.append("json_type(payload_json, '$.migration') IS NOT NULL "
+                           "OR json_type(payload_json, '$.migration_review') IS NOT NULL")
+        expressions.append("json_extract(payload_json, '$.minimum_tax_price') IS NULL "
+                           "AND json_extract(payload_json, '$.suggested_tax_price') IS NULL")
         # Project only the two inputs to has_body, including the stable group of renamed categories.
         expressions.append("""(SELECT json_group_array(json_object(
             'category', COALESCE(json_extract(value, '$.category_group'), json_extract(value, '$.category')),
@@ -151,9 +162,11 @@ class SQLiteCostingRepository:
         fields = (*SUMMARY_COLUMNS, *SUMMARY_FIELDS)
         result = []
         for row in rows:
-            summary = dict(zip(fields, row[:-2], strict=True), _has_body=has_body(json.loads(row[-1])))
+            if row[-3]:
+                raise CostingConflict(OLD_LEDGER_NOTICE)
+            summary = dict(zip(fields, row[:-3], strict=True), _has_body=has_body(json.loads(row[-1])))
             if row[-2]:
-                summary["migration"] = {"pending": True}
+                summary["_incomplete"] = True
             result.append(summary)
         return result
 
@@ -164,7 +177,7 @@ class SQLiteCostingRepository:
         rows = self.connection.execute(
             "SELECT id, payload_json FROM costing_records WHERE id IN (" + placeholders + ")", record_ids,
         ).fetchall()
-        records = {row[0]: json.loads(row[1]) for row in rows}
+        records = {row[0]: _current(row[1]) for row in rows}
         return [records[record_id] for record_id in record_ids]
 
     def insert(self, record: dict) -> None:

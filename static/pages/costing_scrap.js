@@ -5,10 +5,12 @@ export function createScrapSummary(form, format) {
     const known = calculated.scrap_known_weight;
     const knownText = known == null ? "—" : format(known);
     form.querySelector("[data-scrap-weight]").textContent = knownText;
-    form.querySelector("[data-scrap-complete]").textContent = calculated.scrap_complete === false ? `已知片件小计 ${format(calculated.scrap_known_amount)} 元，部分重量待补` : "";
+    form.querySelector("[data-scrap-complete]").textContent = calculated.scrap_complete === false && calculated.scrap_known_amount != null ? `已知片件小计 ${format(calculated.scrap_known_amount)} 元` : "";
     const actual = form.elements.namedItem("scrap_credit_override");
-    actual.placeholder = "自动跟随";
-    form.querySelector("[data-scrap-applied]").textContent = calculated.scrap_credit == null ? "自动抵减待核对。" :
+    const needsCredit = calculated.credit_required && actual.value === "";
+    actual.placeholder = needsCredit ? "请手填" : "自动跟随";
+    form.querySelector("[data-scrap-applied]").textContent = needsCredit ? "请填写整单实际抵减额，确认无抵减时填 0。" :
+      calculated.scrap_credit == null ? "自制冲压件仅缺净重时，可手填整单实际抵减额，无抵减填 0。" :
       actual.value === "" ? `自动采用 ${format(calculated.scrap_credit)} 元/件。` : `手动采用 ${format(calculated.scrap_credit)} 元/件。`;
     const container = form.querySelector("[data-linked-scrap]");
     container.replaceChildren();

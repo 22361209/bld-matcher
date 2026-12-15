@@ -47,8 +47,9 @@ for (let i=0;i<2;i++) {
     def check_pending(self, sheet):
         self.assertTrue(sheet["items"][0]["scrap_expected"])
         self.assertFalse(sheet["scrap_complete"])
+        self.assertEqual(sheet["calculated_cost"], "43.55")
         self.assertEqual((sheet["status"], sheet["scrap_credit"], sheet["net_cost"], sheet["minimum_tax_price"]),
-                         ("draft", "0", "43.55", "59.89"))
+                         ("draft", None, None, None))
 
     def test_unverified_manual_stamping_does_not_unblock_other_scrap_or_lower_parent_cost(self):
         first = self.initial()
@@ -64,14 +65,18 @@ for (let i=0;i<2;i++) {
         self.check_pending(self.post("/costs/new", copied, 201)["record"])
         resumed = self.save(url, self.editor(url, LOOKUP + RESUME))
         self.check_pending(resumed)
+        self.assertFalse([c for c in self.service.lookup_prices(self.code) if c["code"] == self.code])
+        reweigh = LOOKUP + 'weights.choose(item,' + json.dumps(self.option) + ');'
+        restored = self.save(url, self.editor(url, reweigh))
+        self.assertEqual((restored["scrap_credit"], restored["net_cost"]), ("5.84", "41.26"))
         part, = [c for c in self.service.lookup_prices(self.code) if c["code"] == self.code]
-        self.assertEqual(part["unit_price"], "43.55")
+        self.assertEqual(part["unit_price"], "41.26")
         parent = self.post("/costs/new", {"code": self.code + "-ARM", "items": [{
             "category": "衬套组件", "name": "衬套", "mode": "unit", "product_code": self.code,
             "cost_source": part["cost_source"], "unit_price": part["unit_price"], "quantity": "2",
             "picked_price_fraction": part.get("unit_price_fraction"),
         }]}, 201)["record"]
-        self.assertEqual(parent["net_cost"], "87.1")
+        self.assertEqual(parent["net_cost"], "82.52")
 
     def test_manual_weight_without_a_stamp_does_not_inherit_scrap_from_same_code(self):
         first = self.initial(stamped=False)

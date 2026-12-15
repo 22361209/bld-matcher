@@ -27,7 +27,7 @@ def load_identity() -> MigrationIdentity | None:
     raw = os.environ.get("BLD_COST_MIGRATION_MANIFEST", "").strip()
     if not raw:
         if os.environ.get("BLD_COST_MIGRATION_REQUIRED") == "1":
-            raise CostingValidationError(_ERROR, "migration_review")
+            raise CostingValidationError(_ERROR, "intake")
         return None
     try:
         path = Path(raw)
@@ -53,4 +53,4 @@ def load_identity() -> MigrationIdentity | None:
             raise ValueError
         return MigrationIdentity(seal, frozenset(identities))
     except (OSError, ValueError, RecursionError) as exc:
-        raise CostingValidationError(_ERROR, "migration_review") from exc
+        raise CostingValidationError(_ERROR, "intake") from exc

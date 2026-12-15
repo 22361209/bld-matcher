@@ -9,12 +9,12 @@ from app.modules.exact_money import fraction, quantize
 
 from .cost_basis import parse_source
 from .estimate_inputs import park_inputs
-from .migration_review import is_pending
+from .pricing_completeness import pricing_blocked, purchased_weld_only
 from .historical_categories import convert_to_bushing
 from .line_categories import CATEGORY_ROLES, CATEGORY_SHORTCUTS, CategoryCatalog, apply_categories, compact, role_of
 from .values import CostingConflict as CostingConflict
 from .values import FIELD_LABELS, MAX_VALUE, CostingValidationError, decimal_text, number, read_amount, set_amount, text
-from .weight_cost import prepare_scrap
+from .weight_cost import prepare_scrap, scrap_unresolved
 from .quote_roles import validate_line
 
 MISSING_BODY_ISSUE = "请添加产品本体制造明细"
@@ -81,7 +81,9 @@ def displayed_cost(record: Mapping[str, object]) -> dict:
     result.pop("_has_body", None)
     if result.pop("approved_cost", None) is not None:
         raise CostingConflict("请先完成成本明细升级。")
-    if is_pending(record):
+    result.pop("intake", None)
+    result.pop("_incomplete", None)
+    if pricing_blocked(record):
         result.update(status="draft", minimum_tax_price=None, suggested_tax_price=None)
         return result
     if not body:
@@ -217,7 +219,7 @@ def _item_inputs(raw: object, index: int, previous_items: dict) -> tuple[dict, d
             row["estimate_mode"] = parked
         park_inputs(row, raw, prior)
     if prior is not None:
-        for field in ("spec", "supplier", "material_attribute", "product_code"):
+        for field in ("spec", "supplier", "material_attribute", "product_code", "review_note"):
             if field not in raw and field in prior:
                 row[field] = prior[field]
     values = {
@@ -245,6 +247,8 @@ def _item_inputs(raw: object, index: int, previous_items: dict) -> tuple[dict, d
 
 def _review_notes(item: dict) -> list[str]:
     notes = [] if item.get("name") else ["请填写成本项名称"]
+    if not item["category"]:
+        notes.append("请选择有效的成本类别")
     if item.get("review_note"):
         notes.append(item["review_note"])
     return notes
@@ -284,7 +288,8 @@ def calculate_cost(data: Mapping[str, object], *, previous: dict | None = None,
         if previous:
             convert_to_bushing(previous, {"kind": kind, "items": lines}, catalog, raw_items=supplied)
     for index, (row, _) in enumerate(row_inputs, 1):
-        if row["category"] or not preview:
+        kept_blank = row["id"] in previous_items and not previous_items[row["id"]]["category"]
+        if row["category"] or not (preview or kept_blank):
             validate_line(row, index=index)
     scrap_header, scrap_amounts = prepare_scrap(data, previous, raw_items, row_inputs, previous_items)
     result.update(scrap_header)
@@ -304,7 +309,7 @@ def calculate_cost(data: Mapping[str, object], *, previous: dict | None = None,
             subtotal += line_total
         set_amount(row, "line_total", line_total)
         row["issues"] = row_issues + _review_notes(row)
-        if row.get("scrap_issue"):
+        if scrap_unresolved(row, result["scrap_credit_override"]):
             row["issues"].append(row["scrap_issue"])
     issues = [f"第 {index + 1} 项：{issue}" for index, row in enumerate(items) for issue in row["issues"]]
     if not items:
@@ -312,7 +317,17 @@ def calculate_cost(data: Mapping[str, object], *, previous: dict | None = None,
     if abs(subtotal) > MAX_VALUE:
         raise CostingValidationError("成本合计超出允许范围。", "items")
     calculated = subtotal if items and all(row["line_total"] is not None for row in items) else None
-    net = calculated - credit if calculated is not None else None
+    if data.get("credit_required") and not purchased_weld_only(items):
+        result["credit_required"] = True
+    manual = result["scrap_credit_override"]
+    if manual is None and result.get("credit_required"):
+        issues.append("请填写实际废料抵减额，无抵减时填 0")
+    unresolved = any(scrap_unresolved(row, manual) for row in items)
+    if unresolved or (manual is None and result.get("credit_required")):
+        result["scrap_complete"] = False
+        if manual is None:
+            credit = None
+    net = calculated - credit if calculated is not None and credit is not None and not unresolved else None
     if net is not None and net < 0:
         issues.append(NEGATIVE_NET_ISSUE)
     result.update(

@@ -69,3 +69,4 @@ ADR 用于记录难以撤销或会影响多个领域的决定。新增框架、�
 - [ADR 0068 只提供整件成本和最低含税售价](0068-costing-single-sheet.md)
 - [ADR 0069 一次性成本首版接入和待核保护](0069-costing-migration-review.md)
 - [ADR 0070 迁入成本单按实际输入确认](0070-costing-review-confirmation.md)
+- [ADR 0071 成本接入后按普通明细计价](0071-costing-normal-entry.md)

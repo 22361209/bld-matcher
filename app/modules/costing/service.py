@@ -14,7 +14,6 @@ from .domain import (
     COST_KIND_LABELS, DEFAULT_MATERIAL_ATTRIBUTE, CostingConflict, CostingNotFound, CostingValidationError,
     calculate_cost, displayed_cost, text,
 )
-from .migration_review import approve, attach, is_pending
 from .grid import COLUMN_FILTER_FIELDS, column_filter_options, matches_columns, normalize_column_filters
 from .line_categories import CategoryCatalog
 from .estimate_inputs import restored_inputs
@@ -30,10 +29,10 @@ def _timestamp() -> str:
 
 def evaluate(repo, data, *, before=None, preview=False):
     """Every editor operation validates prices, category use and dependencies in one view."""
-    pending = is_pending(before)
-    reviewing = "migration_review" in data
-    if "migration" in data or (reviewing and (not pending or preview)):
-        raise CostingValidationError("只能在迁入待核单上确认并保存。", "migration_review")
+    if {"migration", "migration_review", "intake"} & data.keys():
+        raise CostingValidationError("请刷新后按成本明细保存。")
+    if "credit_required" in data and data["credit_required"] is not True:
+        raise CostingValidationError("不能清除实际抵减要求。")
     if "approved_cost" in data:
         raise CostingValidationError("成本只按明细计算，请移除整单核定字段。", "approved_cost")
     if {"copy_credit", "pair", "peer_code", "peer_version", "create_pair"} & data.keys() or (
@@ -67,19 +66,9 @@ def evaluate(repo, data, *, before=None, preview=False):
         retain_projections(record)
 
     record = calculate_cost(inputs, previous=before, catalog=repo.category_catalog(),
-                            preview=preview or (pending and not reviewing),
+                            preview=preview,
                             resolve_sources=resolve)
     record_component_uses(record, raw)
-    if pending and before is not None:
-        if record["suggested_tax_price_override"] != before.get("suggested_tax_price_override"):
-            raise CostingValidationError("迁入待核期间请保留原手填建议价，核准后再修改。")
-        if reviewing:
-            record["migration_review"] = approve(record, before, data["migration_review"])
-        else:
-            for row, supplied in zip(record["items"], raw, strict=True):
-                if not preview and not row["category"] and supplied.get("category"):
-                    raise CostingValidationError("迁入明细的类别无效。", "category")
-            attach(record, before["migration"])
     return record
 
 
@@ -122,28 +111,22 @@ class CostingService:
                 previous = stored
             record = evaluate(work.repository, data, before=previous, preview=True)
         record.pop("id", None)
-        missing = [i for i, row in enumerate(record["items"]) if not row["category"]]
-        if missing:
-            message = "请选择有效的成本类别"
-            for i in missing:
-                record["items"][i]["issues"].insert(0, message)
-                record["issues"].append(f"第 {i + 1} 项：{message}")
-            record.update(manufacturing_cost=None, minimum_tax_price=None, status="draft",
-                          suggested_tax_price=None if is_pending(record) else record["suggested_tax_price_override"])
+        if any(not row["category"] for row in record["items"]):
+            record["manufacturing_cost"] = None
         else:
             editor_manufacturing(record)
         return record
 
     def copy_draft(self, record_id: str, catalog: CategoryCatalog) -> tuple[dict, str]:
         original = self.get(record_id)
-        if is_pending(original):
-            raise CostingConflict("迁入资料待核，核准后才能复制。")
         # Copy editable inputs, then validate them as a new sheet. The original's
         # saved totals cannot certify today's references or a new component use.
         draft = {key: original.get(key) for key in (
             "code", "kind", "name", "brand", "models", "remark", "scrap_unit_price",
             "scrap_credit_override", "suggested_tax_price_override",
         )}
+        if original.get("credit_required"):
+            draft["credit_required"] = True
         draft["items"] = []
         for index, item in enumerate(original["items"], 1):
             if issue := stamping_price_issue(item):

@@ -41,14 +41,14 @@
     <strong>本次核对：{{ preview.records }} 个型号 · {{ preview['items'] }} 项明细 · {{ preview.revisions }} 条修改记录</strong>
     <a class="linear-button subtle" href="{{ url_for('costing_transfer.page') }}">重新选择文件</a>
   </div>
-  {% if preview.migration_pending %}<p class="costing-note"><strong>迁入待核 {{ preview.migration_pending }} 单</strong>。核准前无最低价和建议报价，不能供组件取价。</p>{% endif %}
-  <p class="costing-note">{% if preview.already_imported %}正式成本中已有完全相同的资料，可确认完成核对。{% else %}请核对下方成本及文件摘要。确认后写入新账本，归档资料保持原样。{% endif %}</p>
-  <p class="costing-note">文件摘要 <code>{{ preview.digest }}</code></p>
+  {% if preview.incomplete_count %}<p class="costing-note"><strong>待补充 {{ preview.incomplete_count }} 单</strong>。请在成本单中补齐必要资料后再报价或引用组件制造价。</p>{% endif %}
+  <p class="costing-note">{% if preview.already_imported %}正式成本中已有完全相同的资料，可确认完成核对。{% else %}请核对下方成本及接入后的账本摘要。确认后写入新账本，归档资料保持原样。{% endif %}</p>
+  <p class="costing-note">接入后的账本摘要 <code>{{ preview.digest }}</code></p>
   <div class="data-table-scroll">
     <table class="data-table">
       <thead><tr><th>型号</th><th>成本（元）</th><th>制造成本（元）</th><th>最低含税售价（元）</th></tr></thead>
       <tbody>{% for line in preview.totals %}<tr><td>{{ line.code }}</td>
-        {% for key in ('net_cost', 'manufacturing_cost', 'minimum_tax_price') %}<td>{{ line[key] if line[key] is not none else '待核对' }}</td>{% endfor %}
+        {% for key in ('net_cost', 'manufacturing_cost', 'minimum_tax_price') %}<td>{{ line[key] if line[key] is not none else '待补充' }}</td>{% endfor %}
       </tr>{% endfor %}</tbody>
     </table>
   </div>

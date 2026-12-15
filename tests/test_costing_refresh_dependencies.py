@@ -358,7 +358,8 @@ class RefreshDependenciesTest(TestCase):
                     for candidate in lookup.candidates("P1", "stamping")]
             lookup.apply(rows)
         self.assertNotEqual(rows[0]["weight_source"]["source_id"], rows[1]["weight_source"]["source_id"])
-        left, right = self.make("K301LA", rows[0]), self.make("K301RA", rows[1])
+        left = self.make("K301LA", rows[0], scrap_credit_override="0")
+        right = self.make("K301RA", rows[1], scrap_credit_override="0")
         self.quote("2")
         parent = self.make("TOP", reference(self.costs, "K301LA", "component"), reference(self.costs))
         self.quote("4")
@@ -398,8 +399,10 @@ class RefreshDependenciesTest(TestCase):
             self.assertEqual((result["updated_rows"], result["blocked"]), (1, []))
             self.assertEqual(self.current(sheets[1 - index]), [sheets[1 - index]])
             self.assertEqual(self.confirm()["updated_rows"], 1)
-            actual = {row["items"][0]["product_code"]: row["net_cost"] for row in self.current(*sheets)}
+            updated = self.current(*sheets)
+            actual = {row["items"][0]["product_code"]: row["calculated_cost"] for row in updated}
             self.assertEqual(actual, {"P1": "24.12933", "C440": "32.97"})
+            self.assertEqual([row["net_cost"] for row in updated], [None, None])
             self.assertEqual(self.confirm()["updated_rows"], 0)
         self.assertEqual(CostingTransferService(self.path).export_snapshot()["format_version"], 8)
 
@@ -425,7 +428,7 @@ class RefreshDependenciesTest(TestCase):
         self.assertEqual(self.current(sheet)[0], sheet)
         self.assertEqual(self.confirm()["updated_rows"], 1)
         current, = self.current(sheet)
-        self.assertEqual(current["net_cost"], "1")
+        self.assertEqual((current["calculated_cost"], current["net_cost"]), ("1", None))
         row = current["items"][0]
         self.assertEqual((row["product_code"], row["grade_source"]["product_code"]), ("p1", "P1"))
         self.assertFalse(row.get("weight_source"))

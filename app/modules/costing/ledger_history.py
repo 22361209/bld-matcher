@@ -3,7 +3,7 @@ from app.modules.exact_money import fraction
 
 from .component_usage import record_component_uses
 from .domain import MISSING_BODY_ISSUE, NEGATIVE_NET_ISSUE, calculate_cost, with_pricing
-from .migration_review import attach, is_pending
+from .intake import adopt, original_input
 from .values import CostingValidationError, decimal_text, number, read_amount, set_amount
 
 
@@ -13,21 +13,21 @@ _METADATA = ("id", "version", "created_at", "updated_at", "created_by", "updated
 def detail_snapshot(record: dict) -> dict:
     inputs = dict(record)
     inputs.pop("approved_cost", None)
-    calculated = calculate_cost(inputs, preview=is_pending(record))
+    calculated = calculate_cost(inputs, preview=record["source"] == "migrated")
     record_component_uses(calculated, [{} for _ in calculated["items"]])
     return {**calculated, **{key: record[key] for key in _METADATA}}
 
 
 def replay_snapshot(record: dict) -> dict:
     """Only an archived revision may have a historical whole-sheet override."""
+    if {"migration", "migration_review"} & record.keys():
+        raise CostingValidationError("仅允许通过整批接入转换原始首版。")
+    if "intake" in record:
+        return adopt(original_input(record), detail_snapshot)
     calculated = detail_snapshot(record)
-    if record["source"] == "migrated" or "migration" in record or "migration_review" in record:
-        if "approved_cost" in record or record["source"] != "migrated":
-            raise CostingValidationError("迁入单不接受整单核定或其他来源。")
-        if "migration" in record:
-            return attach(calculated, record["migration"])
-        if "migration_review" in record:
-            calculated["migration_review"] = record["migration_review"]
+    if record["source"] == "migrated":
+        if "approved_cost" in record:
+            raise CostingValidationError("迁入单不接受整单核定。")
         return calculated
     # Reproduce immutable v8 revisions written before the body requirement.
     # Live reads always apply displayed_cost, including after transfer.

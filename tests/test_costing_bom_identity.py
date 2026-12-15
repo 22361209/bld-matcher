@@ -73,27 +73,36 @@ class CostingBomIdentityTest(_EditorCase):
         row, = child["items"]
         self.assertEqual(row["grade_source"]["source_id"], "bom/" + self.material)
         self.assertFalse(row.get("weight_source"))
-        parent = self.service.create({"code": self.code + "-PARENT", "items": [
-            reference(self.service, self.code, "component", "2", category="衬套组件"),
-        ]}, actor="核算")
-        self.assertEqual((child["net_cost"], parent["net_cost"]), ("20.492", "40.984"))
+        self.assertEqual(child["calculated_cost"], "20.492")
+        self.assertIsNone(child["net_cost"])
+        self.assertFalse(self.service.lookup_prices(self.code))
         blocked = self.delete(self.material)
         self.assertIn("成本单仍在引用", blocked)
-        self.assertNotIn(parent["code"], blocked)
         self.assertNotIn("20.492", blocked)
         replacement = {**self.values, "spec": "2×400×1000"}
         self.assertIn("编码已存在", self.change("create", **replacement))
         self.assertEqual(self.lookup()["gross_weight"], "4.71")
-        for sheet in (parent, child):
-            self.assertEqual(self.service.get(sheet["id"]), sheet)
+        self.assertEqual(self.service.get(child["id"]), child)
         copied = self.editor("/costs/new?copy=" + child["id"], _LOOKUP + 'record.code="PARKED";' + _PARK)
         parked = self.post("/costs/new", copied, 201)["record"]
         self.release(child)
         self.assertIn("成本单仍在引用", self.delete(self.material))
         url = "/costs/" + parked["id"]
         restored = self.save(url, self.editor(url, _LOOKUP + _RESTORE))
-        self.assertEqual(restored["net_cost"], "20.492")
+        self.assertEqual(restored["calculated_cost"], "20.492")
+        self.assertIsNone(restored["net_cost"])
         self.assertEqual(restored["items"][0]["grade_source"], row["grade_source"])
+        # The rate binding protects the BOM. Only a real material weight unlocks its manufacturing price.
+        option = self.lookup()
+        plate_row = plate(self.material, "5.123", weight=option["gross_weight"], weight_choice=option["token"])
+        complete = self.post("/costs/new", {"code": self.code + "-COMPLETE", "kind": "bushing",
+                                             "items": [plate_row]}, 201)["record"]
+        parent = self.service.create({"code": self.code + "-PARENT", "items": [
+            reference(self.service, complete["code"], "component", "2", category="衬套组件"),
+        ]}, actor="核算")
+        self.assertEqual((complete["net_cost"], parent["net_cost"]), ("21.70933", "43.41866"))
+        self.assertNotIn(parent["code"], self.delete(self.material))
+        self.release(complete)
         self.release(restored)
         self.service.create({"code": self.code + "-UNBOUND", "items": [plate(self.material)]}, actor="核算")
         self.assertIn("材料明细已删除", self.delete(self.material))

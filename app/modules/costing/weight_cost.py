@@ -14,6 +14,21 @@ WEIGHT_SOURCE_FIELDS = {"kind", "product_code", "name", "model", "spec", "source
                         "gross_weight", "net_weight", "scrap_weight"}
 
 
+def scrap_unresolved(row: dict, override: object) -> bool:
+    """An explicit sheet credit can replace missing net weight, never a missing stamping identity."""
+    if not row.get("scrap_expected") or (not row.get("scrap_issue") and row.get("scrap_total_weight") is not None):
+        return False
+    # _prepare_weight validated the snapshot, product code and selected gross weight.
+    # A grade reference on a manually edited weight is not that snapshot.
+    source = row.get("weight_source") or {}
+    return not (
+        override not in (None, "") and source.get("kind") == "stamping" and source.get("source_id")
+        and row.get("product_code") and row.get("mode") == "weight" and source.get("net_weight") is None
+        and row.get("material_attribute") in (None, "", "自制")
+        and row.get("weight") and row["weight"] == source.get("gross_weight") and row.get("unit_price") not in (None, "")
+    )
+
+
 def scrap_amounts(rows, price, override):
     """Whole-sheet and manufacturing costs use the same saved weights."""
     weight = Fraction()
@@ -124,7 +139,7 @@ def _prepare_weight(row, values, raw, prior):
         _retain_rate_source(row, raw, prior)
         # A saved manual weight has only the grade identity left. Check the
         # locked row even if a stale editor also dropped its grade token.
-        bound = existing or (saved and (prior.get("estimate_weight") or prior.get("grade_source")))
+        bound = existing or saved
         parked = row.get("estimate_mode") == "weight"
         review = row.get("estimate_scrap_expected") if parked else expected
         if (bound and not review and (row["mode"] == "weight" or parked)

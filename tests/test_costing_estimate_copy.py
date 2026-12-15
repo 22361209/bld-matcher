@@ -128,7 +128,8 @@ item.quantity="2";
             restored = self.save(url, self.editor(url, _LOOKUP + _RESTORE))
             for sheet in (direct, restored):
                 row, = sheet["items"]
-                self.assertEqual((row["weight"], row["weight_source"], sheet["scrap_credit"]), (weight, None, "0"))
+                self.assertEqual((row["weight"], row["weight_source"], sheet["scrap_credit"]), (weight, None, None))
+                self.assertIsNone(sheet["net_cost"])
                 self.assertEqual(row["grade_source"]["source_id"], self.source["source_id"])
 
     def test_changed_product_code_or_untrusted_source_cannot_restore_copied_scrap(self):
@@ -139,7 +140,8 @@ item.quantity="2";
         row["estimate_weight"] = self.source
         row["weight_source"] = self.source
         saved = self.post("/costs/new", body, 201)["record"]
-        self.assertEqual(saved["scrap_credit"], "0")
+        self.assertIsNone(saved["scrap_credit"])
+        self.assertIsNone(saved["minimum_tax_price"])
         self.assertIsNone(saved["items"][0]["weight_source"])
         self.assertNotIn("grade_source", saved["items"][0])
         forged = self.copied("FORGED", _RESTORE)
@@ -214,7 +216,8 @@ for (const input of ["",originalCode.slice(0,-1),originalCode.toLowerCase()+" ",
         body = self.copied("MANUAL", manual + self._RETYPE + _RESTORE)
         saved = self.post("/costs/new", body, 201)["record"]
         self.assertIsNone(saved["items"][0]["weight_source"])
-        self.assertEqual(saved["scrap_credit"], "0")
+        self.assertIsNone(saved["scrap_credit"])
+        self.assertIsNone(saved["minimum_tax_price"])
         stale = self.copied("STALE", self._RETYPE + _RESTORE)
         self.materials.deactivate_item(self.material_id, actor="qa")
         self.add_material(self.code + "-OTHER")
@@ -252,13 +255,14 @@ weights.changed(item);
                 preview = self.post("/costs/preview", body)["record"]
                 saved = self.post(url, body, 201 if url == "/costs/new" else 200)["record"]
                 for sheet in (preview, saved, self.service.get(saved["id"])):
+                    self.assertEqual(sheet["calculated_cost"], "23.55")
                     self.assertEqual((sheet["scrap_credit"], sheet["net_cost"], sheet["minimum_tax_price"]),
-                                     ("0", "23.55", "32.39"))
+                                     (None, None, None))
                     row, = sheet["items"]
                     self.assertIsNone(row["weight_source"])
                     self.assertEqual((row["weight"], row["unit_price"]), ("4.71", "5"))
                     self.assertEqual(row["grade_source"], self.original["items"][0]["grade_source"])
-                self.check_parent(saved, "23.55", "47.1")
+                self.assertFalse([r for r in self.service.lookup_prices(saved["code"]) if r["code"] == saved["code"]])
 
     def test_clearing_product_with_matching_spec_cannot_authorize_copied_weight(self):
         clear = """
@@ -273,7 +277,7 @@ weights.changed(item);
             for result in (self.post("/costs/preview", draft)["record"], self.service.get(saved["id"])):
                 row, = result["items"]
                 self.assertEqual((row["spec"], row["product_code"]), (self.material, ""))
-                self.assertEqual((result["net_cost"], result["scrap_credit"]), (expected, "0"))
+                self.assertEqual((result["net_cost"], result["scrap_credit"]), (expected, "0" if not action else None))
                 self.assertIsNone(row["weight_source"])
                 self.assertFalse(row.get("grade_source") or row.get("estimate_weight") or row.get("auto_grade_price"))
             # A client retaining the copy token must fail, even if the spec contains the old code.
@@ -285,7 +289,7 @@ weights.changed(item);
         retyped = self.copied("VALID", clear + 'item.product_code=item.spec;weights.changed(item);' + _RESTORE)
         self.assert_cost(self.post("/costs/new", retyped, 201)["record"])
         original = self.save(self.url, self.editor(self.url, _LOOKUP + clear + _RESTORE))
-        self.assertEqual((original["scrap_credit"], original["net_cost"]), ("0", None))
+        self.assertEqual((original["scrap_credit"], original["net_cost"]), (None, None))
         row, = original["items"]
         self.assertIsNone(row["weight_source"])
         self.assertFalse(row.get("grade_source") or row.get("auto_grade_price"))

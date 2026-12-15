@@ -4,9 +4,8 @@ from fractions import Fraction
 from app.modules.exact_money import quantize
 
 from .line_categories import CATEGORY_ROLES, COMPONENTS, group_of
-from .migration_review import is_pending
+from .pricing_completeness import pricing_blocked
 from .quote_roles import DELIVERY
-from .stamping_identity import stamping_price_issue
 from .values import MAX_VALUE, CostingValidationError, decimal_text, read_amount, text
 from .weight_cost import scrap_amounts
 
@@ -29,13 +28,13 @@ def _manufacturing_credit(sheet: dict, included: list[dict], removed: list[dict]
 
 def manufacturing_fraction(sheet: dict) -> Fraction | None:
     """A missing manufacturing line blocks reference."""
-    if is_pending(sheet):
+    if pricing_blocked(sheet):
         return None
     subtotal = Fraction()
     included, removed = [], []
     for row in sheet["items"]:
         role = CATEGORY_ROLES.get(group_of(row))
-        if not role or stamping_price_issue(row):
+        if not role:
             return None
         if role in DELIVERY:
             removed.append(row)
@@ -45,7 +44,7 @@ def manufacturing_fraction(sheet: dict) -> Fraction | None:
         included.append(row)
         subtotal += read_amount(row, "line_total")
     credit = _manufacturing_credit(sheet, included, removed)
-    if not included or credit is None:
+    if not included or credit is None or credit < 0:
         return None
     amount = subtotal - credit
     if not 0 <= amount <= MAX_VALUE:

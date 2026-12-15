@@ -15,15 +15,15 @@ from .cost_basis import component_group, manufacturing_fraction
 from .estimate_inputs import restored_stamps
 from .grade_rates import read_grade_rates
 from .material_price_match import MaterialMatches, is_stamping_charge_excluded
-from .migration_review import is_pending
+from .pricing_completeness import pricing_blocked
 from .parts_repository import PartsRepository
 from .values import CostingConflict, CostingValidationError, number, set_amount, text
 from .weight_lookup import weight_choices
 
 
-def _require_reviewed(sheet):
-    if sheet and is_pending(sheet):
-        raise CostingConflict("迁入成本单待核对，请先补齐依据并核准后再引用。")
+def _require_complete(sheet):
+    if sheet and pricing_blocked(sheet):
+        raise CostingConflict("组件成本依据不完整，请先补齐再引用。")
 
 
 @contextmanager
@@ -53,7 +53,7 @@ class PriceSources:
             original = self.repo.get(reference["id"])
             if not original:
                 raise CostingConflict("复制的原单不存在，请核对来源。")
-            _require_reviewed(original)
+            _require_complete(original)
             self._copy = original["id"], original["version"], {r["id"]: r for r in original["items"]}
             self.copied_projections = original["source_info"].get("projections", {})
         key, version, rows = self._copy
@@ -62,7 +62,7 @@ class PriceSources:
                 or not item or item.get("cost_source") != src):
             raise CostingConflict("复制的原单或明细已变化，请重新复制或选择最新来源。")
         if src["kind"] == "component":
-            _require_reviewed(self.repo.get(src["id"]))
+            _require_complete(self.repo.get(src["id"]))
         return item
 
     @cached_property
@@ -121,7 +121,7 @@ class PriceSources:
                 for row in rows[:20]]
 
     def _component(self, sheet):
-        _require_reviewed(sheet)
+        _require_complete(sheet)
         group = component_group(sheet)
         price = {}
         set_amount(price, "unit_price", manufacturing_fraction(sheet), places=18)
@@ -138,7 +138,7 @@ class PriceSources:
         with _named_rows(self.connection):
             rows = [self._part(part) for part in self.parts.find(query, lookup=True)]
         exact = self.repo.find_code(query.upper())
-        if exact and is_pending(exact):
+        if exact and pricing_blocked(exact):
             exact = None
         alternative = bool(exact and component_group(exact)) or any(
             row["code"].casefold() == query.casefold() for row in rows
@@ -150,7 +150,7 @@ class PriceSources:
             offset = 0
             while len(sheets) < 20:
                 page = self.repo.list(q=query, kind=kind, status="", sort="code", limit=20, offset=offset)
-                sheets.extend(sheet for sheet in page if not is_pending(sheet))
+                sheets.extend(sheet for sheet in page if not pricing_blocked(sheet))
                 if len(page) < 20:
                     break
                 offset += len(page)
@@ -286,7 +286,7 @@ def validate_sources(repo, sheet, before=None, *, raw_items=None, preview=False)
                 prior.get(k) == row.get(k) for k in ("product_code", "supplier")):
             # Recheck eligibility without repricing the saved snapshot.
             if src["kind"] == "component" and src["id"] not in retained_components:
-                _require_reviewed(repo.get(src["id"]))
+                _require_complete(repo.get(src["id"]))
                 retained_components.add(src["id"])
             if "unit_price_fraction" in prior:
                 row["unit_price_fraction"] = prior["unit_price_fraction"]

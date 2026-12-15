@@ -50,10 +50,11 @@ class CostingMetadataEditsTest(unittest.TestCase):
         self.assertEqual(saved, self.service.get(before["id"]))
         audit = self.service.revisions(before["id"])[0]
         self.assertEqual(audit["before"], before)
+        self.assertIsNone(before["minimum_tax_price"])
         self.assertEqual(audit["after"], {
             **before, "remark": "仅更新资料", "version": 2, "updated_by": "编辑员", "updated_at": saved["updated_at"],
             "items": [{**before["items"][0], "name": "新名称", "review_note": "", "supplier": "供方", "issues": []}, second],
-            "issues": [], "status": "ready",
+            "issues": [], "status": "ready", "minimum_tax_price": "8.25", "suggested_tax_price": "8.25",
         })
         self.assertEqual(self.transfer.export_snapshot()["records"], [audit["after"]])
 

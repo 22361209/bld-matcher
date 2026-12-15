@@ -82,8 +82,9 @@ class GradeRefreshTest(TestCase):
             return {"items": items}
 
         row = {"category": "焊接组件", "name": "主板", "mode": "weight", "quantity": "1"}
-        draft = self.costs.preview({"code": "QA", **select(row, candidates)})
-        first = self.costs.create({"code": "QA", **select(row, candidates[:1])}, actor="qa")
+        inputs = {"code": "QA", "scrap_credit_override": "0"}
+        draft = self.costs.preview({**inputs, **select(row, candidates)})
+        first = self.costs.create({**inputs, **select(row, candidates[:1])}, actor="qa")
         prior = self.costs.get(first["id"])["items"][0]
         self.assertEqual((prior["unit_price"], prior["auto_grade_price"]), ("5.123", True))
         saved = self.costs.update(first["id"], select(prior, candidates[1:]), actor="qa", expected_version=1)
@@ -145,7 +146,7 @@ class GradeRefreshTest(TestCase):
         self.assertEqual([item["unit_price"] for item in after["items"]], ["3"] * 14 + ["5.123"] * 3)
         self.assertEqual(after["items"][:14], before["items"][:14])
         self.assertEqual([item["line_total"] for item in after["items"][14:]], ["42.984"] * 3)
-        self.assertEqual(after["net_cost"], "492.952")
+        self.assertEqual((after["calculated_cost"], after["net_cost"]), ("492.952", None))
         revisions = self.costs.revisions(before["id"])
         self.assertEqual((len(revisions), revisions[0]["actor"]), (2, "核算"))
         self.assertEqual(revisions[0]["before"]["items"], before["items"])
@@ -301,7 +302,8 @@ class GradeRefreshTest(TestCase):
         saved = self.costs.get(record["id"])
         self.assertEqual(saved["items"][0]["line_total"], "42.984")
         self.assertEqual((saved["scrap_credit"], saved["net_cost"], saved["minimum_tax_price"], saved["suggested_tax_price"]),
-                         ("2", "40.984", "56.36", "121"))
+                         ("2", None, None, None))
+        self.assertEqual(saved["suggested_tax_price_override"], "121")
         changed = [self.costs.get(sheet["id"]) for sheet in plates]
         self.assertEqual([row["version"] for row in changed], [2, 2])
         self.assertEqual([row["items"][0]["unit_price"] for row in changed], ["5.123", "5.123"])

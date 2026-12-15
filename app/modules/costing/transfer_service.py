@@ -11,8 +11,9 @@ from pathlib import Path
 import re
 
 from .component_usage import component_origin
-from .ledger_history import replay_snapshot
-from .migration_review import check_revision, fingerprint, is_pending, verify_batch
+from .ledger_history import detail_snapshot, replay_snapshot
+from .intake import adopt, check_revision, fingerprint, original_input, verify_batch
+from .pricing_completeness import pricing_blocked
 from .cost_basis import component_group, manufacturing_cost
 from .component_prices import check_component_prices
 from .stamping_identity import stamping_price_issue
@@ -22,7 +23,7 @@ from .domain import (
     displayed_cost, reference_snapshot, text,
 )
 from .transfer_codec import RebuiltLedger, encoded as _encoded, transfer_chunks
-from .transfer_rows import DiskRows, by_id, histories
+from .transfer_rows import DiskRows, RowBuffer, by_id, histories
 from .transfer_repository import LEDGER_VERSION, CostingTransferRepository
 
 
@@ -158,8 +159,39 @@ def _validate_record(record: object, *, historical: bool = False) -> dict:
     return record
 
 
+def _adopt_batch(content):
+    """Only a complete, authenticated upload of first revisions may enter this path."""
+    records, revisions = content["records"], content["revisions"]
+    if content["references"] is not None or len(records) != len(revisions):
+        raise CostingValidationError("接入首版不能附带参考资料或旧修订。")
+    originals = {}
+    for row in records:
+        if not isinstance(row, dict) or "migration" not in row:
+            raise CostingValidationError("请使用未更改的完整接入首版。")
+        originals[_identity(row.get("id"))] = fingerprint(row)
+    if len(originals) != len(records):
+        raise CostingValidationError("接入首版含重复编号。")
+    verify_batch(list(originals.values()))
+    buffer = RowBuffer(revisions=True)
+    for revision in revisions:
+        if (not isinstance(revision, dict) or set(revision) != REVISION_FIELDS or revision["before"] is not None
+                or type(revision["version"]) is not int or revision["version"] != 1
+                or not isinstance(revision["record_id"], str)
+                or originals.pop(revision["record_id"], None) != fingerprint(revision["after"])):
+            raise CostingValidationError("接入首版修订与原始资料不一致。")
+        _positive_integer(revision["id"], "修订编号")
+        converted = {**revision, "after": adopt(revision["after"], detail_snapshot)}
+        buffer.append(converted, len(_encoded(converted)))
+    if content["digest"] != snapshot_digest(content):
+        raise CostingValidationError("接入首版校验失败。")
+    revisions = buffer.finish()
+    records = revisions.current() if isinstance(revisions, DiskRows) else [r["after"] for r in revisions]
+    prepared = {**content, "records": records, "revisions": revisions}
+    return {**prepared, "digest": snapshot_digest(prepared)}
+
+
 def _validated_snapshot(snapshot: object, *, allow_empty: bool = False, detach: bool = True,
-                        revision_sources: RevisionSources | None = None) -> dict:
+                        revision_sources: RevisionSources | None = None, intake: bool = False) -> dict:
     if not isinstance(snapshot, dict) or set(snapshot) != SNAPSHOT_FIELDS:
         raise CostingValidationError("成本迁移包字段不完整或含有未知字段。")
     version = snapshot["format_version"]
@@ -168,6 +200,8 @@ def _validated_snapshot(snapshot: object, *, allow_empty: bool = False, detach: 
     # The standalone transfer owns a detached input; business sync already owns
     # the parsed archive tree. Neither path mutates the supplied snapshot.
     content = _content(snapshot, detach and not isinstance(snapshot, RebuiltLedger))
+    if intake and any(isinstance(row, dict) and "migration" in row for row in content["records"]):
+        content = _adopt_batch(content)
     records, revisions = content["records"], content["revisions"]
     minimum = 0 if allow_empty else 1
     if len(records) < minimum:
@@ -212,9 +246,9 @@ def _validated_snapshot(snapshot: object, *, allow_empty: bool = False, detach: 
         if (after["id"] != record_id or after["version"] != revision["version"]
                 or after["updated_at"] != revision["created_at"] or after["updated_by"] != revision["actor"]):
             raise CostingValidationError("成本修订与其记录快照不一致。")
-        if "migration" in after and after["version"] == 1:
-            migrated.append(fingerprint(after))
-        if component_group(after) and not is_pending(after):
+        if "intake" in after and after["version"] == 1:
+            migrated.append(fingerprint(original_input(after)))
+        if component_group(after) and not pricing_blocked(after):
             identities.add((record_id, after["code"], component_origin(after["kind"], record_id)))
         if after["source"] in {"normalized", "migrated"} and after["version"] == 1:
             baseline[record_id] = dependencies(after)
@@ -277,13 +311,13 @@ class CostingTransferService:
         totals = [dict(code=row["code"], net_cost=row["net_cost"], manufacturing_cost=manufacturing_cost(row),
                        minimum_tax_price=displayed_cost(row)["minimum_tax_price"]) for row in snapshot["records"]]
         return {"digest": snapshot["digest"], "records": len(snapshot["records"]),
-                "migration_pending": sum(is_pending(row) for row in snapshot["records"]),
+                "incomplete_count": sum(row["minimum_tax_price"] is None for row in totals),
                 "revisions": len(snapshot["revisions"]), "items": sum(len(row["items"]) for row in snapshot["records"]),
                 "totals": sorted(totals, key=lambda row: str(row["code"])),
                 "already_imported": already, "can_apply": True}
 
     def preview(self, snapshot: object) -> dict:
-        prepared = _validated_snapshot(snapshot)
+        prepared = _validated_snapshot(snapshot, intake=True)
         with CostingTransferRepository(self.db_path) as repository:
             return self._status(prepared, repository)
 
@@ -291,7 +325,7 @@ class CostingTransferService:
         actor = text(actor, "actor")
         if not actor:
             raise CostingValidationError("迁入成本资料必须记录当前操作人。")
-        prepared = _validated_snapshot(snapshot)
+        prepared = _validated_snapshot(snapshot, intake=True)
         if (not isinstance(expected_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_digest)
                 or not hmac.compare_digest(prepared["digest"], expected_digest)):
             raise CostingConflict("成本迁移包已变更，请重新预览核对。")

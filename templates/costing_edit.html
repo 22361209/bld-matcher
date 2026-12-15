@@ -1,14 +1,11 @@
 {% extends "base.html" %}
 {% set active_page = 'costs' %}
-{% set pending = record.migration and record.migration.pending %}
-{% set migration = record.migration or (revisions[-1].after.migration if revisions and revisions[-1].after else none) %}
 {% block page_title %}{{ '新建成本' if is_new else record.code ~ ' · 成本' }} · BLD{% endblock %}
 {% block page_id %}costing.edit{% endblock %}
 {% block page_type %}edit{% endblock %}
 {% block page_class %}shell wide app-surface costing-page{% endblock %}
 {% block navigation %}{% if costing_trial_mode %}{% include '_costing_nav.html' %}{% else %}{{ super() }}{% endif %}{% endblock %}
 {% block page_head %}
-{% if migration %}<link rel="stylesheet" href="{{ url_for('static', filename='pages/costing_migration_review.css', v=static_version('pages/costing_migration_review.css')) }}">{% endif %}
 <link rel="stylesheet" href="{{ url_for('static', filename='pages/costing_refresh.css', v=static_version('pages/costing_refresh.css')) }}">
 
 <link rel="stylesheet" href="{{ url_for('static', filename='pages/costing.css', v=static_version('pages/costing.css')) }}">
@@ -21,15 +18,15 @@
 {% endif %}
 {% endblock %}
 {% block page_scripts %}
-{% if not pending and not costing_trial_mode and can('manage_costs') and can('view_cost_details') %}<script type="module" src="{{ url_for('static', filename='pages/costing_refresh.js', v=static_version('pages/costing_refresh.js')) }}"></script>{% endif %}
+{% if not costing_trial_mode and can('manage_costs') and can('view_cost_details') %}<script type="module" src="{{ url_for('static', filename='pages/costing_refresh.js', v=static_version('pages/costing_refresh.js')) }}"></script>{% endif %}
 
 <script type="module" src="{{ url_for('static', filename='pages/costing_edit.js', v=static_version('pages/costing_edit.js')) }}"></script>
 <script type="module" src="{{ url_for('static', filename='pages/costing_identity.js', v=static_version('pages/costing_identity.js')) }}"></script>
 {% endblock %}
 {% block page_content %}
-{% if not pending and not costing_trial_mode and can('manage_costs') and can('view_cost_details') %}{% include '_costing_refresh.html' %}{% endif %}
+{% if not costing_trial_mode and can('manage_costs') and can('view_cost_details') %}{% include '_costing_refresh.html' %}{% endif %}
 {% from "_costing_decimal.html" import decimal_input %}
-<form id="costing-editor" data-costing-form data-list-url="{{ url_for(costing_endpoint ~ '.index') }}" data-preview-url="{{ url_for(costing_endpoint ~ '.preview') }}" data-record="{{ record|tojson|forceescape }}" data-references="{{ (references or {})|tojson|forceescape }}"{% if not costing_trial_mode %} data-weight-lookup-url="{{ url_for(costing_endpoint ~ '.weight_lookup') }}"{% endif %} data-new="{{ 'true' if is_new else 'false' }}" data-editable="{{ 'true' if can_edit else 'false' }}" action="{{ url_for(costing_endpoint ~ '.new') if is_new else url_for(costing_endpoint ~ '.edit', record_id=record.id) }}" method="post">
+<form id="costing-editor" data-costing-form{% if can_edit %} inert{% endif %} data-list-url="{{ url_for(costing_endpoint ~ '.index') }}" data-preview-url="{{ url_for(costing_endpoint ~ '.preview') }}" data-record="{{ record|tojson|forceescape }}" data-references="{{ (references or {})|tojson|forceescape }}"{% if not costing_trial_mode %} data-weight-lookup-url="{{ url_for(costing_endpoint ~ '.weight_lookup') }}"{% endif %} data-new="{{ 'true' if is_new else 'false' }}" data-editable="{{ 'true' if can_edit else 'false' }}" action="{{ url_for(costing_endpoint ~ '.new') if is_new else url_for(costing_endpoint ~ '.edit', record_id=record.id) }}" method="post">
   {{ csrf_field() }}
   {% set new_title = '复制新建成本' if copy_from else '新建型号成本' %}
   {% set kind_name = costing_kind_labels.get(record.kind, '—') %}
@@ -42,19 +39,20 @@
         {% if not can_edit %}<span class="muted-text">只读</span>{% endif %}
       </div>
       <div class="command-actions">
-        {% if can_edit and not pending and not is_new and not costing_trial_mode and can('view_cost_details') %}<button type="button" class="linear-button subtle" data-cost-refresh="sheet">更新成本</button>{% endif %}
+        {% if can_edit and not is_new and not costing_trial_mode and can('view_cost_details') %}<button type="button" class="linear-button subtle" data-cost-refresh="sheet">更新成本</button>{% endif %}
         <span class="muted-text" data-costing-status role="status"></span>
         <button class="linear-button subtle" type="button" data-costing-identity-toggle aria-expanded="{{ 'true' if is_new else 'false' }}" aria-controls="costing-identity-fields">{{ '收起资料' if is_new else ('编辑资料' if can_edit else '查看资料') }}</button>
-        {% if can_edit and not pending and not is_new %}<a class="linear-button subtle" href="{{ url_for(costing_endpoint ~ '.new', copy=record.id) }}">复制新建</a>{% endif %}
-        {% if can_edit %}<button class="linear-button primary" type="submit" data-costing-save>保存成本</button>{% endif %}
+        {% if can_edit and not is_new %}<a class="linear-button subtle" href="{{ url_for(costing_endpoint ~ '.new', copy=record.id) }}">复制新建</a>{% endif %}
+        {% if can_edit %}<button class="linear-button subtle" type="button" data-costing-retry hidden>重新计算</button>
+        <button class="linear-button primary" type="submit" data-costing-save>保存成本</button>{% endif %}
       </div>
     </div>
     <div class="message error" data-costing-error role="alert" tabindex="-1" hidden></div>
     {% if copy_from %}<p class="costing-note">已复制 {{ copy_from }} 的成本明细，请填写新型号并修改差异项。</p>{% endif %}
     <fieldset class="costing-fields sheet-fields" id="costing-identity-fields" {% if not is_new %}hidden{% endif %} {% if not can_edit %}disabled{% endif %}>
       <legend class="data-grid-visually-hidden">型号资料</legend>
-      <label>型号 <input name="code"{% if pending %} readonly{% endif %} value="{{ record.code or '' }}" required maxlength="80" autocomplete="off" placeholder="例如 K8461LA"></label>
-      <label>产品类型 <select name="kind"{% if pending %} disabled{% endif %}>
+      <label>型号 <input name="code" value="{{ record.code or '' }}" required maxlength="80" autocomplete="off" placeholder="例如 K8461LA"></label>
+      <label>产品类型 <select name="kind">
         {% for kind, label in costing_kind_labels.items() %}<option value="{{ kind }}"{% if record.kind == kind %} selected{% endif %}>{{ label }}</option>{% endfor %}
       </select></label>
       <label>产品名称 <input name="name" value="{{ record.name or '' }}" maxlength="200" placeholder="可选"></label>
@@ -63,16 +61,15 @@
       <label class="costing-wide-field">备注 <input name="remark" value="{{ record.remark or '' }}" maxlength="2000" placeholder="可选"></label>
     </fieldset>
   </section>
-  {% if migration and can('view_cost_details') %}{% include '_costing_migration_review.html' %}{% endif %}
   <section class="data-section">
     <div class="workspace-command costing-editor-bar">
       <div class="costing-metrics">
         <strong>成本明细 <span class="muted-text" data-costing-row-count>{{ record['items']|length }} 行</span></strong>
         <span>抵减后成本 <strong data-costing-total="net_cost">{{ record.net_cost|default(none)|cost_money }}</strong> 元/件</span>
-        <span>建议含税单价 <strong data-costing-total="suggested_tax_price">{{ record.suggested_tax_price|default(none)|cost_money }}</strong> 元/件 <small data-costing-compact-price-mode>{{ '待核' if pending else '手动' if record.suggested_tax_price_override is defined and record.suggested_tax_price_override is not none else '自动' }}</small></span>
+        <span>建议含税单价 <strong data-costing-total="suggested_tax_price">{{ record.suggested_tax_price|default(none)|cost_money }}</strong> 元/件 <small data-costing-compact-price-mode>{{ '手动' if record.suggested_tax_price_override is defined and record.suggested_tax_price_override is not none else '自动' }}</small></span>
         <button class="linear-button subtle" type="button" data-costing-issue-trigger {% if not record.issues %}hidden{% endif %}>待核对 {{ record.issues|length }} 项</button>
       </div>
-      {% if can_edit and not pending %}
+      {% if can_edit %}
       <div class="command-actions">
         {% if is_new %}<button class="linear-button subtle" type="button" data-costing-template>加入常用项目</button>{% endif %}
         <button class="linear-button subtle" type="button" data-costing-undo hidden>撤销删除</button>
@@ -111,7 +108,7 @@
         <input name="scrap_unit_price" type="number" inputmode="decimal" min="0" step="any" {{ decimal_input(record.scrap_unit_price if record.scrap_unit_price is defined and record.scrap_unit_price is not none else '2') }} placeholder="默认 2.0000" {% if not can_edit %}readonly{% endif %}></label></div>
       <div><span>理论废料金额（元/件）</span><strong data-costing-total="theoretical_scrap">—</strong></div>
       <div>
-        <label>实际抵减额（元/件）{% if pending and migration.check_credit %} · 确认前必填{% endif %}
+        <label>实际抵减额（元/件）
           <input name="scrap_credit_override" type="number" inputmode="decimal" min="0" step="any" {{ decimal_input(record.scrap_credit_override|default(none)) }} placeholder="跟随自动" {% if not can_edit %}readonly{% endif %}></label>
         <small data-scrap-applied></small>
       </div>
@@ -120,14 +117,14 @@
     <div class="costing-summary-heading"><strong>含税售价</strong><span class="muted-text">元/件</span></div>
     <div class="costing-summary-grid costing-price-grid">
       <div><span>最低含税售价</span><strong data-costing-total="minimum_tax_price">{{ record.minimum_tax_price|default(none)|cost_money }}</strong></div>
-      <label>{{ '原手填建议价（仅核对）' if pending else '建议含税单价（手动调整）' }}<input name="suggested_tax_price_override" inputmode="decimal" type="number" min="0" step="any" {{ decimal_input(record.suggested_tax_price_override|default(none)) }} {% if pending %}readonly{% else %}placeholder="留空自动采用最低售价" {% if not can_edit %}readonly{% endif %}{% endif %}><small>{{ '确认前不可报价。' if pending else '清空恢复自动。' }}</small></label>
+      <label>建议含税单价（手动调整）<input name="suggested_tax_price_override" inputmode="decimal" type="number" min="0" step="any" {{ decimal_input(record.suggested_tax_price_override|default(none)) }} placeholder="留空自动采用最低售价" {% if not can_edit %}readonly{% endif %}><small>清空恢复自动。</small></label>
       <div><span>当前建议含税单价</span><strong data-costing-total="suggested_tax_price">{{ record.suggested_tax_price|default(none)|cost_money }}</strong><small data-costing-price-mode></small></div>
     </div>
     <details class="costing-issues" data-costing-issues hidden><summary data-costing-issue-title>待补充 / 核对</summary><ul data-costing-issue-list></ul></details>
     <div class="form-actions">
       {% if can_edit %}<button class="linear-button primary" type="submit" data-costing-save>保存成本</button>{% endif %}
       <a class="linear-button subtle" data-costing-back href="{{ url_for(costing_endpoint ~ '.index') }}">返回列表</a>
-      {% if can_edit %}<span class="muted-text">{{ '保存成本会保留待核状态。核对完成后，请点上方的「确认并保存」。' if pending else '缺项可先保存，记录会标为待补充。' }}</span>{% endif %}
+      {% if can_edit %}<span class="muted-text">缺项可先保存，记录会标为待补充。</span>{% endif %}
     </div>
   </section>
 </form>

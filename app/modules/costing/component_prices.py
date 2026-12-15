@@ -6,7 +6,7 @@ import hashlib
 from .component_usage import component_origin
 from .cost_basis import component_group, manufacturing_fraction
 from .domain import calculate_cost, source_snapshot
-from .migration_review import is_pending
+from .pricing_completeness import pricing_blocked
 from .transfer_codec import encoded
 from .values import CostingValidationError, read_amount
 
@@ -113,8 +113,8 @@ def check_component_prices(parent: dict, history: dict, identities: set) -> set[
             raise CostingValidationError(f"型号 {parent['code']} 的首次整理记录须按件引用同批子单。")
         if not normalized and line["mode"] == "estimate" and line.get("unit_price") is None:
             # The binding needs a child but cannot prove a particular revision.
-            if is_pending(history[key][-1]["after"]):
-                raise CostingValidationError("待核对的迁入成本单不能作为暂估的组件来源。")
+            if pricing_blocked(history[key][-1]["after"]):
+                raise CostingValidationError("成本依据不完整，不能作为暂估的组件来源。")
             referenced.add((key, None))
             continue
         if (not isinstance(proof, dict) or set(proof) - {"version", "projection"}
@@ -129,8 +129,8 @@ def check_component_prices(parent: dict, history: dict, identities: set) -> set[
         ref = (key, source["code"], source["origin"], proof["version"], token)
         if ref not in checked:
             child = history[key][proof["version"] - 1]["after"]
-            if is_pending(child):
-                raise CostingValidationError("不能引用迁入成本单的待核版本。")
+            if pricing_blocked(child):
+                raise CostingValidationError("不能引用计价依据不完整的组件版本。")
             if (not component_group(child) or child["code"] != source["code"]
                     or component_origin(child["kind"], key) != source["origin"]):
                 raise CostingValidationError(f"型号 {parent['code']} 记录的子单取价版本与来源不符。")
