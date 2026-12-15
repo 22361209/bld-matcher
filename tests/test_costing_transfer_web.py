@@ -100,10 +100,24 @@ class CostingTransferWebTest(WebAppTestBase):
         client = self.web.app.test_client()
         client.post("/login", data={"username": username, "password": "maintainer-password"})
         self.assertEqual(client.get("/costs", headers={"Accept": "application/json"}).status_code, 200)
+        menu = client.get("/costs").get_data(as_text=True)
+        self.assertNotIn('href="/costs/categories"', menu)
+        self.assertNotIn('href="/costs/transfer"', menu)
         for path in ("/costs/transfer", "/costs/transfer/export"):
             self.assertEqual(client.get(path, headers={"Accept": "application/json"}).status_code, 403)
         for path in ("/costs/transfer/preview", "/costs/transfer/apply"):
             self.assertEqual(client.post(path, json={}, headers={"Accept": "application/json"}).status_code, 403)
+
+    def test_admin_cost_menu_links_to_category_management_and_transfer(self):
+        body = self.client.get("/costs").get_data(as_text=True)
+        menu = body.split("data-nav-link-menu>", 1)[1].split("</div>", 1)[0]
+        for path, label in (("/costs/categories", "成本类别管理"), ("/costs/transfer", "成本资料接入")):
+            with self.subTest(path=path):
+                link = f'href="{path}">{label}</a>'
+                self.assertIn(link, menu)
+                page = self.client.get(path)
+                self.assertEqual(page.status_code, 200)
+                self.assertIn(f'aria-current="page" {link}', page.get_data(as_text=True))
 
     def test_old_maintenance_routes_cannot_modify_or_preview_current_ledger(self):
         page = self.client.get("/costs/transfer").get_data(as_text=True)
@@ -165,17 +179,29 @@ class CostingTransferWebTest(WebAppTestBase):
     def test_transfer_html_confirmation_and_private_errors(self):
         from app.modules.costing.transfer_service import CostingTransferService
 
+        upload = self.client.get("/costs/transfer").get_data(as_text=True)
+        self.assertIn('enctype="multipart/form-data"', upload)
+        self.assertIn('class="file-picker-input" type="file" name="file" accept=".json" required', upload)
+        self.assertIn('class="file-picker-name"', upload)
+        self.assertIn('action="/costs/transfer/preview"', upload)
+        self.assertNotIn('action="/costs/transfer/apply"', upload)
         preview = self.preview(json_response=False)
         self.assertEqual(preview.status_code, 200)
         self.assertIn("本次核对：1 个型号 · 1 项明细 · 2 条修改记录", preview.get_data(as_text=True))
         self.assertNotIn("built-in method", preview.get_data(as_text=True))
         self.assertIn("确认接入成本资料", preview.get_data(as_text=True))
         body = preview.get_data(as_text=True)
+        self.assertNotIn('type="file"', body)
+        self.assertIn('href="/costs/transfer">重新选择文件</a>', body)
+        self.assertIn('name="preview_token"', body)
+        self.assertEqual(self.target.list()["total"], 0)
         for expected in ('action="/costs/transfer/apply"', self.record["code"], "制造成本", "137.5", self.snapshot["digest"]):
             self.assertIn(expected, body)
         invalid = self.client.post("/costs/transfer/preview", data={"file": (io.BytesIO(b"bad"), "bad.json")})
         self.assertEqual(invalid.status_code, 422)
         self.assertIn('data-page="costing.transfer"', invalid.get_data(as_text=True))
+        self.assertIn('type="file"', invalid.get_data(as_text=True))
+        self.assertNotIn('action="/costs/transfer/apply"', invalid.get_data(as_text=True))
         with patch.object(CostingTransferService, "preview", side_effect=RuntimeError("/private/secret.sqlite3")):
             result = self.preview()
         self.assertEqual(result.status_code, 500)
@@ -196,6 +222,10 @@ class CostingTransferWebTest(WebAppTestBase):
         login_page = client.get("/login").get_data(as_text=True)
         csrf = re.search(r'name="csrf_token" value="([^"]+)"', login_page).group(1)
         self.assertEqual(client.post("/login", data={"password": password, "csrf_token": csrf}).status_code, 302)
+        costs = client.get("/")
+        self.assertEqual(costs.status_code, 200)
+        self.assertNotIn('href="/costs/categories"', costs.get_data(as_text=True))
+        self.assertNotIn('href="/costs/transfer"', costs.get_data(as_text=True))
         result = client.get("/costs/transfer/export", headers={"Accept": "application/json"})
         self.assertEqual(result.status_code, 200)
         self.assertEqual(client.get("/costs/transfer/line-codes").status_code, 404)

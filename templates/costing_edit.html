@@ -13,6 +13,9 @@
 
 <link rel="stylesheet" href="{{ url_for('static', filename='pages/costing.css', v=static_version('pages/costing.css')) }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='pages/costing_editor_header.css', v=static_version('pages/costing_editor_header.css')) }}">
+{% if can_edit %}
+<link rel="stylesheet" href="{{ url_for('static', filename='pages/costing_category_picker.css', v=static_version('pages/costing_category_picker.css')) }}">
+{% endif %}
 {% if can_edit and not costing_trial_mode %}
 <link rel="stylesheet" href="{{ url_for('static', filename='pages/costing_part_picker.css', v=static_version('pages/costing_part_picker.css')) }}">
 {% endif %}
@@ -108,7 +111,7 @@
         <input name="scrap_unit_price" type="number" inputmode="decimal" min="0" step="any" {{ decimal_input(record.scrap_unit_price if record.scrap_unit_price is defined and record.scrap_unit_price is not none else '2') }} placeholder="默认 2.0000" {% if not can_edit %}readonly{% endif %}></label></div>
       <div><span>理论废料金额（元/件）</span><strong data-costing-total="theoretical_scrap">—</strong></div>
       <div>
-        <label>实际抵减额（元/件）{% if pending and migration.check_credit %} · 核准前必填{% endif %}
+        <label>实际抵减额（元/件）{% if pending and migration.check_credit %} · 确认前必填{% endif %}
           <input name="scrap_credit_override" type="number" inputmode="decimal" min="0" step="any" {{ decimal_input(record.scrap_credit_override|default(none)) }} placeholder="跟随自动" {% if not can_edit %}readonly{% endif %}></label>
         <small data-scrap-applied></small>
       </div>
@@ -117,14 +120,14 @@
     <div class="costing-summary-heading"><strong>含税售价</strong><span class="muted-text">元/件</span></div>
     <div class="costing-summary-grid costing-price-grid">
       <div><span>最低含税售价</span><strong data-costing-total="minimum_tax_price">{{ record.minimum_tax_price|default(none)|cost_money }}</strong></div>
-      <label>{{ '原手填建议价（仅核对）' if pending else '建议含税单价（手动调整）' }}<input name="suggested_tax_price_override" inputmode="decimal" type="number" min="0" step="any" {{ decimal_input(record.suggested_tax_price_override|default(none)) }} {% if pending %}readonly{% else %}placeholder="留空自动采用最低售价" {% if not can_edit %}readonly{% endif %}{% endif %}><small>{{ '核准前不可报价。' if pending else '清空恢复自动。' }}</small></label>
+      <label>{{ '原手填建议价（仅核对）' if pending else '建议含税单价（手动调整）' }}<input name="suggested_tax_price_override" inputmode="decimal" type="number" min="0" step="any" {{ decimal_input(record.suggested_tax_price_override|default(none)) }} {% if pending %}readonly{% else %}placeholder="留空自动采用最低售价" {% if not can_edit %}readonly{% endif %}{% endif %}><small>{{ '确认前不可报价。' if pending else '清空恢复自动。' }}</small></label>
       <div><span>当前建议含税单价</span><strong data-costing-total="suggested_tax_price">{{ record.suggested_tax_price|default(none)|cost_money }}</strong><small data-costing-price-mode></small></div>
     </div>
     <details class="costing-issues" data-costing-issues hidden><summary data-costing-issue-title>待补充 / 核对</summary><ul data-costing-issue-list></ul></details>
     <div class="form-actions">
       {% if can_edit %}<button class="linear-button primary" type="submit" data-costing-save>保存成本</button>{% endif %}
       <a class="linear-button subtle" data-costing-back href="{{ url_for(costing_endpoint ~ '.index') }}">返回列表</a>
-      {% if can_edit %}<span class="muted-text">{{ '普通保存仍待核，请展开上方「迁入待核」完成核准。' if pending else '缺项可先保存，记录会标为待补充。' }}</span>{% endif %}
+      {% if can_edit %}<span class="muted-text">{{ '保存成本会保留待核状态。核对完成后，请点上方的「确认并保存」。' if pending else '缺项可先保存，记录会标为待补充。' }}</span>{% endif %}
     </div>
   </section>
 </form>

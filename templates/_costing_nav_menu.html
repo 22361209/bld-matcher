@@ -1,9 +1,15 @@
 <div class="nav-menu {{ 'nav-mobile-core' if costing_trial_mode else 'nav-mobile-secondary' }}" data-nav-link-menu>
   <a class="{% if active_page == 'costs' %}active{% endif %}" href="{{ url_for(costing_endpoint ~ '.index') }}">成本核算</a>
-  <div class="nav-menu-panel">
+  <div class="nav-menu-panel nav-menu-panel-wide">
     {% if not costing_trial_mode and can('view_cost_details') %}
     <a {% if request.endpoint == 'costing_parts.index' %}class="active" aria-current="page"{% endif %} href="{{ url_for('costing_parts.index') }}">零件资料</a>
     {% endif %}
     <a {% if request.endpoint == costing_endpoint ~ '.rules' %}class="active" aria-current="page"{% endif %} href="{{ url_for(costing_endpoint ~ '.rules') }}">核算规则</a>
+    {% if not costing_trial_mode and can('manage_users') and can('manage_costs') %}
+      {% if can('view_cost_details') %}
+      <a {% if request.endpoint in ('costing.categories', 'costing.change_category') %}class="active" aria-current="page"{% endif %} href="{{ url_for('costing.categories') }}">成本类别管理</a>
+      {% endif %}
+      <a {% if request.blueprint == 'costing_transfer' %}class="active" aria-current="page"{% endif %} href="{{ url_for('costing_transfer.page') }}">成本资料接入</a>
+    {% endif %}
   </div>
 </div>

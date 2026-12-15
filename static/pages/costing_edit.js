@@ -4,6 +4,7 @@ import {rowActionButton as rowButton} from "../components/row_action_button.js";
 import {createMigrationReview} from "./costing_migration_review.js";
 import {createScrapSummary} from "./costing_scrap.js";
 import {createLineCategories} from "./costing_line_category.js";
+import {attachCategoryPicker} from "./costing_category_picker.js";
 import {MODES, MODE_NUMBERS, NUMERIC_FIELDS, readOnlyUnitPrice, releaseSource, rememberSource,
   setManualUnitPrice, sourceDetails, sourceName, sourceProblem} from "./costing_line_pricing.js";
 import {costAmountLabel, setCostInput} from "./costing_numbers.js";
@@ -200,7 +201,7 @@ export const initializeCostEditor = (form) => {
   const payload = () => editableCostPayload(record, values(), categories);
   const snapshot = () => JSON.stringify(payload(), (key, value) => key !== "weight_choice" && (value == null || value === "") ? undefined : value);
   const initialSnapshot = editable ? snapshot() : "";
-  const hasUnsavedChanges = () => dirty && (review?.hasInput() || snapshot() !== initialSnapshot ||
+  const hasUnsavedChanges = () => dirty && (snapshot() !== initialSnapshot ||
     [...form.querySelectorAll('input[type="number"]:invalid')].some((input) => input.validity.badInput));
   const list = new URL(form.dataset.listUrl, window.location.href);
   const backUrl = costingListReturnUrl(list, document.referrer);
@@ -286,9 +287,8 @@ export const initializeCostEditor = (form) => {
     if (pending && record.migration.check_credit && calculated.scrap_credit == null) {
       form.querySelector("[data-scrap-complete]").textContent = "迁入抵减额待确认。";
       form.querySelector("[data-scrap-applied]").textContent = "手填核实后的抵减额，确认为零时填 0。";
-      form.elements.namedItem("scrap_credit_override").placeholder = "核准前必填";
+      form.elements.namedItem("scrap_credit_override").placeholder = "确认前必填";
     }
-    review?.showAmounts(calculated);
     form.querySelectorAll("[data-costing-total]").forEach((node) => {
       const key = node.dataset.costingTotal;
       const value = key === "manufacturing_cost" ? calculated.manufacturing_cost_display ?? calculated[key] : calculated[key];
@@ -329,7 +329,7 @@ export const initializeCostEditor = (form) => {
     }
   });
   const pendingTotals = () => {
-    review?.showAmounts(null);
+    review?.invalidate();
     checks = null;
     form.querySelectorAll("[data-costing-total], [data-line-total]").forEach((node) => { node.textContent = "重算中…"; });
     form.querySelector("[data-costing-known]").textContent = "";
@@ -366,13 +366,14 @@ export const initializeCostEditor = (form) => {
       if (!modelCode.validity.valid) body.code = "";
       const result = await post(form.dataset.previewUrl, body);
       if (!gate.accepts(token) || saving) return;
+      if (review && (weights.unresolved() || JSON.stringify(body) !== JSON.stringify(payload()))) return;
       updateTotals(result.record);
+      review?.displayed(JSON.stringify(body));
       if (!refreshBlocked) showError("");
       status.textContent = hasUnsavedChanges() ? "有未保存修改" : "";
     } catch (error) {
       if (!gate.accepts(token) || saving) return;
       status.textContent = "核算未完成";
-      review?.showAmounts(null);
       form.querySelector("[data-costing-completeness]").textContent = "待补充 / 核对";
       form.querySelectorAll("[data-costing-total], [data-line-total]").forEach((node) => { node.textContent = "未计算"; });
       showError(error.message);
@@ -386,11 +387,14 @@ export const initializeCostEditor = (form) => {
     dirty = true;
     status.textContent = hasUnsavedChanges() ? "有未保存修改" : "";
   };
-  const scheduleCalculation = () => {
-    markEdited();
+  const invalidateCalculation = () => {
     gate.invalidate();
     clearTimeout(timer);
     pendingTotals();
+  };
+  const scheduleCalculation = () => {
+    markEdited();
+    invalidateCalculation();
     timer = setTimeout(preview, 350);
   };
   const weights = createWeightLookup({
@@ -413,6 +417,7 @@ export const initializeCostEditor = (form) => {
       if (sourceInfo) sourceInfo.replaceWith(weightSourceDetails(item, weights, editable));
       showWeightOrigin(row, item);
       const phase = weights.state(item)?.phase;
+      if (review && phase === "loading") invalidateCalculation();
       if (["error", "missing", "multiple"].includes(phase)) {
         status.textContent = "请核对重量";
         form.querySelectorAll("[data-costing-total], [data-line-total]").forEach((node) => { node.textContent = "待核对重量"; });
@@ -458,6 +463,7 @@ export const initializeCostEditor = (form) => {
       input.placeholder = "未报价";
     }
     if (key === "category") {
+      categoryPicker?.bind(input);
       input.autocomplete = "off";
       input.autocapitalize = "off";
       input.setAttribute("autocorrect", "off");
@@ -636,6 +642,7 @@ export const initializeCostEditor = (form) => {
     target.select();
   });
   const renderItems = () => {
+    categoryPicker?.close();
     if (closePartPicker) closePartPicker();
     tbody.replaceChildren(...record.items.map(renderRow));
     if (!record.items.length) {
@@ -700,9 +707,7 @@ export const initializeCostEditor = (form) => {
     if (key === "category") {
       target.removeAttribute("aria-invalid");
       target.dataset.categoryEdited = "true";
-      gate.invalidate();
-      clearTimeout(timer);
-      pendingTotals();
+      invalidateCalculation();
     }
     if (key === "name") updateRemoveLabel(target.closest("[data-costing-row]"), index, target.value);
     if (key === "mode") {
@@ -714,11 +719,9 @@ export const initializeCostEditor = (form) => {
     }
     if (key === "weight" && item.mode === "weight") return; // The manual choice already requested a preview.
     if (changedCode && item.mode === "weight") {
-      gate.invalidate();
-      clearTimeout(timer);
-      pendingTotals();
+      invalidateCalculation();
       markEdited();
-    } else if (isCostCalculationField(key, showsManufacturing) ||
+    } else if ((review && key !== "category") || isCostCalculationField(key, showsManufacturing) ||
       item.cost_source && ["name", "supplier"].includes(key)) scheduleCalculation();
     else {
       markEdited();
@@ -740,7 +743,7 @@ export const initializeCostEditor = (form) => {
       const code = modelCode.value.trim();
       modelCode.setCustomValidity(!code ? "请填写型号。" : /\s/.test(code) ? "型号中不能含空格。" : "");
     }
-    if (isCostCalculationField(key, showsManufacturing) || (copying && key === "code")) scheduleCalculation();
+    if (review || isCostCalculationField(key, showsManufacturing) || (copying && key === "code")) scheduleCalculation();
     else {
       markEdited();
       if (key === "code") updateReview();
@@ -748,10 +751,6 @@ export const initializeCostEditor = (form) => {
   };
   form.addEventListener("input", (event) => {
     if (!editable || saving) return;
-    if (review && event.target.closest("[data-migration-review]")) {
-      form.querySelector("[data-review-error]").hidden = true;
-      return markEdited();
-    }
     if ("exactDecimal" in event.target.dataset) event.target.dataset.exactDecimal = event.target.value;
     if (event.target.dataset.itemField && event.target.tagName !== "SELECT") updateItem(event.target);
     else if (COST_FIELDS.includes(event.target.name) && event.target.tagName !== "SELECT") updateHeader(event.target.name);
@@ -768,18 +767,23 @@ export const initializeCostEditor = (form) => {
   const commitCategory = input => {
     if (!categories.commit(input)) {
       status.textContent = "请核对成本类别";
-      review?.showAmounts(null);
       form.querySelectorAll("[data-costing-total], [data-line-total]").forEach(node => { node.textContent = "待核对类别"; });
       return false;
     }
     const item = record.items[input.dataset.itemIndex];
     if (input.dataset.categoryEdited) {
       weights.reclassify(item);
-      if (showsManufacturing) scheduleCalculation();
+      if (review || showsManufacturing) scheduleCalculation();
       delete input.dataset.categoryEdited;
     }
     return true;
   };
+  const categoryPicker = editable ? attachCategoryPicker(tbody, categories.candidates, (input, name) => {
+    if (saving) return;
+    input.value = name;
+    updateItem(input);
+    commitCategory(input);
+  }) : null;
   tbody.addEventListener("focusout", (event) => {
     const target = event.target;
     if (editable && !saving && target.dataset.itemField === "category") commitCategory(target);
@@ -831,7 +835,7 @@ export const initializeCostEditor = (form) => {
       if (before.category !== item.category) {
         commitCategory(row.querySelector('[data-item-field="category"]'));
       }
-      if (showsManufacturing || Object.keys(item).some((key) => isCostCalculationField(key) && text(before[key]) !== text(item[key]))) {
+      if (review || showsManufacturing || Object.keys(item).some((key) => isCostCalculationField(key) && text(before[key]) !== text(item[key]))) {
         scheduleCalculation();
       } else {
         markEdited();
@@ -879,14 +883,18 @@ export const initializeCostEditor = (form) => {
       const index = Number(button.dataset.costingReviewed);
       record.items[index].review_note = "";
       button.remove();
-      markEdited();
-      updateReview();
+      if (review) scheduleCalculation();
+      else {
+        markEdited();
+        updateReview();
+      }
     }
   });
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (!editable || saving) return;
     const destination = event.submitter?.hasAttribute("data-costing-leave-save") ? leaveTo : null;
+    categoryPicker?.close();
     if (closePartPicker) closePartPicker();
     for (const input of tbody.querySelectorAll('[data-item-field="category"]')) {
       if (!commitCategory(input)) {
@@ -895,33 +903,30 @@ export const initializeCostEditor = (form) => {
         return;
       }
     }
-    let evidence;
+    const reviewedBody = review && payload();
+    let confirmation;
     try {
-      evidence = review?.submission(event.submitter);
-      if (!evidence && review?.hasInput() &&
-          !window.confirm("普通保存会丢弃刚填写的核准依据，成本单仍待核。继续普通保存？")) return;
+      confirmation = review?.submission(event.submitter, JSON.stringify(reviewedBody));
     } catch (error) {
-      const message = form.querySelector("[data-review-error]");
-      message.textContent = error.message;
-      message.hidden = false;
+      showError(error.message);
       return;
     }
-    if (review) form.querySelector("[data-review-error]").hidden = true;
     saving = true; gate.invalidate(); clearTimeout(timer); showError("");
     status.textContent = "正在保存…";
     const controls = [...form.querySelectorAll("input, select, textarea, button")].filter((control) => !control.disabled);
     controls.forEach((control) => { control.disabled = true; });
     try {
       validateSources();
-      const blocked = await weights.settle();
+      // Never queue a confirmation behind a lookup that can change the amounts.
+      const blocked = confirmation ? weights.unresolved() : await weights.settle();
       if (blocked) {
         const index = record.items.indexOf(blocked);
         const column = tbody.querySelector(`[data-costing-row="${index}"] [data-weight-lookup]`);
         column?.scrollIntoView({block: "center", inline: "nearest"});
         throw new Error(`第 ${index + 1} 项「${blocked.name || blocked.product_code || "未命名项目"}」请先选择重量来源或确认手填重量。`);
       }
-      const body = payload();
-      if (evidence) body.migration_review = evidence;
+      const body = confirmation ? reviewedBody : payload();
+      if (confirmation) body.migration_review = confirmation;
       const result = await post(form.action, body);
       dirty = false;
       reloadOnRestore = true;
@@ -941,6 +946,7 @@ export const initializeCostEditor = (form) => {
   });
   window.addEventListener("beforeunload", (event) => { if (hasUnsavedChanges()) { event.preventDefault(); event.returnValue = ""; } });
   renderItems(); updateTotals(record);
+  review?.displayed(JSON.stringify(payload()));
 };
 
 if (typeof document !== "undefined" && document.body?.dataset.page === "costing.edit") {

@@ -1,23 +1,49 @@
 {% extends "base.html" %}
 {% set active_page = 'costs' %}
-{% block page_title %}规范资料接入 · 成本核算{% endblock %}
+{% block page_title %}成本资料接入 · 成本核算{% endblock %}
 {% block page_id %}costing.transfer{% endblock %}
 {% block page_type %}import-preview{% endblock %}
-{% block page_class %}shell wide app-surface costing-page{% endblock %}
-{% block page_head %}<link rel="stylesheet" href="{{ url_for('static', filename='pages/costing.css', v=static_version('pages/costing.css')) }}">{% endblock %}
+{% block page_class %}shell wide app-surface costing-page costing-transfer{% endblock %}
+{% block page_head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='pages/costing.css', v=static_version('pages/costing.css')) }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='pages/costing_transfer.css', v=static_version('pages/costing_transfer.css')) }}">
+{% endblock %}
 {% block page_content %}
-<section class="data-section">
-  <form class="search-form costing-import-form" action="{{ url_for('costing_transfer.preview') }}" method="post" enctype="multipart/form-data">
-    {{ csrf_field() }}<label><span>规范成本接入包（JSON）</span><input type="file" name="file" accept=".json" required></label><button class="linear-button primary" type="submit">读取并核对</button><a class="linear-button subtle" href="{{ url_for('costing.index') }}">返回成本核算</a>
+{% if not preview %}
+<section class="data-section" aria-label="成本资料接入">
+  <div class="workspace-command">
+    <h2>成本资料接入</h2>
+    <a class="linear-button subtle" href="{{ url_for('costing.index') }}">返回成本核算</a>
+  </div>
+  <form class="search-form costing-transfer-upload" action="{{ url_for('costing_transfer.preview') }}" method="post"
+        enctype="multipart/form-data" data-submit-wait data-submit-wait-button-text="正在读取…">
+    {{ csrf_field() }}
+    <label class="file-picker">
+      <input class="file-picker-input" type="file" name="file" accept=".json" required
+             aria-label="选择规范成本接入包（JSON）" aria-describedby="transfer-help">
+      <span class="file-picker-control">
+        <span class="file-picker-button">
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+            <path d="M3 18V6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v2M3 19l3-8h16l-3 8H3Z"/>
+          </svg>
+          选择 JSON 文件
+        </span>
+        <span class="file-picker-name" aria-live="polite">未选择任何文件</span>
+      </span>
+    </label>
+    <button class="linear-button primary" type="submit">读取并核对</button>
   </form>
-  <p class="costing-note">仅接收已核对的新版成本包。首次接入要求新账本为空。相同资料可重复核对，已有不同资料时禁止覆盖。旧账和旧修订单独归档。</p>
+  <p class="costing-note" id="transfer-help">请选择已核对的新版成本包。读取后仅预览，确认后才写入空账本。相同资料可重复核对，不能覆盖已有的不同资料。旧账和旧修订单独归档。</p>
 </section>
-{% if preview %}
+{% else %}
 <section class="data-section">
-  <div class="workspace-command"><strong>本次核对：{{ preview.records }} 个型号 · {{ preview['items'] }} 项明细 · {{ preview.revisions }} 条修改记录</strong></div>
+  <div class="workspace-command">
+    <strong>本次核对：{{ preview.records }} 个型号 · {{ preview['items'] }} 项明细 · {{ preview.revisions }} 条修改记录</strong>
+    <a class="linear-button subtle" href="{{ url_for('costing_transfer.page') }}">重新选择文件</a>
+  </div>
   {% if preview.migration_pending %}<p class="costing-note"><strong>迁入待核 {{ preview.migration_pending }} 单</strong>。核准前无最低价和建议报价，不能供组件取价。</p>{% endif %}
   <p class="costing-note">{% if preview.already_imported %}正式成本中已有完全相同的资料，可确认完成核对。{% else %}请核对下方成本及文件摘要。确认后写入新账本，归档资料保持原样。{% endif %}</p>
-  <p>文件摘要 <code>{{ preview.digest }}</code></p>
+  <p class="costing-note">文件摘要 <code>{{ preview.digest }}</code></p>
   <div class="data-table-scroll">
     <table class="data-table">
       <thead><tr><th>型号</th><th>成本（元）</th><th>制造成本（元）</th><th>最低含税售价（元）</th></tr></thead>
@@ -26,7 +52,8 @@
       </tr>{% endfor %}</tbody>
     </table>
   </div>
-  <form class="form-actions" action="{{ url_for('costing_transfer.apply') }}" method="post">
+  <form class="form-actions command-controls" action="{{ url_for('costing_transfer.apply') }}" method="post"
+        data-submit-wait data-submit-wait-button-text="正在确认…">
     {{ csrf_field() }}<input type="hidden" name="preview_token" value="{{ preview_token }}"><button class="linear-button primary" type="submit">确认接入成本资料</button><a class="linear-button subtle" href="{{ url_for('costing.index') }}">取消</a>
   </form>
 </section>

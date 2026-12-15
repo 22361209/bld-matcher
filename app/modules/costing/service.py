@@ -33,7 +33,7 @@ def evaluate(repo, data, *, before=None, preview=False):
     pending = is_pending(before)
     reviewing = "migration_review" in data
     if "migration" in data or (reviewing and (not pending or preview)):
-        raise CostingValidationError("只能在迁入待核单上提交核准依据。", "migration_review")
+        raise CostingValidationError("只能在迁入待核单上确认并保存。", "migration_review")
     if "approved_cost" in data:
         raise CostingValidationError("成本只按明细计算，请移除整单核定字段。", "approved_cost")
     if {"copy_credit", "pair", "peer_code", "peer_version", "create_pair"} & data.keys() or (
@@ -74,8 +74,7 @@ def evaluate(repo, data, *, before=None, preview=False):
         if record["suggested_tax_price_override"] != before.get("suggested_tax_price_override"):
             raise CostingValidationError("迁入待核期间请保留原手填建议价，核准后再修改。")
         if reviewing:
-            approve(record, before["migration"], data["migration_review"])
-            record["migration_review"] = data["migration_review"]
+            record["migration_review"] = approve(record, before, data["migration_review"])
         else:
             for row, supplied in zip(record["items"], raw, strict=True):
                 if not preview and not row["category"] and supplied.get("category"):

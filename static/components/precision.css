@@ -238,6 +238,11 @@ body {
   gap: 2px;
 }
 
+@media (min-width: 761px) {
+  .nav-menu-panel-wide { width: max-content; }
+  .nav-menu-panel-wide a { padding-inline: 14px; }
+}
+
 .nav-user {
   display: flex;
   flex: 0 0 auto;
@@ -877,6 +882,18 @@ label {
   .app-nav.is-mobile-menu-open .nav-menu-panel a {
     min-height: 48px;
     padding: 0 16px;
+  }
+
+  .app-nav.is-mobile-menu-open [data-nav-link-menu] > .nav-menu-panel-wide {
+    display: grid;
+    flex: 1;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .app-nav.is-mobile-menu-open .nav-menu-panel-wide a {
+    justify-content: flex-start;
+    padding-inline: 8px;
+    white-space: normal;
   }
 
   .nav-brand {

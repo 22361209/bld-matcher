@@ -1,35 +1,41 @@
-// Review inputs are kept out of normal saves, preview requests and copied records.
+// Only an explicit click or keyboard activation of the confirmation button
+// can release a hold. An ordinary save, including save-on-leave, stays pending.
 export function createMigrationReview(form) {
   const panel = form.querySelector("[data-migration-review]");
-  const fields = [...panel.querySelectorAll("input, textarea")];
-  const hasInput = () => fields.some(field => field.value.trim());
-  const read = (field, length, label) => {
-    const value = field.value.trim();
-    if ([...value.replace(/\s/gu, "")].length < length) {
-      panel.open = true;
-      field.focus();
-      throw new Error(length > 1 ? `${label}至少需要 ${length} 个非空白字符。` : `请填写${label}。`);
-    }
-    return value;
+  const confirm = panel.querySelector("[data-costing-approve]");
+  let shown = null;
+  const invalidate = () => {
+    shown = null;
+    confirm.disabled = true;
   };
-  const submission = submitter => {
-    if (!submitter?.hasAttribute("data-costing-approve")) return null;
-    const rows = {};
-    for (const field of panel.querySelectorAll("[data-review-line]")) {
-      rows[field.dataset.reviewLine] = read(field, 4, field.getAttribute("aria-label"));
-    }
-    return {
-      rows,
-      basis: read(panel.querySelector("[data-review-basis]"), 6, "整单核对依据"),
-      scrap_credit: read(panel.querySelector("[data-review-scrap]"), 1, "核对的废料抵减额"),
-      net: read(panel.querySelector("[data-review-net]"), 1, "核对的抵减后成本"),
-    };
+  invalidate();
+  const credit = form.elements.namedItem("scrap_credit_override");
+  const focusCredit = () => {
+    credit.scrollIntoView({block: "center"});
+    credit.focus({preventScroll: true});
+    credit.select();
   };
-  const showAmounts = result => {
-    for (const node of panel.querySelectorAll("[data-review-amount]")) {
-      const key = node.dataset.reviewAmount;
-      node.textContent = result?.[`${key}_fraction`] ?? result?.[key] ?? "—";
-    }
+  panel.querySelector("[data-costing-review-credit]")?.addEventListener("click", focusCredit);
+  panel.querySelector("[data-costing-defer]").addEventListener("click", () => {
+    panel.open = false;
+    panel.querySelector("summary").focus();
+  });
+  return {
+    invalidate,
+    displayed(snapshot) {
+      shown = snapshot;
+      confirm.disabled = false;
+    },
+    submission(submitter, snapshot) {
+      if (!confirm || submitter !== confirm) return null;
+      if (panel.querySelector("[data-costing-review-credit]") && credit.value === "") {
+        focusCredit();
+        throw new Error("请填写实际抵减额，确认无抵减时填 0。");
+      }
+      if (shown === null || shown !== snapshot) {
+        throw new Error("请等取重和复算完成，核对新金额后再确认。");
+      }
+      return {confirmed: true};
+    },
   };
-  return {hasInput, submission, showAmounts};
 }

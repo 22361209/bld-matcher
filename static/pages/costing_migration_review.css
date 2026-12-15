@@ -8,6 +8,11 @@
 .costing-migration th:first-child { width: 50px; }
 .costing-migration th:last-child { width: 28%; }
 .costing-migration small { display: block; color: var(--linear-muted); font-size: 12px; }
-.costing-migration textarea { width: 100%; resize: vertical; }
-.costing-migration .form-actions { padding: 0 12px 12px; flex-wrap: wrap; }
+.costing-confirm-bar,
+.costing-confirm-actions,
+.costing-confirm-totals { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.costing-confirm-bar { justify-content: space-between; padding: 0 12px 6px; }
+.costing-confirm-totals { gap: 6px 24px; color: var(--linear-muted); }
+.costing-confirm-totals strong { color: var(--linear-text); font-variant-numeric: tabular-nums; }
+.costing-migration .costing-originals > summary { color: var(--linear-accent); width: fit-content; }
 [data-migration-review] ~ .data-section [data-costing-row]:is(:hover, :focus-within) .costing-row-number:only-child { opacity: 1; }

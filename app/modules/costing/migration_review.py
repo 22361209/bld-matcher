@@ -86,41 +86,73 @@ def _reason(value, size):
     return len(set(re.findall(r"[\w]", note))) >= 3 and len("".join(note.split())) >= size
 
 
-def approve(record: dict, migration: dict, evidence: object) -> None:
-    """Run the same checks in the write transaction and on the exact release revision in a package."""
+def _validate_inputs(record: dict, migration: dict) -> None:
+    """Use the same business conditions for a live confirmation and its replay."""
     from .cost_basis import manufacturing_fraction
 
     _check_rows(record, migration)
-    if not isinstance(evidence, dict) or set(evidence) != {"basis", "rows", "net", "scrap_credit"}:
-        raise CostingValidationError("请按项填写迁入资料的核准依据。", "migration_review")
-    _require(_reason(evidence["basis"], 6), "请具体填写整单核对依据，至少 6 个字。")
-    explanations = evidence["rows"]
-    required = {line["id"] for line in migration["lines"] if line["issues"]}
-    _require(isinstance(explanations, dict) and set(explanations) == required,
-             "每条存在疑点的原始明细都需要填写处理依据。")
-    _require(record["status"] == "ready" and record["minimum_tax_price"] is not None
-             and record["scrap_complete"] and manufacturing_fraction(record) is not None,
-             "请先补齐本体、类别、必要金额和取重依据，处理待核备注。")
+    if migration["check_credit"]:
+        _require(record["scrap_credit_override"] is not None,
+                 "请在成本汇总中填写实际抵减额，确认为零时填 0。")
     for i, (row, line) in enumerate(zip(record["items"], migration["lines"], strict=True), 1):
-        if line["issues"]:
-            _require(_reason(explanations[row["id"]], 4), f"请具体填写第 {i} 行的处理依据，至少 4 个字。")
         if len(line["codes"]) > 1:
             _require(row.get("product_code") in line["codes"],
-                     f"第 {i} 行有两个原编码，请核实并保留业务编码，说明另一项的去向。")
+                     f"第 {i} 行有两个原编码，请核实并保留业务编码。")
         elif line["codes"]:
             _require(bool(set(line["codes"]) & {row.get("product_code"), row["spec"]}),
-                     f"第 {i} 行需将核实的原编码填入编码或规格，并说明处理依据。")
+                     f"第 {i} 行需将核实的原编码填入编码或规格。")
         if line["check_weight"]:
             _require(row.get("weight_source") and row.get("scrap_expected") and not row.get("scrap_issue"),
                      f"第 {i} 行需按正确编码重新取重，核对下料和净重。")
         if line["missing"]:
             _require(row["mode"] == line["original"]["mode"] and all(row.get(k) is not None for k in line["missing"]),
                      f"第 {i} 行须补齐原计价方式所需金额或数量。")
-    if migration["check_credit"]:
-        _require(record["scrap_credit_override"] is not None,
-                 "原抵减缺失或存在差异，请按实际依据填写手动抵减额，确认为零时填 0。")
+        _require(not row.get("review_note"), f"请先核对第 {i} 行的待核备注。")
+    _require(record["status"] == "ready" and record["minimum_tax_price"] is not None
+             and record["scrap_complete"] and manufacturing_fraction(record) is not None,
+             "请先补齐本体、类别、必要金额和取重依据。")
+
+
+def _confirmation(record: dict, previous: dict) -> dict:
+    # Bind the confirmation to the actual rows and their source snapshots. The
+    # same net amount can result from two different sets of manufacturing lines.
+    inputs = {k: record[k] for k in ("items", "source_info", "scrap_unit_price", "scrap_credit_override")}
+    inputs.update(record_id=previous["id"], previous_version=previous["version"])
+    return {
+        "confirmed": True,
+        "rows": [line["id"] for line in previous["migration"]["lines"] if line["issues"]],
+        "inputs": fingerprint(inputs).hex(),
+        "net": record.get("net_cost_fraction") or record["net_cost"],
+        "scrap_credit": record.get("scrap_credit_fraction") or record["scrap_credit"],
+    }
+
+
+def approve(record: dict, previous: dict, request: object) -> dict:
+    _require(isinstance(request, dict) and set(request) == {"confirmed"} and request["confirmed"] is True,
+             "请刷新页面后使用「确认并保存」，核对金额由系统复算。")
+    _validate_inputs(record, previous["migration"])
+    return _confirmation(record, previous)
+
+
+def _check_approval(previous: dict, record: dict) -> None:
+    migration = previous["migration"]
+    _validate_inputs(record, migration)
+    evidence = record.get("migration_review")
+    if not isinstance(evidence, dict):
+        raise CostingValidationError("缺少核准记录。", "migration_review")
+    if "confirmed" in evidence:
+        _require(evidence["confirmed"] is True and evidence == _confirmation(record, previous),
+                 "核准记录与实际明细、来源或复算金额不一致。")
+        return
+
+    # Only historical revisions can use the original written reconciliation.
+    _require(set(evidence) == {"basis", "rows", "net", "scrap_credit"} and _reason(evidence["basis"], 6))
+    explanations = evidence["rows"]
+    required = {line["id"] for line in migration["lines"] if line["issues"]}
+    _require(isinstance(explanations, dict) and set(explanations) == required
+             and all(_reason(note, 4) for note in explanations.values()), "历史核准依据不完整。")
     for key, field in (("net", "net_cost"), ("scrap_credit", "scrap_credit")):
-        _require(_matches(evidence[key], read_amount(record, field)), "核对金额与复算结果不一致，请核对抵减和整单净成本。")
+        _require(_matches(evidence[key], read_amount(record, field)), "历史核对金额与复算结果不一致。")
 
 
 def check_revision(previous: dict | None, record: dict, identity: MigrationIdentity | None) -> None:
@@ -140,6 +172,6 @@ def check_revision(previous: dict | None, record: dict, identity: MigrationIdent
             _require("migration_review" not in record and fingerprint(previous["migration"]) == fingerprint(record["migration"]))
         else:
             _require("migration" not in record, "待核状态不能直接切换。")
-            approve(record, previous["migration"], record.get("migration_review"))
+            _check_approval(previous, record)
     else:
         _require("migration" not in record and "migration_review" not in record)

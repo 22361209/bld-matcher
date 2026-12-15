@@ -107,18 +107,24 @@ export function createLineCategories(references, items, getKind = () => "arm") {
       item.category = defaultName(sourceGroup);
     }
   };
-  const match = value => {
+  const candidates = value => {
     const term = normalize(value);
-    if (!term || disabled.has(term)) return "";
+    if (!term || disabled.has(term)) return [];
     const exact = entries.find(entry => entry.key === term);
-    if (exact) return exact.name;
-    if (shortcuts.has(term) || standardNames.has(term)) return defaultName(shortcuts.get(term) || term);
+    if (exact) return [exact.name];
+    if (shortcuts.has(term) || standardNames.has(term)) {
+      return [defaultName(shortcuts.get(term) || term)].filter(Boolean);
+    }
     let matches = entries.filter(entry => entry.words.includes(term));
     if (!matches.length) matches = entries.filter(entry => entry.key.includes(term) || entry.words.some(word => word.includes(term)));
-    return matches.length === 1 ? matches[0].name : "";
+    return matches.map(entry => entry.name);
+  };
+  const match = value => {
+    const matches = candidates(value);
+    return matches.length === 1 ? matches[0] : "";
   };
   const resolve = (item, value) => !replaced.has(item) && saved.has(item) && saved.get(item) === value
-    ? value : match(value, item) || null;
+    ? value : match(value) || null;
   const input = (item, value) => {
     // Intermediate IME text must not erase an inherited or just-confirmed component.
     if (!editing.has(item)) editing.set(item, inherited(item));
@@ -152,6 +158,6 @@ export function createLineCategories(references, items, getKind = () => "arm") {
       }
     }
   };
-  return {group, itemGroup, defaultName, replace, partSelected, match, inherited, resolve, input, commit, writeSelection,
+  return {group, itemGroup, defaultName, replace, partSelected, candidates, match, inherited, resolve, input, commit, writeSelection,
     changeKind: conversion.change};
 }
