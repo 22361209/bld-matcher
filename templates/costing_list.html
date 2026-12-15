@@ -73,7 +73,8 @@
       'links': ns.links, 'jump_url': url_for(costing_endpoint ~ '.index'), 'jump_fields': ['q', 'sort'] + filter_query|list,
       'start': (result.page-1)*result.page_size+1, 'end': [result.page*result.page_size, result.total]|min
     } %}
-    {% set data_grid_label = '型号成本' %}{% set data_grid_total = result.total %}{% set data_grid_footer_context = '单位：元 / 件 · 最低含税售价 = 抵减后成本 ÷ 0.80 × 1.10' if full_list else '单位：元 / 件' %}{% include '_data_grid_footer.html' %}
+    {% set data_grid_label = '型号成本' %}{% set data_grid_total = result.total %}
+    {% include '_data_grid_footer.html' %}
   </div>
 </section>
 {% endblock %}

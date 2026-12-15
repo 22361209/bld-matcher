@@ -21,7 +21,7 @@ if (toggle) {
     const value = (name) => fields.elements.namedItem(name).value.trim();
     const kind = fields.elements.namedItem("kind");
     const vehicle = [value("brand"), value("models")].filter(Boolean).join(" ");
-    description.textContent = [value("name") || kind.selectedOptions[0].textContent, vehicle].filter(Boolean).join(" · ");
+    description.textContent = [kind.selectedOptions[0].textContent, vehicle].filter(Boolean).join(" · ");
     title.textContent = value("code") || title.dataset.emptyTitle;
   });
 }

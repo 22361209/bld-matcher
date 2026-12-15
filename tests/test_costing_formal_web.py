@@ -108,6 +108,11 @@ class CostingFormalWebTest(WebAppTestBase):
         filters = {"q": self.code, "cf_kind": ["arm", "ball"], "cf_status": "ready"}
         old = {"stage": "weld", "inner": "0", "outer": "0", "freight": "1", "ecoat": "1"}
         ascending = self.client.get("/costs", query_string={**filters, **old, "page": 2}).get_data(as_text=True)
+        footer = re.search(r'<footer class="data-grid-footer">.*?</footer>', ascending, re.S)[0]
+        self.assertNotIn("单位：", footer)
+        self.assertNotIn("最低含税售价", footer)
+        self.assertIn('aria-label="型号成本分页"', footer)
+        self.assertIn('<strong>51–51</strong><span> / 51</span>', footer)
         jump = re.search(r'<form\b[^>]*data-grid-page-jump[^>]*>.*?</form>', ascending, re.S)[0]
         self.assertEqual(re.findall(r'name="cf_kind" value="([^"]+)"', jump), ["arm", "ball"])
         for key in old:
@@ -223,6 +228,7 @@ class CostingFormalWebTest(WebAppTestBase):
                 url = "/costs?q=" + self.code
                 html = client.get(url).get_data(as_text=True)
                 self.assertIn(self.code, html)
+                self.assertNotIn('class="data-grid-context"', html)
                 self.assertNotIn("quote-scenarios", html)
                 self.assertNotIn("导入核对", html)
                 compared = client.get(url + "&stage=finished")
@@ -281,6 +287,7 @@ class CostingFormalWebTest(WebAppTestBase):
         self.assertNotIn("approved_cost", body)
         self.assertNotIn("data-costing-leave-dialog", body)
         self.assertIn('data-costing-identity-toggle aria-expanded="false"', body)
+        self.assertIn('data-costing-description>控制臂</span>', body)
         self.assertIn('<th scope="col" data-col="details">', body)
         self.assertNotIn('<th scope="col" data-col="actions">', body)
         self.assertEqual(viewer.get("/costs/weight-lookup?code=QA", headers={"Accept": "application/json"}).status_code, 403)
@@ -349,6 +356,17 @@ class CostingFormalWebTest(WebAppTestBase):
         rows[0]["weight_source"] = legacy
         unsigned = self.post("/costs/preview", draft, token=csrf).get_json()["record"]
         self.assertIsNone(unsigned["items"][0]["weight_source"])
+
+    def test_editor_heading_follows_kind_without_replacing_product_name(self):
+        record = self.service.create(self.payload(name="摆臂", brand="测试车系", models="活动胶套"), actor="007")
+        path = f"/costs/{record['id']}"
+        response = self.post(path, {"version": record["version"], "kind": "bushing"})
+        self.assertEqual(response.status_code, 200)
+        for url in (path, f"/costs/new?copy={record['id']}"):
+            with self.subTest(url=url):
+                body = self.client.get(url).get_data(as_text=True)
+                self.assertIn('data-costing-description>衬套 · 测试车系 活动胶套</span>', body)
+                self.assertIn('name="name" value="摆臂"', body)
 
     def test_cost_list_vehicle_heading_type_labels_and_existing_filter_values(self):
         types = (("arm", "控制臂", "雅绅特"), ("ball", "悬挂球头", "伊兰特"))
