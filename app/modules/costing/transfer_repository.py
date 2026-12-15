@@ -111,6 +111,18 @@ class CostingTransferRepository:
             log_event(self.connection, "接入规范成本资料", "costing_transfer", digest,
                       detail=f"保留 {records} 个型号、{revisions} 条修订及原始来源；未覆盖其他业务资料。", actor=actor)
 
+    def cutover_done(self) -> bool:
+        assert self.connection is not None
+        return self.connection.execute(
+            "SELECT 1 FROM audit_logs WHERE target_type='local_cost_cutover' LIMIT 1"
+        ).fetchone() is not None
+
+    def audit_cutover(self, actor: str, result: dict) -> None:
+        assert self.connection is not None
+        log_event(self.connection, "切换本机成本账本", "local_cost_cutover", "v8", actor=actor,
+                  detail=f"替换 {result['old_records']} 单和 {result['old_revisions']} 条修订，"
+                         f"接入 {result['records']} 单、{result['items']} 行，其他业务资料已核对。")
+
     def commit(self) -> None:
         assert self.connection is not None
         self.connection.commit()

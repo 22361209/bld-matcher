@@ -6,6 +6,7 @@ import hashlib
 import json
 from typing import NamedTuple
 
+from . import local_cutover
 from .stamping_identity import stamping_price_issue
 from .cost_basis import manufacturing_cost
 from .component_prices import refresh_basis, retain_projections
@@ -232,6 +233,9 @@ class _Plan:
                   "blocked": self.blocked, "reviews": self.reviews, "estimates": self.estimates}
         payload = json.dumps([self.record_id, sorted(self.targets), self.checked, self.resolved, result],
                              sort_keys=True, ensure_ascii=False)
+        # Even an identical update plan must be previewed on the replacement ledger.
+        if local_cutover.local_deployment():
+            payload = "costing-normal-entry-v1:refresh:" + payload
         return {**result, "token": hashlib.sha256(payload.encode()).hexdigest()}
 
     def _block(self, key, reason):

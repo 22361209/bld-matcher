@@ -158,3 +158,12 @@ test("only an existing empty category may stay empty in a draft, arbitrary input
   assert.equal(categories.commit({...field, value: "衬"}), true);
   assert.equal(row.category, "衬套组件");
 });
+
+test("the editor schema comes from the rendered page, never the editable data", () => {
+  for (const row of [{}, {id: "existing", version: 1}]) {
+    const record = {...row, items: [], editor_schema: "saved"};
+    const values = {editor_schema: "typed"};
+    assert.equal(editableCostPayload(record, values).editor_schema, undefined);
+    assert.equal(editableCostPayload(record, values, undefined, "current").editor_schema, "current");
+  }
+});

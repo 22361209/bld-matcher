@@ -26,7 +26,7 @@
 {% block page_content %}
 {% if not costing_trial_mode and can('manage_costs') and can('view_cost_details') %}{% include '_costing_refresh.html' %}{% endif %}
 {% from "_costing_decimal.html" import decimal_input %}
-<form id="costing-editor" data-costing-form{% if can_edit %} inert{% endif %} data-list-url="{{ url_for(costing_endpoint ~ '.index') }}" data-preview-url="{{ url_for(costing_endpoint ~ '.preview') }}" data-record="{{ record|tojson|forceescape }}" data-references="{{ (references or {})|tojson|forceescape }}"{% if not costing_trial_mode %} data-weight-lookup-url="{{ url_for(costing_endpoint ~ '.weight_lookup') }}"{% endif %} data-new="{{ 'true' if is_new else 'false' }}" data-editable="{{ 'true' if can_edit else 'false' }}" action="{{ url_for(costing_endpoint ~ '.new') if is_new else url_for(costing_endpoint ~ '.edit', record_id=record.id) }}" method="post">
+<form id="costing-editor" data-costing-form{% if can_edit %} inert{% endif %} data-editor-schema="{{ editor_schema }}" data-list-url="{{ url_for(costing_endpoint ~ '.index') }}" data-preview-url="{{ url_for(costing_endpoint ~ '.preview') }}" data-record="{{ record|tojson|forceescape }}" data-references="{{ (references or {})|tojson|forceescape }}"{% if not costing_trial_mode %} data-weight-lookup-url="{{ url_for(costing_endpoint ~ '.weight_lookup') }}"{% endif %} data-new="{{ 'true' if is_new else 'false' }}" data-editable="{{ 'true' if can_edit else 'false' }}" action="{{ url_for(costing_endpoint ~ '.new') if is_new else url_for(costing_endpoint ~ '.edit', record_id=record.id) }}" method="post">
   {{ csrf_field() }}
   {% set new_title = '复制新建成本' if copy_from else '新建型号成本' %}
   {% set kind_name = costing_kind_labels.get(record.kind, '—') %}

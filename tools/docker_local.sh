@@ -1,5 +1,13 @@
 #!/usr/bin/env bash
+set +x
 set -euo pipefail
+
+# Only the verified local cutover may set a permit, and only on recreate.
+export BLD_LOCAL_LEDGER_PERMIT=''
+unset cutover_source cutover_sha permit
+cutover_source="${BLD_LOCAL_COST_SOURCE-}"
+cutover_sha="${BLD_LOCAL_COST_SOURCE_SHA256-}"
+unset BLD_LOCAL_COST_SOURCE BLD_LOCAL_COST_SOURCE_SHA256
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 CONTAINER_NAME="bld-matcher-local"
@@ -41,6 +49,11 @@ local_env_digest() {
 compose_local() {
   docker_local compose --project-name bld-local \
     --project-directory "$PROJECT_DIR" -f "$PROJECT_DIR/compose.local.yml" "$@"
+}
+
+cutover_host() {
+  BLD_LOCAL_COST_SOURCE="$cutover_source" BLD_LOCAL_COST_SOURCE_SHA256="$cutover_sha" \
+    uv run python -m tools.local_cost_cutover "$@"
 }
 
 command -v docker >/dev/null || die '未找到 Docker，请先安装并打开 Docker Desktop。'
@@ -120,17 +133,36 @@ case "$ACTION" in
   update)
     check_port
     command -v uv >/dev/null || die '未找到 uv，无法执行项目完整检查和运行数据备份。'
+    baseline=''
+    if [[ -n "$cutover_source" || -n "$cutover_sha" ]]; then
+      [[ -n "$cutover_source" && -n "$cutover_sha" && "$MANAGED_CONTAINER_RUNNING" == true ]] || \
+        die '仅本机成本切换需要完整的私有输入、校验值和正在运行的受管容器。'
+      target="$(git rev-parse HEAD)"
+      baseline="$(cutover_host check "$target")"
+      [[ "$baseline" =~ ^[a-f0-9]{64}$ ]] || die '本机成本切换基线校验失败。'
+    fi
     printf '%s\n' '执行完整项目检查；通过后构建新镜像。'
     uv run python scripts/verify.py
     BLD_LOCAL_ENV_DIGEST="$(local_env_digest)"
     export BLD_LOCAL_ENV_DIGEST
     compose_local build bld-matcher
+    if [[ -n "$baseline" ]]; then
+      cutover_host recheck "$target" "$baseline"
+    fi
     printf '%s\n' '停止本机服务并备份运行数据；备份或迁移失败时保持停止。'
     compose_local stop bld-matcher
-    uv run python tools/backup_local_runtime.py
+    permit=''
+    if [[ -n "$baseline" ]]; then
+      permit="$(cutover_host backup "$target" "$baseline")"
+      [[ "$permit" =~ ^[A-Za-z0-9_-]+={0,2}$ ]] || die '本机成本切换授权无效，保持停机。'
+      printf '%s\n' '本机成套备份与隔离还原演练通过，私有回执已保存。'
+    else
+      uv run python tools/backup_local_runtime.py
+    fi
     compose_local run --rm --no-deps --name bld-matcher-local-image-migrate \
       bld-matcher sh -c 'python -m scripts.init_database && python tools/migrate_product_images.py --apply'
-    compose_local up -d --no-build --force-recreate --wait --wait-timeout 180 bld-matcher
+    BLD_LOCAL_LEDGER_PERMIT="$permit" compose_local up -d --no-build --force-recreate --wait --wait-timeout 180 bld-matcher
+    unset permit
     probe
     ;;
 esac

@@ -1,5 +1,6 @@
 """The browser must choose a scope explicitly and authorize the same plan twice."""
 import re
+from unittest.mock import patch
 
 from tests.web_app_test_base import WebAppTestBase
 
@@ -52,7 +53,16 @@ class CostRefreshWebTest(WebAppTestBase):
         token = result["token"]
         self.assertEqual(self.client.post(confirm, json={"scope": "all", "token": token}, headers=headers).status_code, 409)
         self.assertEqual(costs.get(parent["id"]), parent)
-        response = self.client.post(confirm, json={**scope, "token": token}, headers=headers)
+        all_scope = {"scope": "all"}
+        all_token = self.client.post(preview, json=all_scope, headers=headers).get_json()["token"]
+        with patch("app.modules.costing.local_cutover.local_deployment", return_value=True):
+            for target, old_token in ((scope, token), (all_scope, all_token)):
+                old = self.client.post(confirm, json={**target, "token": old_token}, headers=headers)
+                self.assertEqual(old.status_code, 409)
+                self.assertEqual(costs.get(parent["id"]), parent)
+            fresh = self.client.post(preview, json=scope, headers=headers).get_json()
+            self.assertNotEqual(fresh["token"], token)
+            response = self.client.post(confirm, json={**scope, "token": fresh["token"]}, headers=headers)
         self.assertEqual(response.status_code, 200, response.get_json())
         self.assertEqual(costs.get(parent["id"])["net_cost"], "24")
         self.assertEqual(self.client.post(confirm, json={**scope, "token": token}, headers=headers).status_code, 409)

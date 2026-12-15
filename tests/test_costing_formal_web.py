@@ -170,6 +170,33 @@ class CostingFormalWebTest(WebAppTestBase):
                 row, = result["records"]
                 self.assertEqual((row["net_cost"], row["minimum_tax_price"]), ("20", "27.5"))
 
+    def test_rebuilt_local_ledger_rejects_stale_editor_even_at_the_same_record_version(self):
+        original = self.service.create(self.payload(), actor="007")
+        path = "/costs/" + original["id"]
+        new = self.payload(code=self.code + "-NEW")
+        edit = dict(id=original["id"], version=1, remark="编辑")
+        with patch("app.modules.costing.local_cutover.local_deployment", return_value=True):
+            def schema(url):
+                html = self.client.get(url).get_data(as_text=True)
+                return re.search(r'data-editor-schema="([^"]+)"', html)[1]
+
+            current = schema(path)
+            self.assertEqual(current, schema("/costs/new"))
+            self.assertEqual(current, schema("/costs/new?copy=" + original["id"]))
+            for url, body in (("/costs/preview", edit), ("/costs/preview", new), (path, edit), ("/costs/new", new)):
+                for stale in ({}, {"editor_schema": "old"}, {"editor_schema": True}):
+                    with self.subTest(url=url, fields=stale):
+                        response = self.post(url, {**body, **stale})
+                        self.assertEqual(response.status_code, 409)
+                        self.assertIn("刷新", response.get_json()["error"])
+            self.assertEqual(self.service.get(original["id"]), original)
+            self.assertEqual(self.service.list(q=new["code"])["total"], 0)
+            for url, body, status in (("/costs/preview", edit, 200), (path, edit, 200), ("/costs/new", new, 201)):
+                response = self.post(url, {**body, "editor_schema": current})
+                self.assertEqual(response.status_code, status, response.get_json())
+                self.assertNotIn("editor_schema", response.get_json()["record"])
+        self.assertEqual(self.post("/costs/preview", new).status_code, 200)
+
     def test_legacy_credit_and_ambiguous_identity_are_rejected_without_a_revision(self):
         original = self.service.create(self.payload(), actor="007")
         url = f"/costs/{original['id']}"

@@ -52,8 +52,9 @@ export const applyCostReference = (item, reference, confirmReplace, keepMaterial
 
 export const createCostTemplate = (rows) => rows.map((row) => ({...blankCostItem(), ...row}));
 
-export const editableCostPayload = (record, values = {}, categories) => {
+export const editableCostPayload = (record, values = {}, categories, editorSchema) => {
   const payload = {};
+  if (editorSchema) payload.editor_schema = editorSchema;
   COST_FIELDS.forEach((key) => { payload[key] = key in values ? values[key] : record[key] ?? ""; });
   if (record.id) payload.id = record.id;
   else if (record.credit_required === true) payload.credit_required = true;
@@ -222,7 +223,7 @@ export const initializeCostEditor = (form) => {
     const input = form.elements.namedItem(key);
     return [key, input?.dataset.exactDecimal ?? input?.value ?? record[key] ?? ""];
   }));
-  const payload = () => editableCostPayload(record, values(), categories);
+  const payload = () => editableCostPayload(record, values(), categories, form.dataset.editorSchema);
   const snapshot = () => JSON.stringify(payload(), (key, value) => key !== "weight_choice" && (value == null || value === "") ? undefined : value);
   const initialSnapshot = editable ? snapshot() : "";
   const hasUnsavedChanges = () => dirty && (snapshot() !== initialSnapshot ||

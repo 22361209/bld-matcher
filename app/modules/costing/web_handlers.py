@@ -8,6 +8,7 @@ from flask import flash, jsonify, redirect, render_template, request, url_for
 from app.platform.exact_json import money_json
 from app.security import actor_name as actor, can, wants_json_response
 
+from . import local_cutover
 from .cost_basis import manufacturing_cost
 from .domain import COST_KIND_LABELS, CostingConflict, CostingValidationError
 from .editor_choices import editor_choices
@@ -20,6 +21,7 @@ from .line_categories import group_of
 from .web_support import costing_endpoint, service, weights
 
 
+EDITOR_SCHEMA = "costing-normal-entry-v1"
 EDIT_FIELDS = {"code", "kind", "name", "brand", "models", "remark",
                "items", "suggested_tax_price_override", "credit_required",
                "scrap_mode", "scrap_unit_price", "scrap_credit_override"}
@@ -35,6 +37,9 @@ def _body() -> tuple[dict, dict]:
     raw = money_json(request)
     if not isinstance(raw, dict):
         raise CostingValidationError("请提交有效的成本单。")
+    # A rebuilt first edition can reuse both the old sheet ID and version.
+    if costing_endpoint() == "costing" and local_cutover.local_deployment() and raw.get("editor_schema") != EDITOR_SCHEMA:
+        raise CostingConflict("成本账本已切换，请保留输入并刷新页面后重新核对。")
     if {"migration", "migration_review", "intake"} & raw.keys():
         raise CostingValidationError("请刷新后按成本明细保存。", "migration")
     if "approved_cost" in raw:
@@ -153,7 +158,7 @@ def new():
                   "scrap_credit": "0", "theoretical_scrap": None, "items": [],
                   "scrap_mode": "auto", "scrap_unit_price": "2", "scrap_credit_override": None}
         copy_from = ""
-    return render_template("costing_edit.html", record=record, is_new=True, can_edit=True,
+    return render_template("costing_edit.html", editor_schema=EDITOR_SCHEMA, record=record, is_new=True, can_edit=True,
                            copy_from=copy_from, revisions=[],
                            references=editor_choices(service().references(), catalog))
 
@@ -170,8 +175,8 @@ def edit(record_id: str):
     for item in record["items"]:
         editor_unit_price(item)
         item["category"] = catalog.display_name(item)
-    return render_template("costing_edit.html", record=record, is_new=False, can_edit=can("manage_costs"),
-                           revisions=service().revisions(record_id), copy_from="",
+    return render_template("costing_edit.html", editor_schema=EDITOR_SCHEMA, record=record, is_new=False,
+                           can_edit=can("manage_costs"), revisions=service().revisions(record_id), copy_from="",
                             references=references)
 
 

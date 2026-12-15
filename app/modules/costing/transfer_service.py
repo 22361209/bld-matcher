@@ -308,6 +308,10 @@ class CostingTransferService:
         empty = not target["records"] and not target["revisions"] and target["references"] is None
         if not empty and not already:
             raise CostingConflict("正式成本资料已存在且与迁移包不完全一致，不能覆盖或部分合并。")
+        return CostingTransferService.summary(snapshot, already)
+
+    @staticmethod
+    def summary(snapshot: dict, already: bool = False) -> dict:
         totals = [dict(code=row["code"], net_cost=row["net_cost"], manufacturing_cost=manufacturing_cost(row),
                        minimum_tax_price=displayed_cost(row)["minimum_tax_price"]) for row in snapshot["records"]]
         return {"digest": snapshot["digest"], "records": len(snapshot["records"]),

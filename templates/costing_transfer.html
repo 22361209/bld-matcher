@@ -15,6 +15,13 @@
     <h2>成本资料接入</h2>
     <a class="linear-button subtle" href="{{ url_for('costing.index') }}">返回成本核算</a>
   </div>
+  {% if cutover and not cutover.available %}
+    {% if cutover.changed %}<p>本机已切换，现行账本与接入首版已有差异。</p>
+    {% else %}
+    <p>本机复核通过 · 现行 {{ cutover.records }} 单 · 明细 {{ cutover['items'] }} 行 · 首版 {{ cutover.revisions }} 条 · 可计价 {{ cutover.priced }} 单 · 草稿 {{ cutover.incomplete_count }} 单</p>
+    <p>已替换 {{ cutover.old_records }} 单和 {{ cutover.old_revisions }} 条旧修订。{% if cutover.verified %}其他业务资料与备份一致。{% else %}其他资料已变化，请另行核对。{% endif %}</p>
+    {% endif %}
+  {% endif %}
   <form class="search-form costing-transfer-upload" action="{{ url_for('costing_transfer.preview') }}" method="post"
         enctype="multipart/form-data" data-submit-wait data-submit-wait-button-text="正在读取…">
     {{ csrf_field() }}
@@ -31,9 +38,12 @@
         <span class="file-picker-name" aria-live="polite">未选择任何文件</span>
       </span>
     </label>
+    {% if cutover and cutover.available %}
+    <label><input type="checkbox" name="replace_local" value="1">仅本机替换现行成本账本及修订</label>
+    {% endif %}
     <button class="linear-button primary" type="submit">读取并核对</button>
   </form>
-  <p class="costing-note" id="transfer-help">请选择已核对的新版成本包。读取后仅预览，确认后才写入空账本。相同资料可重复核对，不能覆盖已有的不同资料。旧账和旧修订单独归档。</p>
+  <p class="costing-note" id="transfer-help">{% if cutover and cutover.available %}已完成本机备份演练。勾选替换后先预览，确认后整批切换。{% else %}请选择已核对的新版成本包。读取后仅预览，确认后才写入空账本。相同资料可重复核对，不能覆盖已有的不同资料。旧账和旧修订单独归档。{% endif %}</p>
 </section>
 {% else %}
 <section class="data-section">
@@ -42,8 +52,8 @@
     <a class="linear-button subtle" href="{{ url_for('costing_transfer.page') }}">重新选择文件</a>
   </div>
   {% if preview.incomplete_count %}<p class="costing-note"><strong>待补充 {{ preview.incomplete_count }} 单</strong>。请在成本单中补齐必要资料后再报价或引用组件制造价。</p>{% endif %}
-  <p class="costing-note">{% if preview.already_imported %}正式成本中已有完全相同的资料，可确认完成核对。{% else %}请核对下方成本及接入后的账本摘要。确认后写入新账本，归档资料保持原样。{% endif %}</p>
-  <p class="costing-note">接入后的账本摘要 <code>{{ preview.digest }}</code></p>
+  <p class="costing-note">{% if preview.replacing %}仅本机替换 {{ preview.old_records }} 单和 {{ preview.old_revisions }} 条旧修订。已核对停机备份，其他资料一致。预计可计价 {{ preview.priced }} 单。{% elif preview.already_imported %}正式成本中已有完全相同的资料，可确认完成核对。{% else %}请核对下方成本及接入后的账本摘要。确认后写入新账本，归档资料保持原样。{% endif %}</p>
+  {% if not preview.replacing %}<p class="costing-note">接入后的账本摘要 <code>{{ preview.digest }}</code></p>{% endif %}
   <div class="data-table-scroll">
     <table class="data-table">
       <thead><tr><th>型号</th><th>成本（元）</th><th>制造成本（元）</th><th>最低含税售价（元）</th></tr></thead>
@@ -54,7 +64,9 @@
   </div>
   <form class="form-actions command-controls" action="{{ url_for('costing_transfer.apply') }}" method="post"
         data-submit-wait data-submit-wait-button-text="正在确认…">
-    {{ csrf_field() }}<input type="hidden" name="preview_token" value="{{ preview_token }}"><button class="linear-button primary" type="submit">确认接入成本资料</button><a class="linear-button subtle" href="{{ url_for('costing.index') }}">取消</a>
+    {{ csrf_field() }}<input type="hidden" name="preview_token" value="{{ preview_token }}">
+    {% if preview.replacing %}<input type="hidden" name="replace_local" value="1">{% endif %}
+    <button class="linear-button primary" type="submit">{% if preview.replacing %}确认替换本机成本账本及修订{% else %}确认接入成本资料{% endif %}</button><a class="linear-button subtle" href="{{ url_for('costing.index') }}">取消</a>
   </form>
 </section>
 {% endif %}
