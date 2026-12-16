@@ -3,13 +3,13 @@ from __future__ import annotations
 from bisect import bisect_left
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from openpyxl import load_workbook
 
-from app.product_variants import build_variant_groups, default_variant, variant_base
+from app.product_variants import build_variant_groups, variant_base
 
 
 CATALOG_HEADER_ALIASES = {
@@ -209,6 +209,7 @@ class ProductCatalog:
         self.by_oe_fields: dict[str, set[str]] = {}
         self.by_oe_zero_o_fields: dict[str, set[str]] = {}
         self.by_psa_352x: dict[str, list[dict]] = {}
+        self._dotted_352x: dict[str, list[tuple[dict, str]]] = {}
         self.quick_search_rows: list[tuple[dict, str, str, tuple[tuple[str, str, str], ...]]] = []
 
         for row in rows:
@@ -219,6 +220,8 @@ class ProductCatalog:
                 self._bld_groups.setdefault(bld_key, []).append(row)
             for field in ("OE NO.1", "OE NO.2"):
                 for code in split_codes(row.get(field)):
+                    if (stored := psa_352x_key(code)) and stored[1]:
+                        self._dotted_352x.setdefault(stored[0], []).append((row, field))
                     aliases = brand_code_aliases(code) if field == "OE NO.2" else [code]
                     for alias in aliases:
                         code_key = normalize_code(alias)
@@ -301,21 +304,6 @@ class ProductCatalog:
         unique = self._unique_rows(options)
         return unique if len(unique) > 1 else []
 
-    def _pick_variant_row(self, rows: list[dict]) -> dict | None:
-        """Return the default status variant when all rows share one model."""
-        unique_rows = self._unique_rows(rows)
-        if len(unique_rows) < 2:
-            return None
-        base = None
-        for row in unique_rows:
-            variant = variant_base(row.get("BLD NO."))
-            if variant is None or (base is not None and variant[0] != base):
-                return None
-            base = variant[0]
-        if base not in self._variant_groups:
-            return None
-        return default_variant(unique_rows)
-
     @classmethod
     def from_excel(cls, path: Path) -> "ProductCatalog":
         workbook = load_workbook(path, read_only=True, data_only=True)
@@ -372,9 +360,9 @@ class ProductCatalog:
         tolerant = zero_o_key(value)
         if tolerant and tolerant in self.by_oe_zero_o:
             rows = self._unique_rows(self.by_oe_zero_o[tolerant])
-            row = rows[0] if len(rows) == 1 else self._pick_variant_row(rows)
-            if row is None:
+            if len(rows) != 1:
                 return self._ambiguous_match(rows, 80, "字符容错命中不同 BLD，请人工确认", codes)
+            row = rows[0]
             reason = self._multi_tolerant_reason(tolerant) if multiple else self._tolerant_reason(tolerant)
             return CatalogMatch(compact_text(row["BLD NO."]), 88, reason, row, matched_codes=codes)
         if not multiple and (prefix := self._match_unique_oe_prefix(key, value)):
@@ -457,18 +445,31 @@ class ProductCatalog:
             return None
 
         key, has_separator = probe
+        matched_codes = (compact_text(inquiry_oe),)
         psa_rows = self._unique_rows(self.by_psa_352x.get(key, []))
-        exact_rows = self._unique_rows(self.by_oe.get(key, []))
-        non_psa_exact_rows = [row for row in exact_rows if not self._row_is_psa_352x(row)]
-        matched_codes = ((compact_text(inquiry_oe),) if compact_text(inquiry_oe) else ())
 
         if has_separator:
+            # A stored dotted number is authoritative regardless of brand. Only
+            # without one may the dot stand in for a PSA number without a dot.
+            stored = self._dotted_352x.get(key, ())
+            if stored:
+                rows = self._unique_rows([row for row, _ in stored])
+                if len(rows) > 1:
+                    return self._ambiguous_match(rows, 80, "同一号码命中不同 BLD，请人工确认", matched_codes)
+                row = rows[0]
+                if self._row_is_psa_352x(row):
+                    reason, score = "PSA 号码点号容错命中", 97
+                else:
+                    reason = "品牌号码精准命中" if all(field == "OE NO.2" for _, field in stored) else "OE 精准命中"
+                    score = 95
+                return CatalogMatch(compact_text(row["BLD NO."]), score, reason, row, matched_codes=matched_codes)
             if len(psa_rows) == 1:
                 row = psa_rows[0]
-                return CatalogMatch(compact_text(row.get("BLD NO.")), 97, "PSA 号码点号容错命中", row, matched_codes=matched_codes)
-            if len(psa_rows) > 1:
-                return self._ambiguous_match(psa_rows, 80, "PSA 号码命中多个 BLD，请人工确认", matched_codes)
-            return None
+                return CatalogMatch(compact_text(row["BLD NO."]), 97, "PSA 号码点号容错命中", row, matched_codes=matched_codes)
+            return self._ambiguous_match(psa_rows, 80, "PSA 号码命中多个 BLD，请人工确认", matched_codes)
+
+        exact_rows = self._unique_rows(self.by_oe.get(key, []))
+        non_psa_exact_rows = [row for row in exact_rows if not self._row_is_psa_352x(row)]
 
         if psa_rows and non_psa_exact_rows:
             combined_rows = self._unique_rows(psa_rows + non_psa_exact_rows)
@@ -488,30 +489,26 @@ class ProductCatalog:
         if len(oe_parts) <= 1:
             return None
 
-        matches = [(part, hit) for part in oe_parts if (hit := self._match_number(part, multiple=True))]
-        unique: dict[str, CatalogMatch] = {}
-        matched_parts = tuple(part for part, _ in matches)
-        matched_keys = {normalize_code(part) for part in matched_parts}
-        unmatched_parts = tuple(part for part in oe_parts if normalize_code(part) not in matched_keys)
-        for _, match in matches:
-            unique.setdefault(match.bld_no, match)
-
-        if not unique:
+        matches: list[CatalogMatch] = []
+        matched: list[str] = []
+        unmatched: list[str] = []
+        for part in oe_parts:
+            if match := self._match_number(part, multiple=True):
+                matches.append(match)
+                matched.append(part)
+            else:
+                unmatched.append(part)
+        if not matches:
             return None
-        if any(match.candidate_rows for _, match in matches):
-            candidates = [row for _, match in matches for row in (match.candidate_rows or (match.row,))]
-            rows = tuple(self._unique_rows(candidates))
-            return CatalogMatch(" / ".join(compact_text(row["BLD NO."]) for row in rows), 80,
-                                "命中多个 BLD，请人工确认", rows[0], matched_codes=matched_parts,
-                                unmatched_codes=unmatched_parts, candidate_rows=rows)
-        if len(unique) == 1:
-            match = next(iter(unique.values()))
-            return CatalogMatch(match.bld_no, match.score, match.reason, match.row, matched_codes=matched_parts, unmatched_codes=unmatched_parts)
 
-        unique_matches = list(unique.values())
-        bld_list = " / ".join(unique)
-        first = unique_matches[0]
-        return CatalogMatch(bld_list, 80, "多个号码命中不同 BLD，请人工确认", first.row, matched_codes=matched_parts, unmatched_codes=unmatched_parts, candidate_rows=tuple(match.row for match in unique_matches))
+        rows = self._unique_rows([row for match in matches for row in (match.candidate_rows or (match.row,))])
+        if len(rows) == 1:
+            return replace(matches[0], matched_codes=tuple(matched), unmatched_codes=tuple(unmatched))
+
+        reason = ("命中多个 BLD，请人工确认" if any(match.candidate_rows for match in matches)
+                  else "多个号码命中不同 BLD，请人工确认")
+        conflict = self._ambiguous_match(rows, 80, reason, tuple(matched))
+        return replace(conflict, unmatched_codes=tuple(unmatched)) if conflict else None
 
     def _ambiguous_match(self, rows: list[dict], score: int, reason: str, matched_codes: tuple[str, ...]) -> CatalogMatch | None:
         unique_rows = self._unique_rows(rows)

@@ -42,15 +42,3 @@ def build_variant_groups(rows: list[dict]) -> dict[str, tuple[dict, ...]]:
         )
         groups[base] = tuple(members)
     return groups
-
-
-def default_variant(members: list[dict] | tuple[dict, ...]) -> dict:
-    """Pick the default status variant: letter A (带球头) first."""
-    for row in members:
-        parsed = variant_base(row.get("BLD NO."))
-        if parsed and parsed[1] == "A":
-            return row
-    for row in members:
-        if "球头" in str(row.get("product_status") or ""):
-            return row
-    return members[0]

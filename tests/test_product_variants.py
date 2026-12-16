@@ -4,7 +4,7 @@ import unittest
 
 from app.modules.inquiry.excel.analysis import summary_row
 from app.matcher import ProductCatalog
-from app.product_variants import build_variant_groups, default_variant, variant_base
+from app.product_variants import build_variant_groups, variant_base
 
 
 def _row(bld_no: str, oe: str = "", status: str = "", price: float | None = None) -> dict:
@@ -41,20 +41,6 @@ class VariantGroupTest(unittest.TestCase):
         groups = build_variant_groups(rows)
         self.assertEqual(sorted(groups), ["K8053L"])
         self.assertEqual([row["BLD NO."] for row in groups["K8053L"]], ["K8053LA", "K8053LB"])
-
-    def test_default_prefers_letter_a_then_ball_joint_status(self) -> None:
-        members = build_variant_groups([_row("K8053LB"), _row("K8053LA")])["K8053L"]
-        self.assertEqual(default_variant(members)["BLD NO."], "K8053LA")
-
-        no_a = [
-            _row("K8053LB", status="2个衬套"),
-            _row("K8053LC", status="2个衬套1个球头"),
-        ]
-        self.assertEqual(default_variant(no_a)["BLD NO."], "K8053LC")
-
-        plain = [_row("K8053LB"), _row("K8053LC")]
-        self.assertEqual(default_variant(plain)["BLD NO."], "K8053LB")
-
 
 class CatalogVariantMatchTest(unittest.TestCase):
     def test_shared_oe_lists_both_variants_regardless_of_row_order(self) -> None:

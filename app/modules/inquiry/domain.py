@@ -468,7 +468,7 @@ def should_render_pasted_result(query: str, codes: list[str]) -> bool:
 
 
 def _quick_match_type(reason: str) -> str:
-    if "BLD" in reason:
+    if reason.startswith(("BLD NO.", "相似 BLD")):
         return "bld"
     if "品牌号码" in reason:
         return "brand"
@@ -521,14 +521,17 @@ def quick_candidate_matches(catalog: ProductCatalog, query: str) -> list[QuickCa
     psa_probe = psa_352x_key(query)
     if psa_probe:
         psa_match = catalog.match("", query)
-        if psa_match and ("PSA" in psa_match.reason or "3520/3521" in psa_match.reason):
+        if psa_match and (psa_probe[1] or "PSA" in psa_match.reason or "3520/3521" in psa_match.reason):
             cards = []
             for row in psa_match.candidate_rows or (psa_match.row,):
-                hit = next((code for code in split_codes(row.get("OE NO.1"))
-                            if normalize_code(code) == key), query)
+                source_numbers = [(field, code) for field in ("OE NO.1", "OE NO.2")
+                                  for code in split_codes(row.get(field)) if normalize_code(code) == key]
+                field, hit = next(((field, code) for field, code in source_numbers if psa_352x_key(code) == psa_probe),
+                                  source_numbers[0] if source_numbers else ("OE NO.1", query))
                 match = CatalogMatch(compact_text(row["BLD NO."]), psa_match.score, psa_match.reason, row,
                                      matched_codes=(query,))
-                cards.append(QuickCandidate(match, "oe", hit, "OE号"))
+                brand = field == "OE NO.2"
+                cards.append(QuickCandidate(match, "brand" if brand else "oe", hit, "品牌号" if brand else "OE号"))
             return cards
         if psa_probe[1]:
             return []
