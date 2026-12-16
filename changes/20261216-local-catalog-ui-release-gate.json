@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-16",
+  "version": "unreleased",
+  "title": "本机目录界面热更新可自动选用定向验收",
+  "entries": [
+    "仅明确隔离的目录显示资源走通用检查与目录回归；混合改动和其他模块保持全量。",
+    "保留候选比对、运行版本核对和健康失败回退。GitHub CI 与 NAS 的全量检查不变。"
+  ],
+  "impact": {"data": "none", "api": "compatible", "operations": "full-update-required"}
+}

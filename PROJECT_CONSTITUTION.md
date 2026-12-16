@@ -74,7 +74,7 @@ Domain 不得导入 Flask、SQLite、文件路径配置或模型供应商 SDK。
 
 - `GOV-001 MUST`：每次用户可见、数据、权限、接口、配置或运维变化提交一个 `changes/*.json` 片段。
 - `GOV-002 MUST`：架构、技术栈、外部数据流或兼容边界变化必须先写 ADR。
-- `GOV-003 MUST`：提交前在锁定环境运行 `uv run python scripts/verify.py`；CI 使用同一入口。
+- `GOV-003 MUST`：提交前和 CI 在锁定环境运行 `uv run python scripts/verify.py` 全量。仅本机热更新对明确隔离的目录显示改动可自动选择定向验收；判不准时用全量。
 - `GOV-004 MUST NOT`：必选检查未通过时不得合并或部署。
 - `GOV-005 MUST`：`main` 应受保护；日常开发通过短期分支和审查合并。
 - `GOV-006 MUST`：文档描述、自动检查和运行行为冲突时，先停止发布并修正唯一事实来源。

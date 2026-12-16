@@ -23,6 +23,16 @@ PYTEST_MODULES = (
 )
 
 
+CATALOG_UI_MODULES = (
+    "tests.test_web_product_catalog",
+    "tests.test_bilingual_catalog",
+    "tests.test_bilingual_catalog_outputs",
+    "tests.test_product_catalog_navigation_js",
+    "tests.test_product_option_picker_js",
+    "tests.test_catalog_price_permissions",
+)
+
+
 def run(command: list[str]) -> None:
     print("+", " ".join(command), flush=True)
     # Establish safe defaults before discovery imports any application module.
@@ -48,6 +58,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="运行 BLD 项目统一验收。")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--quick", action="store_true", help="运行合同、依赖、静态、协议检查和成本报价门禁。")
+    modes.add_argument("--catalog-ui", action="store_true", help="运行通用检查和产品目录定向验收（仅供本机发布入口选择）。")
     modes.add_argument("--costing", action="store_true", help="仅运行隔离的成本报价门禁。")
     parser.add_argument("--base-ref", help="传给项目合同检查器的 Git 基准引用。")
     args = parser.parse_args()
@@ -68,8 +79,12 @@ def main() -> int:
     run([sys.executable, "-m", "compileall", "-q", "app", "tools", "scripts", "app.py", "wsgi.py"])
     run([sys.executable, "scripts/route_snapshot.py", "--check"])
     run([sys.executable, "scripts/openapi_snapshot.py", "--check"])
-    run([*tests, "--costing"] if args.quick else tests)
-    if not args.quick:
+    if args.catalog_ui:
+        run([sys.executable, "-m", "unittest", *CATALOG_UI_MODULES])
+    elif args.quick:
+        run([*tests, "--costing"])
+    else:
+        run(tests)
         run([sys.executable, "-m", "pytest", "-q", *PYTEST_MODULES])
     print("verification: ok")
     return 0

@@ -122,13 +122,32 @@ case "$ACTION" in
     [[ "$deployed_env" == "$(local_env_digest)" ]] || die '本机 .env 与部署时不同，请使用完整更新。'
     head_before="$(git rev-parse HEAD)"
     uv run python tools/quick_release.py pack --source "$PROJECT_DIR" --output "$release_temp/source.tar"
-    uv run python scripts/verify.py
+    if ! compose_local exec -T bld-matcher python /app/tools/quick_runtime.py verification-snapshot > "$release_temp/deployed.json"; then
+      die '当前镜像不支持读取稳定的发布基线。先核对是否有正在运行的发布；如是旧镜像，需要按手册完整更新一次。'
+    fi
+    active="$(uv run python -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "$release_temp/deployed.json")"
+    if ! gate="$(uv run python tools/quick_release.py local-gate --archive "$release_temp/source.tar" --deployed-snapshot "$release_temp/deployed.json")"; then
+      gate=full
+    fi
+    case "$gate" in
+      catalog-ui)
+        printf '%s\n' '发布门槛：目录界面定向验收。'
+        uv run python scripts/verify.py --catalog-ui
+        ;;
+      rebuild)
+        die '候选包含镜像、发布入口或其他受保护改动，须完整更新。'
+        ;;
+      *)
+        printf '%s\n' '发布门槛：全项目回归。'
+        uv run python scripts/verify.py
+        ;;
+    esac
     uv run python tools/quick_release.py pack --source "$PROJECT_DIR" --output "$release_temp/after.tar"
     [[ "$(git rev-parse HEAD)" == "$head_before" ]] && cmp -s "$release_temp/source.tar" "$release_temp/after.tar" || \
       die '验证期间代码发生变化，请重新运行快速更新。'
     hash="$(shasum -a 256 < "$release_temp/source.tar")"
     revision="$head_before-${hash:0:12}"
-    compose_local exec -T bld-matcher python /app/tools/quick_runtime.py apply "$revision" < "$release_temp/source.tar"
+    compose_local exec -T bld-matcher python /app/tools/quick_runtime.py apply "$revision" --expected-current "$active" < "$release_temp/source.tar"
     ;;
   update)
     check_port

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import json
 import logging
 import os
 from pathlib import Path, PurePosixPath
@@ -138,12 +139,23 @@ def switch(version: str) -> None:
     check_workers(version)
 
 
-def apply(revision: str) -> None:
+def verification_snapshot() -> None:
+    version = selected()
+    if PENDING.exists():
+        raise RuntimeError("有发布尚未完成，请先核对 5055 状态。")
+    paths = {"active": root_for(version), "image": IMAGE}
+    manifests = {name: json.loads((root / ".quick-baseline.json").read_text()) for name, root in paths.items()}
+    print(json.dumps({"version": version, **manifests}))
+
+
+def apply(revision: str, *, expected_current: str | None = None) -> None:
     if not REVISION.fullmatch(revision):
         raise ValueError("需要完整 Git SHA 或带内容哈希的工作树版本")
     STORE.mkdir(parents=True, exist_ok=True)
     with (STORE / ".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if expected_current is not None and (PENDING.exists() or selected() != expected_current):
+            raise RuntimeError("验证期间运行版本发生变化，请重新执行快速更新。")
         if PENDING.exists():
             switch(PENDING.read_text().strip())
             PENDING.unlink()
@@ -202,13 +214,19 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     actions = parser.add_subparsers(dest="action", required=True)
     actions.add_parser("start")
-    actions.add_parser("apply").add_argument("revision")
+    actions.add_parser("verification-snapshot")
+    applying = actions.add_parser("apply")
+    applying.add_argument("revision")
+    applying.add_argument("--expected-current")
     options = parser.parse_args()
     if options.action == "start":
         start()
     else:
         try:
-            apply(options.revision)
+            if options.action == "verification-snapshot":
+                verification_snapshot()
+            else:
+                apply(options.revision, expected_current=options.expected_current)
         except BlockingIOError:
             sys.exit("已有快速更新正在执行，请等该次发布返回结果。")
         except (OSError, ValueError, RuntimeError, tarfile.TarError, subprocess.SubprocessError) as exc:

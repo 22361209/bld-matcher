@@ -46,7 +46,7 @@
 | `MONEY-002` | 部分自动 | [必测组](../../scripts/run_unittests.py)在专项、快速和全量验收中阻断缺组、跳过和失败 | 新增业务结算点同时核对 ADR、界面和验收数据 |
 | `GOV-001` | 自动 | 代码/配置/页面变化必须有 JSON change fragment | 发布汇总器 |
 | `GOV-002` | 部分自动 | 核心文件变化必须有 ADR | 扩大 ADR 触发器覆盖外部数据流 |
-| `GOV-003` | 自动 | 本机和 CI 共用 `scripts/verify.py`，阻断平台、合同、材料、询价 Excel 与运行边界类型漂移，并从隔离数据库精确比较 Flask 路由与 OpenAPI 提交快照 | 逐步把其余历史领域模块纳入 Pyright |
+| `GOV-003` | 自动 | 提交前和 CI 使用全量 `scripts/verify.py`；本机热更新根据已发布版本与候选内容只为白名单目录界面选择定向检查，阻断平台、合同、材料、询价 Excel 与运行边界类型漂移，并从隔离数据库精确比较 Flask 路由与 OpenAPI 提交快照 | 逐步把其余历史领域模块纳入 Pyright |
 | `GOV-004` | 自动 | GitHub Actions 失败阻断检查 | 在 GitHub 开启 required check |
 | `GOV-005` | 人工/待建 | 短期分支规则 | GitHub branch protection 管理设置 |
 | `GOV-006` | 部分自动 | 宪章、矩阵、变更片段和运行测试同一验收入口 | 文档示例可执行检查 |

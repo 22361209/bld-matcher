@@ -8,7 +8,7 @@ import tarfile
 import tempfile
 import unittest
 
-from tools.quick_release import ReleaseError, baseline, pack, prepare
+from tools.quick_release import ReleaseError, baseline, local_gate, pack, prepare
 
 
 class QuickReleaseTests(unittest.TestCase):
@@ -105,6 +105,59 @@ class QuickReleaseTests(unittest.TestCase):
         self.fragment()
         with self.assertRaisesRegex(ReleaseError, "需要完整更新.*tools/nas/rebuild-bld-matcher"):
             prepare(self.src, self.base, self.release, "1234567")
+
+    def classify(self, *, active=None):
+        archive = self.work / "candidate.tar"
+        with tarfile.open(archive, "w") as candidate:
+            for path in sorted(self.src.rglob("*")):
+                if path.is_file():
+                    candidate.add(path, arcname=path.relative_to(self.src))
+        image = json.loads(self.base.read_text())
+        snapshot = self.work / "deployed.json"
+        snapshot.write_text(json.dumps({"active": active if active is not None else image, "image": image}))
+        return local_gate(archive, snapshot)
+
+    def test_local_gate_accepts_only_isolated_catalog_display_assets(self):
+        self.write("static/pages/product_catalog_columns.css", "/* new */")
+        self.fragment(operations="quick-update")
+        self.assertEqual(self.classify(), "catalog-ui")
+
+        for path in ("templates/products.html", "templates/_products_results.html",
+                     "static/components/data_grid.js", "app/modules/costing/service.py",
+                     "app/modules/products/records_web.py"):
+            with self.subTest(path=path):
+                target = self.src / path
+                before = target.read_bytes() if target.exists() else None
+                self.write(path, "new")
+                self.assertEqual(self.classify(), "full")
+                if before is None:
+                    target.unlink()
+                else:
+                    target.write_bytes(before)
+
+    def test_local_gate_uses_active_snapshot_not_just_baked_image(self):
+        self.write("app/modules/costing/service.py", "another hot release")
+        self.fragment(operations="quick-update")
+        active_path = self.work / "active.json"
+        baseline(self.src, active_path)
+        active = json.loads(active_path.read_text())
+        self.write("static/pages/products.css", "/* next display release */")
+        self.write("changes/ui.json", json.dumps({
+            "impact": {"data": "none", "api": "compatible", "operations": "quick-update"},
+        }))
+        self.assertEqual(self.classify(active=active), "catalog-ui")
+        self.write("app/modules/costing/service.py", "old")
+        self.assertEqual(self.classify(active=active), "full")
+
+    def test_local_gate_rejects_schema_and_fails_closed_without_safe_fragment(self):
+        self.write("static/pages/products.css", "/* layout */")
+        self.assertEqual(self.classify(), "full")
+        self.fragment(data="migration", operations="quick-update")
+        self.assertEqual(self.classify(), "full")
+        self.fragment(operations="quick-update")
+        self.assertEqual(self.classify(active={}), "full")
+        self.write("app/migrations.py", "new migration")
+        self.assertEqual(self.classify(), "rebuild")
 
     def test_pack_excludes_ignored_secrets_deterministically_and_rejects_tracked_secrets(self):
         self.write(".gitignore", ".env\ndata/\n")

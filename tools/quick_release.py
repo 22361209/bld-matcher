@@ -218,6 +218,68 @@ def pack(source: Path, output: Path) -> None:
             archive.unlink()
 
 
+# These are catalog presentation assets only. Mixed write/export templates,
+# server Python, shared controls, and unknown files always run the full suite.
+CATALOG_UI_ASSETS = frozenset({
+    "static/pages/products.css",
+    "static/pages/product_catalog_columns.css",
+    "static/pages/product_catalog_columns.js",
+})
+
+
+def local_gate(archive: Path, deployed_snapshot: Path) -> str:
+    """Compare the exact packed candidate with the running and built manifests."""
+    snapshot = json.loads(deployed_snapshot.read_text(encoding="utf-8"))
+    if not isinstance(snapshot, dict):
+        return "full"
+    def manifest_files(manifest: object) -> dict[str, str] | None:
+        if not isinstance(manifest, dict) or manifest.get("format") != 1:
+            return None
+        files = manifest.get("files")
+        if not isinstance(files, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in files.items()):
+            return None
+        return files
+
+    installed = manifest_files(snapshot.get("active"))
+    built = manifest_files(snapshot.get("image"))
+    if installed is None or built is None:
+        return "full"
+
+    candidate: dict[str, str] = {}
+    fragments: dict[str, dict] = {}
+    with tarfile.open(archive, mode="r:") as source:
+        for member in source:
+            name = member.name
+            if not member.isfile() or name in candidate:
+                raise ReleaseError("候选包不是唯一普通文件的快照。")
+            reader = source.extractfile(member)
+            if reader is None:
+                raise ReleaseError("候选包缺少文件内容。")
+            with reader:
+                digest = hashlib.sha256()
+                while block := reader.read(1024 * 1024):
+                    digest.update(block)
+                candidate[name] = digest.hexdigest()
+                if name.startswith("changes/") and candidate[name] != installed.get(name):
+                    reader.seek(0)
+                    payload = json.load(reader)
+                    fragments[name] = payload if isinstance(payload, dict) else {}
+
+    def changed_files(prior: dict[str, str]) -> set[str]:
+        return {name for name in prior.keys() | candidate.keys() if prior.get(name) != candidate.get(name)}
+
+    if any(category(PurePosixPath(name)) != "hot" for name in changed_files(built)):
+        return "rebuild"
+
+    changed = changed_files(installed)
+    if not (changed & CATALOG_UI_ASSETS) or not fragments or changed - (CATALOG_UI_ASSETS | fragments.keys()):
+        return "full"
+    if any(fragment.get("impact") != {"data": "none", "api": "compatible", "operations": "quick-update"}
+           for fragment in fragments.values()):
+        return "full"
+    return "catalog-ui"
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -229,9 +291,14 @@ def main() -> None:
             action.add_argument("--baseline", required=True, type=Path)
             action.add_argument("--previous", type=Path)
             action.add_argument("--revision", required=True)
+    gate = sub.add_parser("local-gate")
+    gate.add_argument("--archive", required=True, type=Path)
+    gate.add_argument("--deployed-snapshot", required=True, type=Path)
     args = parser.parse_args()
     try:
-        if args.command == "prepare":
+        if args.command == "local-gate":
+            print(local_gate(args.archive, args.deployed_snapshot))
+        elif args.command == "prepare":
             prepare(args.source, args.baseline, args.output, args.revision, args.previous)
         elif args.command == "pack":
             pack(args.source, args.output)

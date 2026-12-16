@@ -47,11 +47,13 @@ Hidden shell sessions are fine for non-interactive checks such as `git status`, 
 
 ## Long Operations
 
-Before starting any operation expected to take more than 5 minutes, ask the user first. Briefly say:
-
-- what will be done
-- why it may take more than 5 minutes
-- whether the project remains usable during the operation
+For a time-consuming operation already within the user's authorized scope, report the
+estimated Codex run time (a range is fine) before starting, and say whether the
+service remains usable. Then start without waiting for another confirmation just
+because of duration. If the estimate changes materially, update the user. Honor
+a stop or pause request as soon as safely possible. Authorization requirements
+for scope, destructive actions, production targets, and external publication
+do not change.
 
 ## 更新入口（所有 AI 客户端）
 
@@ -136,7 +138,7 @@ missing or insufficient.
 - Architecture, framework, database, queue, external AI provider, or breaking API changes require an ADR under `docs/adr/`.
 - Existing exceptions are frozen in `policy/legacy_allowlist.json`. Do not add new entries merely to make a check pass.
 - Use exact fractions for every calculation affecting money. Round only at the final business settlement defined in [ADR 0066](docs/adr/0066-exact-money.md). Cover new formulas in the mandatory pricing tests.
-- Before commit or deployment, run `uv run python scripts/verify.py`. Required checks must pass.
+- Before commit, run `uv run python scripts/verify.py`. Deploy through the documented entry point; local quick updates can use the automatic catalog UI gate when eligible. Required checks must pass.
 
 Full rules live in `PROJECT_CONSTITUTION.md`. The machine-enforced subset lives in `scripts/check_project_contract.py`.
 
