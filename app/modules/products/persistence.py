@@ -14,6 +14,7 @@ from app.platform.audit_store import log_event
 from app.platform.record_revision import revision_time
 from app.product_media import PRODUCT_IMAGE_DATA_PREFIX, image_slot_field, product_image_storage_name
 
+from .packaging import PACKAGING_FIELDS, PACKAGING_LABELS, packaging_values
 from .brand_normalization import canonicalize_brands
 from .catalog_language import CATALOG_IMPORT_HEADERS, catalog_values
 from .domain import ProductFilters, validated_price_value
@@ -66,6 +67,7 @@ def _field_changes(before: sqlite3.Row | None, after: dict[str, object]) -> list
         "product_status": "产品状态",
         "image_path": "产品图片",
         "active": "状态",
+        **PACKAGING_LABELS,
     }
     if before is None:
         return ["新增产品"]
@@ -109,6 +111,10 @@ def upsert_product(
         "updated_at": timestamp,
     }
     values.update(catalog_values(data, dict(before) if before else {}))
+    inserted_packaging = ", ".join(PACKAGING_FIELDS)
+    packaging_params = ", ".join(f":{field}" for field in PACKAGING_FIELDS)
+    packaging_assignments = ", ".join(f"{field}=excluded.{field}" for field in PACKAGING_FIELDS)
+    values.update(packaging_values(data, dict(before) if before else {}))
     price_assignment = (
         "price_cny=COALESCE(excluded.price_cny, products.price_cny)"
         if preserve_blank_price
@@ -119,15 +125,15 @@ def upsert_product(
         INSERT INTO products
           (bld_no, series, item, oe_no_1, oe_no_2, models, price_cny, product_status,
            image_path, active, source, created_at, updated_at,
-           item_zh, models_zh, catalog_visible_en, catalog_visible_zh)
+           item_zh, models_zh, catalog_visible_en, catalog_visible_zh, {inserted_packaging})
         VALUES
           (:bld_no, :series, :item, :oe_no_1, :oe_no_2, :models, :price_cny,
            :product_status, :image_path, :active, :source, :created_at, :updated_at,
-           :item_zh, :models_zh, :catalog_visible_en, :catalog_visible_zh)
+           :item_zh, :models_zh, :catalog_visible_en, :catalog_visible_zh, {packaging_params})
         ON CONFLICT(bld_no) DO UPDATE SET
           series=excluded.series, item=excluded.item, oe_no_1=excluded.oe_no_1,
           oe_no_2=excluded.oe_no_2, models=excluded.models, {price_assignment},
-          product_status=excluded.product_status,
+          product_status=excluded.product_status, {packaging_assignments},
           item_zh=excluded.item_zh, models_zh=excluded.models_zh,
           catalog_visible_en=excluded.catalog_visible_en, catalog_visible_zh=excluded.catalog_visible_zh,
           image_path=CASE WHEN excluded.image_path != '' THEN excluded.image_path ELSE products.image_path END,

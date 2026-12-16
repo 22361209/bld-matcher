@@ -13,6 +13,7 @@ from app.modules.materials.domain import material_grade_for_code
 from app.modules.materials.weights import validated_net_weight
 from app.modules.products.brand_normalization import canonicalize_brands
 from app.modules.products.catalog_language import catalog_values
+from app.modules.products.packaging import packaging_values
 from app.modules.products.option_transfer import export_option_rows
 from app.platform.sync_identity import material_match_key, quote_match_key
 from app.product_media import product_image_deletion_paths
@@ -294,7 +295,9 @@ def incoming_status(
         if blocked_customers and customer_name_key(incoming["name"]) in blocked_customers:
             return "conflict", local_row, False
     if key == "products":
-        incoming.update(catalog_values(incoming, dict(local_row) if local_row else {}))
+        prior_product = dict(local_row) if local_row else {}
+        incoming.update(catalog_values(incoming, prior_product))
+        incoming.update(packaging_values(incoming, prior_product))
     if local_row is None and deleted_at:
         # Relaying a package records the receiving machine's import time.
         # A later timestamp cannot prove the source recreated the record.

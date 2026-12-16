@@ -1,4 +1,5 @@
 {% import '_catalog_visibility.html' as catalog_visibility %}
+{% import "_product_packaging.html" as packaging %}
 <div class="product-mobile-cards" data-products-mobile-cards>
   {% for product in products %}
     {% set primary_oe = product.oe_no_1.splitlines()[0] if product.oe_no_1 else "" %}
@@ -56,6 +57,9 @@
           <div><dt>车型</dt><dd>{{ product.display_models or "未填写" }}</dd></div>
           <div><dt>产品状态</dt><dd>{{ product.display_status }}</dd></div>
           <div><dt>启停状态</dt><dd>{{ "启用" if product.active else "已停用" }}</dd></div>
+          {% for name, label, example in packaging.fields %}
+            <div><dt>{{ label }}</dt><dd>{{ product[name]|default("—", true) }}</dd></div>
+          {% endfor %}
           <div><dt>产品图片</dt><dd>{{ product_image_urls(product)|length }} 张</dd></div>
           <div><dt>PDF 图纸</dt><dd>{% if can("view_product_drawings") and product.drawing_available %}<a href="{{ url_for('product_drawing', product_id=product.id) }}" target="_blank" rel="noopener">查看图纸</a>{% elif can("view_product_drawings") %}暂无图纸{% else %}无图纸查看权限{% endif %}</dd></div>
           {% if can("view_catalog_prices") %}<div><dt>含税单价</dt><dd>{% if product.price_cny is not none %}¥{{ product.price_cny|catalog_price }}{% else %}—{% endif %}</dd></div>{% endif %}

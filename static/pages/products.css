@@ -582,3 +582,14 @@
     grid-template-columns: 1fr;
   }
 }
+
+.products-command .product-columns-control .toolbar-popover-form {
+  left: 0;
+  right: auto;
+  width: min(340px, calc(100vw - 32px));
+  grid-template-columns: 1fr;
+}
+.product-column-options { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; }
+.app-surface .product-column-options > label { display: flex; align-items: center; gap: 6px; }
+.products-list-section .data-table [data-col][hidden] { display: none; }
+.product-packing-cell { overflow-wrap: anywhere; }

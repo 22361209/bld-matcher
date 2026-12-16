@@ -1508,6 +1508,17 @@ def _bilingual_product_options(conn: sqlite3.Connection) -> None:
     install_bilingual_options(conn)
 
 
+def _add_product_packaging(conn: sqlite3.Connection) -> None:
+    from .modules.products.packaging import PACKAGING_FIELDS
+
+    current_columns = {str(row[1]) for row in conn.execute("PRAGMA table_info(products)")}
+    if not current_columns:
+        return  # Isolated costing databases do not have a product catalog.
+    for field in PACKAGING_FIELDS:
+        if field not in current_columns:
+            conn.execute(f"ALTER TABLE products ADD COLUMN {field} TEXT NOT NULL DEFAULT ''")
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     ("001_audit_log_actor", _add_audit_actor),
     ("002_product_price_and_image", _add_product_price_and_image),
@@ -1576,6 +1587,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     ("065_costing_structured_ledger", _new_cost_ledger),
     ("066_costing_detail_cost", _cost_from_details),
     ("067_bilingual_product_options", _bilingual_product_options),
+    ("068_product_packaging", _add_product_packaging),
 )
 
 

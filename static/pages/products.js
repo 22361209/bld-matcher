@@ -13,6 +13,7 @@ import {
   loadProductOptions,
   setProductOptionPickerValue,
 } from "./product_option_picker.js?v=20261216-1";
+import { productColumnKeys, setupProductColumnVisibility } from "./product_catalog_columns.js?v=20261216-1";
 import { setupDataGridControls } from "../components/data_grid_controls.js?v=20260729-2";
 
 if (document.body.dataset.page === "products.list") {
@@ -26,6 +27,7 @@ if (document.body.dataset.page === "products.list") {
   const exportForm = document.querySelector(".toolbar-export-form");
   const brandPreviewLink = document.querySelector("[data-products-brand-preview-link]");
   const requestGate = createProductCatalogRequestGate();
+  const attachColumnVisibility = setupProductColumnVisibility(document.querySelector("[data-product-columns-control]"));
   const shellBrandPreviewActive = resultsHost?.dataset.productsBrandPreviewActive === "1";
   const shellBrandPreviewAvailable = shellBrandPreviewActive || brandPreviewLink !== null;
   let requestController = null;
@@ -95,9 +97,11 @@ if (document.body.dataset.page === "products.list") {
     const table = resultsHost?.querySelector("#products-table");
     cleanupProductTable = setupDataGridControls(table, {
       navigate,
+      columns: productColumnKeys(table),
       resetFilterParams: ["brand", "item", "product_status"],
     });
     notifyDataGrids("setup");
+    attachColumnVisibility(table);
   };
 
   const loadProducts = async (targetHref, { history = "push", scroll = "preserve" } = {}) => {
@@ -314,7 +318,7 @@ if (document.body.dataset.page === "products.list") {
     revision.value = source.copy_revision;
     if (productModalTitle instanceof HTMLElement) productModalTitle.textContent = `复制产品资料 · ${source.bld_no}`;
     if (productModalNote instanceof HTMLElement) {
-      productModalNote.textContent = "请填写新的 BLD NO.。保存后会复制有权限的资料，所选文件会覆盖对应的复制文件。";
+      productModalNote.textContent = "请填写新的 BLD NO.。包装资料不自动复制；所选文件会覆盖对应的复制文件。";
     }
     openProductModal();
   };

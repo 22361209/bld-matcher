@@ -8,6 +8,7 @@ from app.database import connect
 from app.modules.costing.business_sync import current_stamping_source_ids, preview_costing
 
 from app.modules.products.catalog_language import CATALOG_FIELDS
+from app.modules.products.packaging import PACKAGING_FIELDS
 from app.platform.record_revision import EditConflict
 from app.product_media import check_discovered_image_ownership
 
@@ -108,7 +109,7 @@ def _preview_package(
             revision = revision_column(key)
             syncable_rows, ignored_inactive = syncable_incoming_rows(key, incoming_rows, include_inactive=date_changes is not None)
             record_columns = columns(connection, table)
-            optional_columns = {"products": CATALOG_FIELDS, "materials": ("net_weight", "material_grade"),
+            optional_columns = {"products": (*CATALOG_FIELDS, *PACKAGING_FIELDS), "materials": ("net_weight", "material_grade"),
                                 "customers": ("code", "status") if manifest["version"] == 1 else (),
                                 "tubes": TUBE_WEIGHT_FIELDS}.get(key, ())
             if any(

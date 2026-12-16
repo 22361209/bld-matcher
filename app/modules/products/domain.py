@@ -72,6 +72,12 @@ class ProductRecord:
     models_zh: str = ""
     catalog_visible_en: bool = True
     catalog_visible_zh: bool = True
+    product_net_weight: str = ""
+    carton_gross_weight: str = ""
+    carton_quantity: str = ""
+    carton_dimensions: str = ""
+    inner_bag_dimensions: str = ""
+    piece_volume: str = ""
     # Search projections only. Never use display labels for edits or revision checks.
     display_series: str | None = None
     display_item: str | None = None
@@ -91,6 +97,12 @@ class ProductRecord:
             "models_zh": self.models_zh,
             "catalog_visible_en": self.catalog_visible_en,
             "catalog_visible_zh": self.catalog_visible_zh,
+            "product_net_weight": self.product_net_weight,
+            "carton_gross_weight": self.carton_gross_weight,
+            "carton_quantity": self.carton_quantity,
+            "carton_dimensions": self.carton_dimensions,
+            "inner_bag_dimensions": self.inner_bag_dimensions,
+            "piece_volume": self.piece_volume,
             "price_cny": self.price_cny,
             "product_status": self.product_status,
             "image_path": self.image_path,

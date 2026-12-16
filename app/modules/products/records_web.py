@@ -16,6 +16,7 @@ from app.modules.products.brand_normalization import (
     BrandNormalizationPreviewChangedError,
 )
 from app.modules.products.factory import get_product_service
+from app.modules.products.packaging import PACKAGING_FIELDS
 from app.modules.products.presentation import product_web_payload
 from app.modules.products.service import ProductNotFoundError
 from app.product_media import validate_product_image_file
@@ -161,7 +162,7 @@ def register(app) -> None:
             }
             data["active"] = request.form.get("active", "0")
             data["_require_registered_options"] = not can("manage_product_options")
-            for field in ("item_zh", "models_zh", "catalog_visible_en", "catalog_visible_zh", "option_revision"):
+            for field in ("item_zh", "models_zh", "catalog_visible_en", "catalog_visible_zh", "option_revision", *PACKAGING_FIELDS):
                 if field in request.form:
                     data[field] = request.form.getlist(field)[-1]
             copy_source_product_id = request.form.get("copy_source_product_id", "").strip()
@@ -191,7 +192,7 @@ def register(app) -> None:
         except EditConflict as exc:
             if wants_json_response():
                 raise
-            fields = ("bld_no", "series", "item", "item_zh", "oe_no_1", "oe_no_2", "models", "models_zh", "product_status")
+            fields = ("bld_no", "series", "item", "item_zh", "oe_no_1", "oe_no_2", "models", "models_zh", "product_status", *PACKAGING_FIELDS)
             draft: dict[str, object] = {field: request.form.get(field, "") for field in fields}
             if can("edit_catalog_prices"):
                 draft["price_cny"] = request.form.get("price_cny", "")

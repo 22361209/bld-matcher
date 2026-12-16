@@ -51,7 +51,7 @@ class CostingMigrationTest(unittest.TestCase):
 
     @staticmethod
     def prior_contents(connection):
-        original_columns = {"products": "*", "users": "id, username, password_hash, role",
+        original_columns = {"products": "id, code, price", "users": "id, username, password_hash, role",
                             "role_permissions": "*", "audit_logs": "*"}
         return {table: [tuple(row) for row in connection.execute(f"SELECT {columns} FROM {table}")]
                 for table, columns in original_columns.items()}

@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% set active_page = "products" %}
 {% import "_product_option_fields.html" as product_option_fields %}
+{% import "_product_packaging.html" as packaging %}
 {% set product_column_filters = column_filters if column_filters is defined else {} %}
 {% set selected_brand_filters = product_column_filters.get("brand", []) %}
 {% set selected_item_filters = product_column_filters.get("item", []) %}
@@ -43,6 +44,13 @@
         </form>
         <div class="secondary-actions command-actions">
           <button class="linear-button subtle" type="button" data-reset-list-for="products">重置列表</button>
+          <details class="toolbar-popover product-columns-control" data-product-columns-control hidden>
+            <summary>显示列</summary>
+            <div class="toolbar-popover-form">
+              <div class="product-column-options" data-product-column-options role="group" aria-label="选择目录显示列"></div>
+              <button class="linear-button subtle" type="button" data-product-columns-reset>显示全部</button>
+            </div>
+          </details>
           <span class="data-grid-controls-visually-hidden" aria-live="polite" data-column-order-status></span>
           <span class="submit-wait-message" aria-live="polite" data-products-inline-status></span>
           {% if can("manage_product_options") %}
@@ -168,6 +176,7 @@
             </label>
             {% endif %}
             {{ product_option_fields.status_picker(none) }}
+            {{ packaging.form_fields(none) }}
             {% include "_product_media_fields.html" %}
             <label class="check">
               <input type="checkbox" name="active" value="1" checked>

@@ -9,6 +9,7 @@ from app.database import connect
 from app.platform.audit_store import log_event
 
 from .brand_normalization import canonicalize_brands
+from .packaging import PACKAGING_FIELDS, packaging_values
 from .option_values import register_product_option_values
 from .sync_domain import ProductDiff, ProductSyncResult
 
@@ -105,11 +106,11 @@ class SQLiteProductSyncRepository:
             attached = True
             local_columns = _product_columns(connection, "main")
             incoming_columns = _product_columns(connection, "incoming")
-            if set(local_columns) != set(incoming_columns):
+            if set(local_columns) - set(PACKAGING_FIELDS) != set(incoming_columns) - set(PACKAGING_FIELDS):
                 raise ValueError("数据包 products 表结构与当前系统不一致，请先升级程序后再导入。")
-            column_sql = ", ".join(local_columns)
+            column_sql = ", ".join(incoming_columns)
             incoming_rows = [
-                _normalized_product_row(row, local_columns)
+                _normalized_product_row(row, incoming_columns)
                 for row in connection.execute(
                     f"SELECT {column_sql} FROM incoming.products ORDER BY bld_no COLLATE BLD_NATURAL"
                 ).fetchall()
@@ -121,6 +122,7 @@ class SQLiteProductSyncRepository:
             new_count = updated_count = conflict_count = unchanged_count = 0
             for row in incoming_rows:
                 local_row = local_by_bld.get(str(row["bld_no"]))
+                row.update(packaging_values(row, dict(local_row) if local_row else {}))
                 if local_row is None:
                     new_count += 1
                     status = "new"
@@ -194,7 +196,7 @@ class SQLiteProductSyncRepository:
             attached = True
             columns = _product_columns(connection, "main")
             incoming_columns = _product_columns(connection, "incoming")
-            if set(columns) != set(incoming_columns):
+            if set(columns) - set(PACKAGING_FIELDS) != set(incoming_columns) - set(PACKAGING_FIELDS):
                 raise ValueError("数据包 products 表结构与当前系统不一致，请先升级程序后再导入。")
             insert_columns = [column for column in columns if column != "id"]
             column_sql = ", ".join(insert_columns)
@@ -204,9 +206,9 @@ class SQLiteProductSyncRepository:
             )
             new_count = updated_count = conflict_count = unchanged_count = deactivated_count = 0
             rows = [
-                _normalized_product_row(row, columns)
+                _normalized_product_row(row, incoming_columns)
                 for row in connection.execute(
-                    f"SELECT {', '.join(columns)} FROM incoming.products ORDER BY bld_no COLLATE BLD_NATURAL"
+                    f"SELECT {', '.join(incoming_columns)} FROM incoming.products ORDER BY bld_no COLLATE BLD_NATURAL"
                 ).fetchall()
             ]
             try:
@@ -215,6 +217,7 @@ class SQLiteProductSyncRepository:
                         "SELECT * FROM main.products WHERE bld_no = ?",
                         (row["bld_no"],),
                     ).fetchone()
+                    row.update(packaging_values(row, dict(local_row) if local_row else {}))
                     if local_row is None:
                         new_count += 1
                     elif _row_changed(local_row, row, columns) and _incoming_is_older(local_row, row):

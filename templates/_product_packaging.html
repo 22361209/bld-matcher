@@ -1,0 +1,17 @@
+{% set fields = [
+  ("product_net_weight", "产品净重（kg/件）", "3.20"),
+  ("carton_gross_weight", "每箱毛重（kg/箱）", "14.00"),
+  ("carton_quantity", "装箱数量（件/箱）", "4"),
+  ("carton_dimensions", "外箱尺寸（cm）", "60 × 40 × 30"),
+  ("inner_bag_dimensions", "内袋尺寸（cm）", "35 × 50"),
+  ("piece_volume", "单件体积（m³/件）", "0.018"),
+] %}
+
+{% macro form_fields(product) %}
+  <p class="full note">重量与包装 · 均为手填，可留空</p>
+  {% for name, label, example in fields %}
+    <label>{{ label }}
+      <input name="{{ name }}" maxlength="120" value="{{ product[name]|default('', true) if product else '' }}" placeholder="例如 {{ example }}">
+    </label>
+  {% endfor %}
+{% endmacro %}

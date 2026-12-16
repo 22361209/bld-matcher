@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% set active_page = "products" %}
 {% import "_product_option_fields.html" as product_option_fields %}
+{% import "_product_packaging.html" as packaging %}
 {% block page_title %}{{ "编辑产品" if product else "新增产品" }}{% endblock %}
 {% block page_id %}products.edit{% endblock %}
 {% block page_type %}edit{% endblock %}
@@ -59,6 +60,7 @@
           </label>
           {% endif %}
           {{ product_option_fields.status_picker(product) }}
+          {{ packaging.form_fields(product) }}
           {% if product and not edit_conflict %}{% include "_product_media_fields.html" %}{% endif %}
           <label class="check">
             <input type="checkbox" name="active" value="1" {% if not product or product.active %}checked{% endif %}>

@@ -1,3 +1,4 @@
+{% import "_product_packaging.html" as packaging %}
 {% set product_filter_options = filter_options if filter_options is defined else {} %}
 {% set product_column_filters = column_filters if column_filters is defined else {} %}
 {% set selected_brand_filters = product_column_filters.get("brand", []) %}
@@ -96,6 +97,9 @@
           {% if can("view_catalog_prices") %}<col data-col="price" class="col-width-72">{% endif %}
           <col data-col="product-status" class="col-width-104">
           <col data-col="catalog-visibility" class="col-width-136">
+          {% for name, label, example in packaging.fields %}
+            <col data-col="{{ name }}" class="col-width-136" data-default-width="136">
+          {% endfor %}
           <col data-col="actions" class="col-width-56">
         </colgroup>
         <thead>
@@ -110,6 +114,9 @@
             {% if can("view_catalog_prices") %}<th data-col="price">{{ product_column_heading("price", "含税单价") }}</th>{% endif %}
             <th data-col="product-status">{{ product_column_heading("product-status", "产品状态", "product_status", product_filter_options.get("product_status", []), selected_product_status_filters) }}</th>
             <th data-col="catalog-visibility">{{ product_column_heading("catalog-visibility", "目录可见") }}</th>
+            {% for name, label, example in packaging.fields %}
+              <th data-col="{{ name }}">{{ product_column_heading(name, label) }}</th>
+            {% endfor %}
             <th class="sticky-actions" data-col="actions"><span class="data-grid-static-column-label">操作</span></th>
           </tr>
         </thead>
