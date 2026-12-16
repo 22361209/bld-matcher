@@ -245,11 +245,11 @@ class SyncMergeIntegrityTest(TestCase):
         with connect(self.target) as db:
             db.execute("""INSERT INTO aliases(source_code,bld_no,active,created_at,updated_at)
                           VALUES ('Y','K1234',1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)""")
-        with self.assertRaisesRegex(ValueError, "重新上传预览"):
-            self.apply(package, preview, **options)
-        preview = self.receiver.preview(package, permitted_deletions=set(selected))
-        self.assertEqual([r["impact_count"] for r in preview["deletions"]], [1, 1])
+        current = self.receiver.preview(package, permitted_deletions=set(selected))
+        self.assertEqual(preview["token"], current["token"])
+        self.assertEqual([r["impact_count"] for r in current["deletions"]], [0, 1])
         self.apply(package, preview, **options)
         with connect(self.target) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM quote_record_drawings").fetchone()[0], 0)
-            self.assertEqual(tuple(db.execute("SELECT bld_no FROM aliases WHERE active=1").fetchone()), ("OTHER",))
+            self.assertEqual([row[0] for row in db.execute("SELECT bld_no FROM aliases WHERE active=1 ORDER BY bld_no")],
+                             ["K1234", "OTHER"])

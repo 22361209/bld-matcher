@@ -64,7 +64,7 @@ def register(app) -> None:
                 "item": record.item,
                 "series": record.series,
             }
-            if request.args.get("mapping") == "1" and can("manage_aliases"):
+            if request.args.get("add_code") == "1" and can("manage_aliases"):
                 row["revision"] = record_revision(record.web_payload())
             if include_details:
                 row.update(
@@ -83,7 +83,7 @@ def register(app) -> None:
                         for field in PRODUCT_IMAGE_SLOT_FIELDS
                     }
                 )
-                row["image_gallery"] = product_image_urls(image_payload)
+                row["image_gallery"] = product_image_urls(image_payload, allow_thumb_only=True)
             rows.append(row)
         response = jsonify(rows)
         response.headers["Cache-Control"] = "no-store"

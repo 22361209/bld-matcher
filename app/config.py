@@ -60,7 +60,6 @@ PRODUCT_IMAGE_MIGRATION_MARKER = DATA_DIR / ".product-image-migration-running"
 MATERIAL_DRAWING_DIR = DATA_DIR / "material_drawings"
 
 CATALOG_PATH = DATA_DIR / "catalog.xlsx"
-MANUAL_MAP_PATH = DATA_DIR / "manual_map.json"
 DB_PATH = DATA_DIR / "products.sqlite3"
 MATERIAL_DATA_PATH = DATA_DIR / "stamping_materials.xlsx"
 MATERIAL_TEMPLATE_PATH = DATA_DIR / "production_plan_template.xlsx"

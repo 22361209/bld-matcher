@@ -14,8 +14,8 @@
   "legacy_exception_exposure_counts": {},
   "legacy_daemon_thread_counts": {},
   "legacy_file_line_counts": {
-    "app/routes/inquiry.py": 11,
-    "app/routes/products.py": 11,
+    "app/routes/inquiry.py": 10,
+    "app/routes/products.py": 8,
     "static/app.js": 203,
     "static/styles.css": 1224
   },

@@ -1035,7 +1035,6 @@ class TestWebProductCatalog(WebAppTestBase):
         self.assertIn("/login", anonymous.headers["Location"])
 
     def test_product_edit_can_delete_product(self):
-        from app.modules.inquiry.persistence import save_alias
         from app.modules.products.persistence import upsert_product
 
         with self.web.connect(self.web.DB_PATH) as conn:
@@ -1051,7 +1050,9 @@ class TestWebProductCatalog(WebAppTestBase):
                 },
                 actor="tester",
             )
-            save_alias(conn, "DELETE-ALIAS-001", "K-DELETE-001", actor="tester")
+            conn.execute("""INSERT INTO aliases(source_code,bld_no,active,created_at,updated_at)
+                            VALUES ('DELETEALIAS001','K-DELETE-001',1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)""")
+            conn.commit()
             product = conn.execute("SELECT * FROM products WHERE bld_no = ?", ("K-DELETE-001",)).fetchone()
 
         self.login()
@@ -1075,6 +1076,6 @@ class TestWebProductCatalog(WebAppTestBase):
             ).fetchone()
 
         self.assertIsNone(deleted)
-        self.assertEqual(alias["active"], 0)
+        self.assertEqual(alias["active"], 1)
         self.assertIsNotNone(log)
         self.assertIn("DELETE TARGET", log["detail"])

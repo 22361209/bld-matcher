@@ -152,7 +152,7 @@ def generate_xls_with_bld(
                 summary["matched"] += 1
                 row_summary = annotate_row_summary_with_match_columns(
                     summary_row(row_index + 1, inquiry_oe, inquiry_name, match, customer_product_code,
-                                variant_option_rows=catalog.variant_options_for(match.bld_no)),
+                                variant_option_rows=catalog.inquiry_options_for(match, inquiry_oe)),
                     match_values,
                     match,
                 )

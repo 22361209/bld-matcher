@@ -37,7 +37,7 @@ class ProductMediaSnapshotTest(WebAppTestBase):
         from app.modules.products.service import ProductService
 
         target = BusinessSyncRepository(self.root / "price.sqlite3")
-        other = ProductService(lambda: SQLiteProductUnitOfWork(target.database_path), lambda: None, lambda: {})
+        other = ProductService(lambda: SQLiteProductUnitOfWork(target.database_path), lambda: None)
         first = self.source.export(output_path=self.root / "first.tar.gz", actor="test", selected=("products",))
         self.apply(target, first, target.preview(first))
         before = other.find_by_bld("K123")

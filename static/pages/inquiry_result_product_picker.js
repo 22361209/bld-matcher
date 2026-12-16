@@ -1,4 +1,4 @@
-import { renderInquiryProductImage } from "./inquiry_result_images.js?v=20260808-1";
+import { renderInquiryProductImage } from "./inquiry_result_images.js?v=20261216-1";
 import { applyInquiryRowProduct, resetInquirySelection } from "./inquiry_result_options.js?v=20261214-1";
 import {
   createInquiryRequestGate,

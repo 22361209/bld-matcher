@@ -45,7 +45,7 @@ class CommercialImportTest(unittest.TestCase):
         connect(self.db).close()
 
     def test_catalog_price_separators_are_checked_before_import(self):
-        service = ProductService(lambda: SQLiteProductUnitOfWork(self.db), lambda: None, lambda: {},
+        service = ProductService(lambda: SQLiteProductUnitOfWork(self.db), lambda: None,
                                  CatalogImportStorage(self.root / "catalog.xlsx", self.root / "images", self.root / "thumbs"))
         service.save_option_value("brand", "TOYOTA", actor="test")
         service.save_option_value("item", "BALL JOINT", actor="test")

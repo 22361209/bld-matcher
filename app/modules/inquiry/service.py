@@ -327,7 +327,7 @@ class InquiryService:
         match = catalog.match("", query)
         return summary_row(
             row_number, query, "", match,
-            variant_option_rows=catalog.variant_options_for(match.bld_no) if match else None,
+            variant_option_rows=catalog.inquiry_options_for(match, query) if match else None,
         )
 
     def analyze_workbook(
@@ -406,38 +406,6 @@ class InquiryService:
             )
             unit_of_work.commit()
         return package
-
-    def save_alias(
-        self,
-        source_code: str,
-        bld_no: str,
-        note: str,
-        sync_target: str,
-        *,
-        actor: str,
-        product_revision: str | None = None,
-    ) -> bool:
-        with self.unit_of_work_factory() as unit_of_work:
-            transaction = unit_of_work.repository.begin_mapping()
-            self.catalog_port.require_mapping_target(transaction, bld_no, product_revision)
-            unit_of_work.repository.save_alias(source_code, bld_no, note, actor=actor)
-            appended = False
-            if sync_target in {"oe", "brand_code"}:
-                appended = unit_of_work.repository.append_product_code(
-                    bld_no,
-                    source_code,
-                    sync_target,
-                    actor=actor,
-                )
-            unit_of_work.commit()
-        self.catalog_port.invalidate_catalog()
-        return appended
-
-    def delete_alias(self, source_code: str, *, actor: str) -> None:
-        with self.unit_of_work_factory() as unit_of_work:
-            unit_of_work.repository.delete_alias(source_code, actor=actor)
-            unit_of_work.commit()
-        self.catalog_port.invalidate_catalog()
 
     def _audit(
         self,

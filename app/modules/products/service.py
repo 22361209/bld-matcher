@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from threading import Lock
 from uuid import uuid4
 
-from app.matcher import ProductCatalog, compact_text
+from app.matcher import ProductCatalog, compact_text, split_codes
 from app.platform.record_revision import EditConflict, record_revision
 
 from .catalog_import import (
@@ -40,7 +40,7 @@ from .domain import (
 )
 from .inquiry_prices import preview_prices, save_prices
 from .option_values import normalized_option_values
-from .ports import CatalogBootstrapPort, LegacyAliasPort, ProductRepository, ProductUnitOfWorkFactory
+from .ports import CatalogBootstrapPort, ProductRepository, ProductUnitOfWorkFactory
 
 
 PRODUCT_OPTION_KIND_LABELS = {
@@ -82,12 +82,10 @@ class ProductService:
         self,
         unit_of_work_factory: ProductUnitOfWorkFactory,
         bootstrap_port: CatalogBootstrapPort,
-        legacy_alias_port: LegacyAliasPort,
         catalog_import_storage: CatalogImportStorage | None = None,
     ) -> None:
         self.unit_of_work_factory = unit_of_work_factory
         self.bootstrap_port = bootstrap_port
-        self.legacy_alias_port = legacy_alias_port
         self.catalog_import_storage = catalog_import_storage
         self._catalog_lock = Lock()
         self._catalog_version: tuple[object, ...] | None = None
@@ -144,32 +142,45 @@ class ProductService:
         with self.unit_of_work_factory() as unit_of_work:
             return unit_of_work.repository.stats()
 
-    def require_mapping_target(self, transaction: object, bld_no: str, revision: str | None) -> None:
-        product = self.unit_of_work_factory().join(transaction).get_by_bld(bld_no)
-        if (not product or not product.active or product.bld_no != compact_text(bld_no)
-                or (revision is not None and record_revision(product.web_payload()) != revision)):
-            raise EditConflict("所选产品已变更、停用或页面已过期，请重新选择产品后核对。")
-
-    def _load_catalog(self) -> ProductCatalog | None:
-        legacy_aliases = self.legacy_alias_port()
+    def append_catalog_code(self, bld_no: str, code: str, kind: str, revision: str, *, actor: str) -> bool:
+        bld_no = compact_text(bld_no)
+        value = code.strip()
+        # This action appends exactly one number. Reject list separators rather
+        # than allowing one click to register several unintended numbers.
+        if not bld_no or split_codes(value) != [value] or not value:
+            raise ValueError("请选择产品，并输入一个有效的客户号码。")
+        if kind not in {"oe", "brand_code"}:
+            raise ValueError("请选择加入 OE 号或品牌号。")
         with self.unit_of_work_factory() as unit_of_work:
             repository = unit_of_work.repository
-            version = (*repository.catalog_version(), tuple(sorted(legacy_aliases.items())))
+            repository.begin_media_write()
+            product = repository.get_by_bld(bld_no)
+            if (not product or not product.active or product.bld_no != bld_no
+                    or not revision or record_revision(product.web_payload()) != revision):
+                raise EditConflict("所选产品已变更、停用或页面已过期，请重新选择产品。")
+            appended = repository.append_catalog_code(product, value, kind, actor=actor)
+            unit_of_work.commit()
+        if appended:
+            self.invalidate_catalog()
+        return appended
+
+    def _load_catalog(self) -> ProductCatalog | None:
+        with self.unit_of_work_factory() as unit_of_work:
+            repository = unit_of_work.repository
+            version = repository.catalog_version()
             with self._catalog_lock:
                 if version == self._catalog_version:
                     return self._catalog
             # Never publish an index if another worker changed its inputs while it was being built.
             catalog: ProductCatalog | None = None
             for _ in range(3):
-                snapshot, rows, aliases, inactive = repository.catalog_snapshot()
-                catalog = ProductCatalog(rows, manual_map=aliases, legacy_aliases=legacy_aliases, inactive_blds=inactive) if rows else None
-                current_aliases = self.legacy_alias_port()
+                snapshot, rows, inactive = repository.catalog_snapshot()
+                catalog = ProductCatalog(rows, inactive_blds=inactive) if rows else None
                 with self._catalog_lock:
-                    if legacy_aliases == current_aliases and repository.catalog_version() == snapshot:
+                    if repository.catalog_version() == snapshot:
                         self._catalog = catalog
-                        self._catalog_version = (*snapshot, tuple(sorted(legacy_aliases.items())))
+                        self._catalog_version = snapshot
                         return catalog
-                legacy_aliases = current_aliases
             # Under sustained writes, serve the last consistent snapshot for this request only.
             return catalog
 

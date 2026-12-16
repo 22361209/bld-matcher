@@ -138,7 +138,7 @@ class BusinessSyncTransferTests(unittest.TestCase):
         with connect(self.source.database_path) as db:
             db.execute("""INSERT INTO products(bld_no,price_cny,image_path,created_at,updated_at)
                         VALUES ('K123',100,'data_product_images/K123_1.webp','2020','2020')""")
-        products = ProductService(lambda: SQLiteProductUnitOfWork(self.target.database_path), lambda: None, lambda: {})
+        products = ProductService(lambda: SQLiteProductUnitOfWork(self.target.database_path), lambda: None)
         now = datetime(2026, 12, 13, 10)
         with (patch("app.platform.record_revision.datetime", wraps=datetime) as revision_clock,
               patch("app.platform.clock.datetime", wraps=datetime) as old_clock):
@@ -167,7 +167,7 @@ class BusinessSyncTransferTests(unittest.TestCase):
             with connect(repo.database_path) as db:
                 db.execute("""INSERT INTO products(bld_no,price_cny,created_at,updated_at)
                             VALUES ('K123',?,'2020','2026-12-01 10:00:00')""", (price,))
-        products = ProductService(lambda: SQLiteProductUnitOfWork(self.target.database_path), lambda: None, lambda: {})
+        products = ProductService(lambda: SQLiteProductUnitOfWork(self.target.database_path), lambda: None)
         before = products.find_by_bld("K123")
         package = self.export(self.source)
         self.apply(self.target, package, conflicts={"products": {"K123"}})

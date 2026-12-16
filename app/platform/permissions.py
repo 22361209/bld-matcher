@@ -38,7 +38,7 @@ PERMISSION_DEFINITIONS: tuple[PermissionDefinition, ...] = (
     PermissionDefinition("edit_products", "维护产品资料", "新增、编辑、停用产品及维护图片和图纸。", "产品目录"),
     PermissionDefinition("rename_products", "迁移 BLD NO.", "迁移产品 BLD NO. 及其关联业务记录。", "产品目录"),
     PermissionDefinition("manage_product_options", "维护基础选项", "维护品牌、产品名称和产品状态候选值。", "产品目录"),
-    PermissionDefinition("manage_aliases", "维护号码映射", "维护人工号码映射和未命中号码归档。", "产品目录"),
+    PermissionDefinition("manage_aliases", "添加目录号码", "从询价结果把未命中号码追加到产品目录 OE 号或品牌号。", "产品目录"),
     PermissionDefinition("generate_match", "处理询价", "运行号码或 Excel 匹配并下载匹配结果。", "询价、客户与报价"),
     PermissionDefinition(
         "view_customers",

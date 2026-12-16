@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS products (
   updated_at TEXT NOT NULL
 );
 
+-- Retired inquiry mappings; retained only for compatibility with existing DBs and old binaries.
 CREATE TABLE IF NOT EXISTS aliases (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   source_code TEXT NOT NULL UNIQUE,

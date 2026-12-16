@@ -73,8 +73,8 @@ def main(argv: list[str] | None = None) -> int:
         snapshot_hash = _sha256(snapshot_path)
         with connect(snapshot_path) as connection:
             repository = SQLiteProductRepository(connection, snapshot_path)
-            _version, rows, aliases, inactive = repository.catalog_snapshot()
-        catalog = ProductCatalog(rows, manual_map=aliases, inactive_blds=inactive)
+            _version, rows, inactive = repository.catalog_snapshot()
+        catalog = ProductCatalog(rows, inactive_blds=inactive)
 
     products = [str(row.get("BLD NO.") or "").strip() for row in catalog.rows]
     products = [value for value in products if value]

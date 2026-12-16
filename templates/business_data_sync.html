@@ -143,8 +143,7 @@
                 <label><input type="checkbox" name="use_deletion" value="{{ item.dataset }}:{{ item.identity }}"> 删除 {{ item.identity }}</label>
               {% else %}{{ item.reason or '仅查看' }}{% endif %}</td>
               <td>{{ item.label }} · {{ item.identity }}
-                {% if item.impact_count and item.dataset == "products" %}<br>将停用 {{ item.impact_count }} 条人工映射
-                {% elif item.impact_count %}<br>将解除 {{ item.impact_count }} 条报价图纸关联，保留图纸文件{% endif %}
+                {% if item.impact_count %}<br>将解除 {{ item.impact_count }} 条报价图纸关联，保留图纸文件{% endif %}
               </td>
               <td>包内删除 {{ item.deleted_at }}{% if item.local_updated_at %}<br>本机更新 {{ item.local_updated_at }}{% endif %}
                 {% if item.local_updated_at > item.deleted_at %}<br><strong>本机条目更新较晚</strong>{% endif %}</td>

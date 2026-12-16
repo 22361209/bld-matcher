@@ -22,7 +22,7 @@ class ProductOptionConcurrencyTest(unittest.TestCase):
         self.options = option_values
         self.repository_options = repository_options
         self.unit_of_work = lambda: SQLiteProductUnitOfWork(self.path, connection_factory=self._connect)
-        self.service = ProductService(self.unit_of_work, lambda: None, lambda: {})
+        self.service = ProductService(self.unit_of_work, lambda: None)
         self.rival = self._connect(self.path)
         self.addCleanup(self.rival.close)
 

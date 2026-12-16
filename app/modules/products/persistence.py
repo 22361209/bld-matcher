@@ -202,12 +202,10 @@ def rename_bld_no(
         (new, new, timestamp, old),
     ).rowcount}
     counts["customer_products"] = rename_catalog_references(connection, old, new, actor=actor, timestamp=timestamp)
-    for table in ("aliases", "customer_price_records"):
-        cursor = connection.execute(
-            f"UPDATE {table} SET bld_no = ?, updated_at = ? WHERE bld_no = ? COLLATE NOCASE",
-            (new, timestamp, old),
-        )
-        counts[table] = cursor.rowcount
+    counts["customer_price_records"] = connection.execute(
+        "UPDATE customer_price_records SET bld_no = ?, updated_at = ? WHERE bld_no = ? COLLATE NOCASE",
+        (new, timestamp, old),
+    ).rowcount
 
     # Rename the product itself. SQLite does not allow updating the UNIQUE
     # column in a single statement that conflicts with itself, so we do it
@@ -243,7 +241,6 @@ def rename_bld_no(
     detail = (
         f"{old} -> {new}"
         + f"；产品 {counts.get('products', 0)} 条"
-        + f"，人工映射 {counts.get('aliases', 0)} 条"
         + f"，客户价格 {counts.get('customer_price_records', 0)} 条"
         + f"，客户商品 {counts['customer_products']} 条"
         + f"，报价 {counts.get('quote_records', 0)} 条"
@@ -642,16 +639,14 @@ def product_stats(connection: sqlite3.Connection) -> dict[str, int]:
     row = connection.execute(
         "SELECT COUNT(*) AS total, SUM(active = 1) AS active, SUM(active = 0) AS inactive FROM products"
     ).fetchone()
-    alias_count = int(connection.execute("SELECT COUNT(*) FROM aliases WHERE active = 1").fetchone()[0] or 0)
     return {
         "products": int(row["total"] or 0),
         "active": int(row["active"] or 0),
         "inactive": int(row["inactive"] or 0),
-        "aliases": alias_count,
     }
 
 
-def rows_for_catalog(connection: sqlite3.Connection) -> tuple[list[dict], dict[str, str]]:
+def rows_for_catalog(connection: sqlite3.Connection) -> list[dict]:
     products = []
     for row in connection.execute("SELECT * FROM products WHERE active = 1 ORDER BY bld_no COLLATE BLD_NATURAL"):
         keys = set(row.keys())
@@ -671,9 +666,4 @@ def rows_for_catalog(connection: sqlite3.Connection) -> tuple[list[dict], dict[s
                 },
             }
         )
-    # An inactive choice still overrides the legacy JSON mapping for this key.
-    aliases = {
-        str(row["source_code"]): str(row["bld_no"]) if row["active"] else ""
-        for row in connection.execute("SELECT source_code, bld_no, active FROM aliases")
-    }
-    return products, aliases
+    return products

@@ -246,7 +246,8 @@ def resolve_product_image_path(name: str) -> Path | None:
 def resolve_product_image_thumb_path(name: str) -> Path | None:
     source = resolve_product_image_path(name)
     if not source:
-        return None
+        existing = product_image_thumb_path(name)
+        return existing if existing and existing.is_file() else None
     destination = product_image_thumb_path(source.name)
     if destination is None:
         return None

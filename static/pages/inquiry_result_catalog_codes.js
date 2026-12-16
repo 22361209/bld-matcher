@@ -1,6 +1,6 @@
 import { createInquiryRequestGate } from "./inquiry_result_rules.js?v=20260808-1";
 
-export const setupInquiryManualMapping = (root) => {
+export const setupInquiryCatalogCodes = (root) => {
   const doc = root.nodeType === 9 ? root : root.ownerDocument;
   const win = doc.defaultView;
   const modal = root.querySelector("#map-oe-modal");
@@ -91,7 +91,7 @@ export const setupInquiryManualMapping = (root) => {
     const url = new URL(form.dataset.mapOeLookupUrl, win.location.origin);
     url.searchParams.set("q", query);
     url.searchParams.set("active_only", "1");
-    url.searchParams.set("mapping", "1");
+    url.searchParams.set("add_code", "1");
     try {
       const response = await fetch(url, {
         headers: { Accept: "application/json", "X-Requested-With": "fetch" },

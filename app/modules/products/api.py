@@ -119,7 +119,8 @@ def rename_product_bld_no_v1(bld_no: str, *, payload: ProductRenameRequest, tran
     data = ProductRenameData(
         old_bld_no=bld_no,
         new_bld_no=payload.new_bld_no,
-        counts=counts,
+        # Retain the v1 response key; the retired table is never read or updated.
+        counts={**counts, "aliases": 0},
     )
     return success_response(data.model_dump(mode="json"))
 

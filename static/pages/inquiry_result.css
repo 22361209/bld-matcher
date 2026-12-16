@@ -166,6 +166,10 @@
 }
 
 .inquiry-image-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
   position: relative;
   display: inline-flex;
   width: fit-content;

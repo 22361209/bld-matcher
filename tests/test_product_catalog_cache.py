@@ -19,9 +19,9 @@ class _Repository:
     def catalog_version(self) -> tuple[object, ...]:
         return self.version
 
-    def catalog_snapshot(self) -> tuple[tuple[object, ...], list[dict], dict[str, str], set[str]]:
+    def catalog_snapshot(self) -> tuple[tuple[object, ...], list[dict], set[str]]:
         self.snapshots += 1
-        return self.version, [{"BLD NO.": "K-CACHE", "OE NO.1": "CACHE-OE"}], {}, set()
+        return self.version, [{"BLD NO.": "K-CACHE", "OE NO.1": "CACHE-OE"}], set()
 
 
 class _UnitOfWork:
@@ -65,19 +65,19 @@ class ProductCatalogCacheTests(unittest.TestCase):
     def test_concurrent_price_change_cannot_publish_old_rows_under_the_new_version(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             database = Path(directory) / "catalog.sqlite3"
-            reader = ProductService(lambda: SQLiteProductUnitOfWork(database), lambda: None, lambda: {})
-            writer = ProductService(reader.unit_of_work_factory, reader.bootstrap_port, reader.legacy_alias_port)
+            reader = ProductService(lambda: SQLiteProductUnitOfWork(database), lambda: None)
+            writer = ProductService(reader.unit_of_work_factory, reader.bootstrap_port)
             product = writer.save({"bld_no": "K6009A", "price_cny": 100}, actor="tester")
             read_rows = repository_queries.rows_for_catalog
             snapshots = []
 
             def reprice_after_read(connection):
                 self.assertTrue(connection.in_transaction)
-                rows, aliases = read_rows(connection)
+                rows = read_rows(connection)
                 snapshots.append(rows[0]["price_cny"])
                 if len(snapshots) == 1:
                     writer.update_price(product.id, price_cny=170, expected_updated_at=product.updated_at, actor="tester")
-                return rows, aliases
+                return rows
 
             # Keeping a connection open prevents the last connection's WAL cleanup masking a bad cache key.
             with connect(database), patch.object(repository_queries, "rows_for_catalog", side_effect=reprice_after_read):
@@ -88,7 +88,7 @@ class ProductCatalogCacheTests(unittest.TestCase):
 
     def test_continuous_writes_bound_retries_without_caching_a_stale_snapshot(self) -> None:
         repository = _Repository()
-        service = ProductService(lambda: _UnitOfWork(repository), lambda: None, lambda: {})
+        service = ProductService(lambda: _UnitOfWork(repository), lambda: None)
         snapshot = repository.catalog_snapshot
 
         def changed_after_snapshot():
@@ -110,7 +110,6 @@ class ProductCatalogCacheTests(unittest.TestCase):
         service = ProductService(
             lambda: _UnitOfWork(repository),
             lambda: bootstrap_calls.append(True),
-            lambda: {},
         )
 
         warmed = service.warm_catalog()
@@ -125,7 +124,7 @@ class ProductCatalogCacheTests(unittest.TestCase):
 
     def test_catalog_reuses_cached_rows_when_version_is_unchanged(self) -> None:
         repository = _Repository()
-        service = ProductService(lambda: _UnitOfWork(repository), lambda: None, lambda: {})
+        service = ProductService(lambda: _UnitOfWork(repository), lambda: None)
 
         first = service.catalog()
         second = service.catalog()

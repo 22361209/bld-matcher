@@ -152,9 +152,8 @@ def catalog_rows() -> list[dict[str, str]]:
 class MatcherPrefixIndexEquivalenceTests(unittest.TestCase):
     def setUp(self) -> None:
         rows = catalog_rows()
-        manual_map = {"MANUAL001": "K54500L"}
-        self.optimized = ProductCatalog(copy.deepcopy(rows), manual_map=manual_map)
-        self.reference = ScanningReferenceProductCatalog(copy.deepcopy(rows), manual_map=manual_map)
+        self.optimized = ProductCatalog(copy.deepcopy(rows))
+        self.reference = ScanningReferenceProductCatalog(copy.deepcopy(rows))
 
     def assert_reference_match(self, inquiry_name: object, inquiry_oe: object) -> CatalogMatch | None:
         optimized = self.optimized.match(inquiry_name, inquiry_oe)
@@ -181,7 +180,6 @@ class MatcherPrefixIndexEquivalenceTests(unittest.TestCase):
             ),
             ("brand_prefix", "", "77777", "K-BRAND", "品牌号码组合前缀命中"),
             ("brand_suffix", "", "77777Z", "K-BRAND", "品牌号码尾字母容错命中"),
-            ("manual_map", "", "MANUAL-001", "K54500L", "人工确认映射"),
         )
 
         for label, inquiry_name, inquiry_oe, expected_bld, expected_reason in cases:

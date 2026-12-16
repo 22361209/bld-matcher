@@ -143,15 +143,11 @@ class DateScope:
 def date_scope(connection: sqlite3.Connection, payload: dict, changes: dict | None) -> DateScope | None:
     if changes is None:
         return None
-    # Bind the actual rows each repository would remove/deactivate, including
+    # Bind the actual rows each repository would remove, including
     # changes that keep the same link count but point to a different drawing.
     links: dict[str, dict[str, list[tuple]]] = {"products": {}, "quotes": {}}
     for deletion in changes["deletions"]:
         links[deletion["dataset"]][deletion["identity"]] = []
-    if links["products"]:
-        for row in connection.execute("SELECT * FROM aliases WHERE active=1 ORDER BY id"):
-            if row["bld_no"] in links["products"]:
-                links["products"][row["bld_no"]].append(tuple(row))
     if links["quotes"]:
         for row in connection.execute("""SELECT q.sync_id, d.* FROM quote_record_drawings d
                                          JOIN quote_records q ON q.id=d.quote_record_id ORDER BY d.id"""):

@@ -10,7 +10,7 @@ from uuid import uuid4
 from flask import g, url_for
 from werkzeug.utils import secure_filename
 
-from .product_media import product_image_fallback_names
+from .product_media import product_image_fallback_names, product_image_thumb_path
 
 from .config import (
     BASE_DIR,
@@ -125,20 +125,26 @@ def product_image_thumb_url(product, slot: int = 1) -> str:
     return url_for("product_image_thumb_data", name=f"missing-{slot}.webp") if product_image_url(product, slot) else ""
 
 
-def product_image_urls(product) -> list[dict[str, str]]:
+def product_image_urls(product, *, allow_thumb_only: bool = False) -> list[dict[str, str]]:
     images = []
     for slot in range(1, len(PRODUCT_IMAGE_SLOT_FIELDS) + 1):
         url = product_image_url(product, slot)
-        if not url:
+        thumb = product_image_thumb_url(product, slot)
+        if allow_thumb_only and not url and not thumb:
+            bld_no = product["bld_no"] if "bld_no" in _product_keys(product) else ""
+            for name in product_image_fallback_names(bld_no, slot) if bld_no else ():
+                candidate = product_image_thumb_path(name)
+                if candidate and candidate.is_file():
+                    thumb = url_for("product_image_thumb_data", name=name)
+                    break
+        if not (url or (allow_thumb_only and thumb)):
             continue
-        images.append(
-            {
-                "slot": str(slot),
-                "label": f"图片 {slot}",
-                "url": url,
-                "thumb": product_image_thumb_url(product, slot),
-            }
-        )
+        image = {"slot": str(slot), "label": f"图片 {slot}", "url": url, "thumb": thumb}
+        if allow_thumb_only:
+            # A placeholder is useful in grids, but is not a successful preview.
+            thumb_prefix = url_for("product_image_thumb_data", name="-").removesuffix("-")
+            image["preview_thumb"] = f"{thumb}?preview=1" if thumb.startswith(thumb_prefix) else thumb
+        images.append(image)
     return images
 
 

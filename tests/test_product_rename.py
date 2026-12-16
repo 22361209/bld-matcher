@@ -170,7 +170,7 @@ class ProductRenameTests(WebAppTestBase):
         counts = self._counts_for("K-RENAME-OLD", "K-RENAME-NEW")
         self.assertEqual(counts["products"], 1)
         self.assertEqual(counts["old_products"], 0)
-        self.assertEqual(counts["aliases"], 1)
+        self.assertEqual(counts["aliases"], 0)
         self.assertEqual(counts["quote_records"], 1)
         self.assertEqual(counts["customer_price_records"], 1)
 
@@ -245,7 +245,7 @@ class ProductRenameTests(WebAppTestBase):
         counts = get_product_service().rename_bld_no(old.lower(), new, actor="tester", backup_path=self.root / "rename.sqlite3")
         self.assertEqual(counts["quote_records"], 4)
         self.assertEqual(counts["customer_products"], 1)
-        self.assertEqual(counts["aliases"], 1)
+        self.assertNotIn("aliases", counts)
         self.assertEqual(counts["customer_price_records"], 1)
         with self.web.connect(self.web.DB_PATH) as conn:
             rows = conn.execute("""SELECT bld_no, product_model, version FROM quote_records

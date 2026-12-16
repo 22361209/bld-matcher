@@ -890,20 +890,6 @@
       "rule": "/logs"
     },
     {
-      "endpoint": "add_manual_map",
-      "methods": [
-        "POST"
-      ],
-      "rule": "/manual-map"
-    },
-    {
-      "endpoint": "delete_manual_map",
-      "methods": [
-        "POST"
-      ],
-      "rule": "/manual-map/delete"
-    },
-    {
       "endpoint": "match_inquiry",
       "methods": [
         "POST"
@@ -1203,6 +1189,13 @@
         "POST"
       ],
       "rule": "/products/brands/normalize"
+    },
+    {
+      "endpoint": "append_catalog_code",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/products/catalog-code"
     },
     {
       "endpoint": "batch_drawings",

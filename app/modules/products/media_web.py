@@ -40,6 +40,8 @@ def register(app) -> None:
     def product_image_thumb_data(name: str):
         path = resolve_product_image_thumb_path(name)
         if not path:
+            if request.args.get("preview") == "1":
+                abort(404)
             response = Response(_MISSING_THUMBNAIL_SVG, mimetype="image/svg+xml")
             response.headers["Cache-Control"] = "no-store"
             response.headers["X-Content-Type-Options"] = "nosniff"

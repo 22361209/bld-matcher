@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from bisect import bisect_left
-import json
 import math
 import re
 from dataclasses import dataclass
@@ -199,17 +198,11 @@ def find_catalog_header_row(rows: list[tuple], max_scan: int = 20) -> tuple[int,
 
 class ProductCatalog:
     def __init__(
-        self, rows: list[dict], manual_map: dict[str, str] | None = None, headers: list[str] | None = None,
-        *, legacy_aliases: dict[str, str] | None = None, inactive_blds: set[str] | None = None,
+        self, rows: list[dict], headers: list[str] | None = None,
+        *, inactive_blds: set[str] | None = None,
     ):
         self.rows = rows
         self.headers = headers or []
-        current, legacy = manual_map or {}, legacy_aliases or {}
-        self.legacy_alias_conflicts = sorted(
-            (code, old, current[code]) for code, old in legacy.items()
-            if code in current and old.upper() != current[code].upper()
-        )
-        self.manual_map = {code: target for code, target in (legacy | current).items() if target}
         self._bld_groups: dict[str, list[dict]] = {}
         self.by_oe: dict[str, list[dict]] = {}
         self.by_oe_zero_o: dict[str, list[dict]] = {}
@@ -268,9 +261,6 @@ class ProductCatalog:
         key = normalize_code(value)
         if key in self._inactive_keys and not self.literal_bld(value):
             return "原型号或近似型号已停用，请核对 BLD 编号"
-        target = self.manual_map.get(key)
-        if target and not self.literal_bld(target) and not self.literal_bld(value):
-            return "人工映射产品已停用或不存在，请核对映射"
         return ""
 
     def _bld_match(self, value: object, *, multiple: bool = False) -> CatalogMatch | None:
@@ -286,9 +276,9 @@ class ProductCatalog:
 
     def _exact_oe_match(self, key: str, codes: tuple[str, ...], *, multiple: bool = False) -> CatalogMatch | None:
         rows = self._unique_rows(self.by_oe[key])
-        row = rows[0] if len(rows) == 1 else self._pick_variant_row(rows)
-        if row is None:
+        if len(rows) != 1:
             return self._ambiguous_match(rows, 80, "同一号码命中不同 BLD，请人工确认", codes)
+        row = rows[0]
         reason = self._multi_exact_reason(key) if multiple else self._exact_reason(key)
         return CatalogMatch(compact_text(row["BLD NO."]), 95, reason, row, matched_codes=codes)
 
@@ -298,6 +288,18 @@ class ProductCatalog:
         if not parsed:
             return []
         return list(self._variant_groups.get(parsed[0], ()))
+
+    def inquiry_options_for(self, match: CatalogMatch, query: object) -> list[dict]:
+        """Offer same-model alternatives when the number has a single best hit."""
+        if match.candidate_rows:
+            return []
+        options = self.variant_options_for(match.bld_no)
+        for code in split_codes(query):
+            rows = self.by_oe.get(normalize_code(code), [])
+            if any(compact_text(row.get("BLD NO.")) == match.bld_no for row in rows):
+                options.extend(rows)
+        unique = self._unique_rows(options)
+        return unique if len(unique) > 1 else []
 
     def _pick_variant_row(self, rows: list[dict]) -> dict | None:
         """Return the default status variant when all rows share one model."""
@@ -315,7 +317,7 @@ class ProductCatalog:
         return default_variant(unique_rows)
 
     @classmethod
-    def from_excel(cls, path: Path, manual_map: dict[str, str] | None = None) -> "ProductCatalog":
+    def from_excel(cls, path: Path) -> "ProductCatalog":
         workbook = load_workbook(path, read_only=True, data_only=True)
         try:
             if "目录说明" in workbook.sheetnames and workbook["目录说明"]["B2"].value == "zh":
@@ -334,7 +336,7 @@ class ProductCatalog:
                         row[header] = value
                 if compact_text(row.get("BLD NO.")):
                     rows.append(row)
-            return cls(rows, manual_map=manual_map, headers=headers)
+            return cls(rows, headers=headers)
         finally:
             workbook.close()
 
@@ -359,17 +361,6 @@ class ProductCatalog:
             return bld
         key = normalize_code(value)
         codes = (compact_text(value),) if compact_text(value) else ()
-        manual = self.manual_map.get(key)
-        if not manual and name and len(split_codes(name)) == 1:
-            manual = self.manual_map.get(normalize_code(name))
-            if manual and self.literal_bld(name):
-                return self._bld_match(name)
-        if manual and not self.literal_bld(manual):
-            return None
-        if manual and (row := self.bld_row(manual)):
-            reason = "多号码人工确认映射" if multiple else "人工确认映射"
-            return CatalogMatch(compact_text(row["BLD NO."]), 100, reason, row, matched_codes=codes)
-
         psa_probe = psa_352x_key(value)
         psa_match = self._match_psa_352x(value)
         if psa_match or (psa_probe and psa_probe[1]):
@@ -518,11 +509,6 @@ class ProductCatalog:
             return CatalogMatch(match.bld_no, match.score, match.reason, match.row, matched_codes=matched_parts, unmatched_codes=unmatched_parts)
 
         unique_matches = list(unique.values())
-        picked_row = self._pick_variant_row([match.row for match in unique_matches])
-        if picked_row is not None:
-            chosen = next(match for match in unique_matches if match.row is picked_row)
-            return CatalogMatch(chosen.bld_no, chosen.score, chosen.reason, chosen.row, matched_codes=matched_parts, unmatched_codes=unmatched_parts)
-
         bld_list = " / ".join(unique)
         first = unique_matches[0]
         return CatalogMatch(bld_list, 80, "多个号码命中不同 BLD，请人工确认", first.row, matched_codes=matched_parts, unmatched_codes=unmatched_parts, candidate_rows=tuple(match.row for match in unique_matches))
@@ -592,23 +578,7 @@ def matcher_strategies() -> list[dict]:
         {"name": "品牌号码尾字母容错命中", "description": "查询号码末尾多出一个或多个字母，去掉后仍能唯一命中目录品牌号时命中。"},
         {"name": "品牌号码字符容错命中", "description": "查询号码将数字 0 与字母 O 互换后能唯一命中目录品牌号时命中。"},
         {"name": "PSA 号码点号容错命中", "description": "3520/3521 系列 PSA 号码忽略点号位置差异后命中。"},
-        {"name": "人工确认映射", "description": "优先识别完整 BLD，再按各号码查询人工映射。"},
     ]
-
-
-def load_manual_map(path: Path) -> dict[str, str]:
-    if not path.exists():
-        return {}
-    with path.open("r", encoding="utf-8") as handle:
-        data = json.load(handle)
-    return {normalize_code(key): compact_text(value) for key, value in data.items() if compact_text(value)}
-
-
-def save_manual_map(path: Path, mapping: dict[str, str]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    clean = {normalize_code(key): compact_text(value) for key, value in mapping.items() if normalize_code(key) and compact_text(value)}
-    with path.open("w", encoding="utf-8") as handle:
-        json.dump(clean, handle, ensure_ascii=False, indent=2, sort_keys=True)
 
 
 def catalog_summary(catalog: ProductCatalog) -> dict[str, int]:
@@ -616,5 +586,4 @@ def catalog_summary(catalog: ProductCatalog) -> dict[str, int]:
         "products": len(catalog.rows),
         "oe_keys": len(catalog.by_oe),
         "bld_keys": len(catalog.by_bld),
-        "manual_mappings": len(catalog.manual_map),
     }

@@ -41,7 +41,7 @@ def _option_view(option: dict) -> dict:
         "bld_no": option.get("bld_no", ""),
         "product_status": format_product_status(option.get("product_status", ""), "zh", multiline=False),
         **({"price_cny": option.get("price_cny")} if can("view_catalog_prices") else {}),
-        "image_gallery": product_image_urls(option),
+        "image_gallery": product_image_urls(option, allow_thumb_only=True),
     }
 
 

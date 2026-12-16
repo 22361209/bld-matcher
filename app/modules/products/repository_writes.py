@@ -6,10 +6,9 @@ from pathlib import Path
 
 from app.drawings import check_drawing_ownership, drawing_storage_name, product_drawing_path
 from app.helpers import clear_product_image_caches
-from app.matcher import compact_text
+from app.matcher import compact_text, normalize_code, split_codes
 from app.modules.products.persistence import rename_bld_no as rename_persisted_bld_no
 from app.modules.products.persistence import upsert_product, validate_bld_rename
-from app.platform.clock import now_text
 from app.platform.record_revision import revision_time
 from app.product_media import (
     PRODUCT_IMAGE_DATA_PREFIX, PRODUCT_IMAGE_DIR, archive_product_images, check_discovered_image_ownership,
@@ -159,24 +158,25 @@ class ProductWriteRepositoryMixin(ProductRepositoryContext):
             clear_product_image_caches()
             if product_drawing_path(product.web_payload()):
                 self.delete_drawing(product_id, actor=actor)
-        alias_count = int(
-            self.connection.execute(
-                "SELECT COUNT(*) FROM aliases WHERE bld_no = ? AND active = 1",
-                (product.bld_no,),
-            ).fetchone()[0]
-            or 0
-        )
         self.connection.execute("DELETE FROM products WHERE id = ?", (product_id,))
-        if alias_count:
-            self.connection.execute(
-                "UPDATE aliases SET active = 0, updated_at = ? WHERE bld_no = ? AND active = 1",
-                (now_text(), product.bld_no),
-            )
         detail = f"品牌: {product.series or '(空)'}；产品名称: {product.item or '(空)'}"
-        if alias_count:
-            detail += f"；同步停用人工映射 {alias_count} 条"
         self._log_event(self.connection, "删除产品", "product", product.bld_no, detail, actor=actor)
         return product
+
+    def append_catalog_code(self, product: ProductRecord, code: str, kind: str, *, actor: str) -> bool:
+        field, existing, label = (
+            ("oe_no_1", product.oe_no_1, "OE 号") if kind == "oe"
+            else ("oe_no_2", product.oe_no_2, "品牌号码")
+        )
+        if normalize_code(code) in {normalize_code(item) for item in split_codes(existing)}:
+            return False
+        separator = "\n" if existing and not existing.endswith(("\n", "\r")) else ""
+        self.connection.execute(
+            f"UPDATE products SET {field} = ?, updated_at = ? WHERE id = ?",
+            (existing + separator + code, revision_time(product.updated_at), product.id),
+        )
+        self._log_event(self.connection, f"追加{label}", "product", product.bld_no, f"{label}新增: {code}", actor=actor)
+        return True
 
     def update_price(
         self,

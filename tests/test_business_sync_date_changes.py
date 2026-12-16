@@ -347,7 +347,7 @@ class BusinessSyncDateChangesWebTest(WebAppTestBase):
         })
         html = response.get_data(as_text=True)
         self.assertIn("待确认删除（1）", html)
-        self.assertIn("将停用 1 条人工映射", html)
+        self.assertNotIn("人工映射", html)
         self.assertIn('name="use_deletion" value="products:REMOVE-ME"', html)
         self.assertNotIn('name="deactivate_local_only"', html)
         fields = dict(re.findall(r'name="(package_path|preview_token)" value="([^"]+)"', html))

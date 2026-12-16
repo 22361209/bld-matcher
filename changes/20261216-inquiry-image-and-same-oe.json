@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-16",
+  "version": "unreleased",
+  "title": "询价结果支持图片预览和同 OE 产品选用",
+  "entries": [
+    "点击询价结果图片在当前页预览；原图不可用时显示可用缩略图，不自动下载。",
+    "重新查询或重新上传询价表后，可在同一 OE 的启用产品中选用正确的产品状态与目录单价。"
+  ],
+  "impact": {"data": "none", "api": "compatible", "operations": "quick-update"}
+}

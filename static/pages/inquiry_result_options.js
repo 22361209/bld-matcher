@@ -1,4 +1,4 @@
-import { renderInquiryProductImage } from "./inquiry_result_images.js?v=20260808-1";
+import { renderInquiryProductImage } from "./inquiry_result_images.js?v=20261216-1";
 import {
   formatCatalogPrice,
   inquiryProductDisplay,

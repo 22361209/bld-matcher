@@ -123,7 +123,6 @@ def register(app) -> None:
         return render_template(
             "index.html",
             catalog_summary=catalog_summary(catalog) if catalog else None,
-            legacy_alias_conflicts=catalog.legacy_alias_conflicts if catalog and can("manage_aliases") else (),
             product_stats=stats,
             catalog_path=CATALOG_PATH if CATALOG_PATH.exists() else None,
             quick_oe=quick_oe,

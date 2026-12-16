@@ -2,7 +2,7 @@
 {% set row_conflict_options = row.conflict_candidates if row.conflict_candidates is defined else [] %}
 {% set row_variant_options = row.variant_options if row.variant_options is defined else [] %}
 {% set row_status = format_product_status(row.product_status, "zh") %}
-{% set row_image_gallery = product_image_urls(row) %}
+{% set row_image_gallery = product_image_urls(row, allow_thumb_only=true) %}
 <tr data-inquiry-result-row data-source-key="{{ row.source_key }}" data-row-number="{{ row.row }}" data-query="{{ row.oe }}"{% if row_conflict_options or row_adjustment_allowed %} data-adjustment-key="{{ row.adjustment_key }}"{% endif %}{% if row_adjustment_allowed %} data-adjustment-allowed="1"{% endif %}{% if row_conflict_options %} data-conflict-candidates='{{ row_conflict_options|tojson }}'{% endif %}{% if row_variant_options %} data-variant-options='{{ row_variant_options|tojson }}'{% endif %} data-default-bld="{{ row.bld_no }}" data-default-price="{{ row.price_cny if can_view_product_price and row.price_cny is not none else '' }}" data-default-status="{{ row_status }}">
   <td data-col="row">{{ row.row }}{% if source_sheets|length > 1 %}<small class="inquiry-row-sheet">{{ row.source_sheet }}</small>{% endif %}</td>
   {% for column in source_columns %}<td data-col="{{ column.key }}" class="inquiry-source-cell">{{ row.source_values.get(column.key, "") }}</td>{% endfor %}
@@ -54,9 +54,9 @@
   </td>
   <td data-col="image" class="inquiry-image-cell" data-inquiry-image-cell data-default-image-gallery='{{ row_image_gallery|tojson }}'>
     {% if row_image_gallery %}
-      <a class="inquiry-image-link" href="{{ row_image_gallery[0].url }}" target="_blank" rel="noopener" title="打开 {{ row.bld_no }} 产品图片" data-inquiry-product-image>
+      <button type="button" class="inquiry-image-link" title="预览 {{ row.bld_no }} 产品图片" data-inquiry-product-image data-full="{{ row_image_gallery[0].url }}" data-thumb="{{ row_image_gallery[0].preview_thumb }}">
         <img class="inquiry-product-thumb" src="{{ row_image_gallery[0].thumb or row_image_gallery[0].url }}" alt="{{ row.bld_no }} 产品图片" loading="lazy" decoding="async">
-      </a>
+      </button>
     {% else %}
       <span class="inquiry-image-empty" data-inquiry-image-empty>无图</span>
     {% endif %}

@@ -569,16 +569,6 @@ def quick_candidate_matches(catalog: ProductCatalog, query: str) -> list[QuickCa
                 _add_quick_candidate(candidates, query=query, row=row, score=90, reason=prefix_reason, match_type=match_type, hit_code=code, hit_label=hit_label)
             elif key in code_key:
                 _add_quick_candidate(candidates, query=query, row=row, score=82, reason=partial_reason, match_type=match_type, hit_code=code, hit_label=hit_label)
-    for source_key, manual_bld in catalog.manual_map.items():
-        row = catalog.bld_row(manual_bld) if catalog.literal_bld(manual_bld) else None
-        if not row:
-            continue
-        if key == source_key:
-            _add_quick_candidate(candidates, query=query, row=row, score=100, reason="人工映射号码精准命中", match_type="oe", hit_code=source_key, hit_label="人工映射")
-        elif source_key.startswith(key):
-            _add_quick_candidate(candidates, query=query, row=row, score=90, reason="人工映射号码前缀命中", match_type="oe", hit_code=source_key, hit_label="人工映射")
-        elif key in source_key:
-            _add_quick_candidate(candidates, query=query, row=row, score=82, reason="人工映射号码片段命中", match_type="oe", hit_code=source_key, hit_label="人工映射")
     if not candidates:
         match = catalog.match("", query)
         if match and match.candidate_rows:

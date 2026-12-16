@@ -177,11 +177,11 @@ class TestWebInquiryInteractions(WebAppTestBase):
         self.assertIn("QF-BRAND-HIT", html)
         self.assertIn("QF-OE-HIT", html)
 
-    def mapping_revision(self, bld):
-        options = self.client.get("/products/lookup", query_string={"q": bld, "mapping": "1", "active_only": "1"}).json
+    def catalog_code_revision(self, bld):
+        options = self.client.get("/products/lookup", query_string={"q": bld, "add_code": "1", "active_only": "1"}).json
         return next(row["revision"] for row in options if row["bld_no"] == bld)
 
-    def test_manual_map_json_appends_code_to_product_oe_list(self):
+    def test_append_catalog_code_json_appends_code_to_product_oe_list(self):
         from app.modules.products.persistence import upsert_product
 
         self.addCleanup(self.cleanup_products, "K-MAP-OE-%")
@@ -195,8 +195,8 @@ class TestWebInquiryInteractions(WebAppTestBase):
             conn.commit()
 
         response = self.client.post(
-            "/manual-map",
-            data={"product_revision": self.mapping_revision("K-MAP-OE-001"), "source_code": "MAP-OE-CODE-1", "bld_no": "K-MAP-OE-001", "sync_target": "oe", "note": ""},
+            "/products/catalog-code",
+            data={"product_revision": self.catalog_code_revision("K-MAP-OE-001"), "source_code": "MAP-OE-CODE-1", "bld_no": "K-MAP-OE-001", "code_kind": "oe"},
             headers={"X-Requested-With": "fetch", "Accept": "application/json"},
         )
 
@@ -204,8 +204,7 @@ class TestWebInquiryInteractions(WebAppTestBase):
         payload = response.get_json()
         self.assertTrue(payload["ok"])
         self.assertTrue(payload["appended"])
-        self.assertIn("人工映射已保存", payload["message"])
-        self.assertIn("已同步加入产品目录OE 号", payload["message"])
+        self.assertIn("已加入产品目录的OE 号", payload["message"])
         with self.web.connect(self.web.DB_PATH) as conn:
             product = conn.execute(
                 "SELECT oe_no_1, oe_no_2 FROM products WHERE bld_no = ?",
@@ -214,7 +213,7 @@ class TestWebInquiryInteractions(WebAppTestBase):
         self.assertIn("MAP-OE-CODE-1", product["oe_no_1"])
         self.assertNotIn("MAP-OE-CODE-1", product["oe_no_2"] or "")
 
-    def test_manual_map_json_appends_code_to_product_brand_list(self):
+    def test_append_catalog_code_json_appends_code_to_product_brand_list(self):
         from app.modules.products.persistence import upsert_product
 
         self.addCleanup(self.cleanup_products, "K-MAP-BRAND-%")
@@ -228,13 +227,12 @@ class TestWebInquiryInteractions(WebAppTestBase):
             conn.commit()
 
         response = self.client.post(
-            "/manual-map",
+            "/products/catalog-code",
             data={
-                "product_revision": self.mapping_revision("K-MAP-BRAND-001"),
+                "product_revision": self.catalog_code_revision("K-MAP-BRAND-001"),
                 "source_code": "MAP-BRAND-CODE-1",
                 "bld_no": "K-MAP-BRAND-001",
-                "sync_target": "brand_code",
-                "note": "",
+                "code_kind": "brand_code",
             },
             headers={"X-Requested-With": "fetch", "Accept": "application/json"},
         )
@@ -243,7 +241,7 @@ class TestWebInquiryInteractions(WebAppTestBase):
         payload = response.get_json()
         self.assertTrue(payload["ok"])
         self.assertTrue(payload["appended"])
-        self.assertIn("已同步加入产品目录品牌号码", payload["message"])
+        self.assertIn("已加入产品目录的品牌号", payload["message"])
         with self.web.connect(self.web.DB_PATH) as conn:
             product = conn.execute(
                 "SELECT oe_no_1, oe_no_2 FROM products WHERE bld_no = ?",
@@ -252,23 +250,50 @@ class TestWebInquiryInteractions(WebAppTestBase):
         self.assertIn("MAP-BRAND-CODE-1", product["oe_no_2"])
         self.assertNotIn("MAP-BRAND-CODE-1", product["oe_no_1"] or "")
 
-    def test_manual_map_json_rejects_empty_codes(self):
+    def test_append_catalog_code_keeps_existing_fields_and_is_idempotent(self):
+        from app.modules.products.factory import get_product_service
+
+        self.login()
+        bld = "K-CATALOG-APPEND-001"
+        service = get_product_service()
+        service.save({"bld_no": bld, "oe_no_1": "ORIGINAL-001", "oe_no_2": "BRAND-101",
+                      "price_cny": "31.23", "product_status": "2个衬套"}, actor="tester")
+        headers = {"Accept": "application/json"}
+        def add(code, kind="oe"):
+            return self.client.post("/products/catalog-code", headers=headers, data={
+                "bld_no": bld, "source_code": code, "code_kind": kind,
+                "product_revision": self.catalog_code_revision(bld),
+            })
+        self.assertTrue(add("APPEND-002").json["appended"])
+        self.assertFalse(add("append002").json["appended"])
+        self.assertEqual(add("APPEND-003;APPEND-004").status_code, 400)
+        self.assertEqual(add("APPEND-005", "other").status_code, 400)
+        product = service.find_by_bld(bld)
+        self.assertEqual((product.oe_no_1, product.oe_no_2, product.price_cny, product.product_status),
+                         ("ORIGINAL-001\nAPPEND-002", "BRAND-101", 31.23, "2个衬套"))
+        with self.web.connect(self.web.DB_PATH) as connection:
+            self.assertFalse(connection.execute("SELECT 1 FROM aliases WHERE source_code LIKE 'APPEND%'").fetchone())
+            self.assertEqual(connection.execute(
+                "SELECT COUNT(*) FROM audit_logs WHERE action='追加OE 号' AND target_key=?", (bld,),
+            ).fetchone()[0], 1)
+
+    def test_append_catalog_code_json_rejects_empty_codes(self):
         self.login()
         for data in (
             {"source_code": "", "bld_no": "K-MAP-OE-001"},
             {"source_code": "MAP-OE-CODE-2", "bld_no": ""},
         ):
             response = self.client.post(
-                "/manual-map",
+                "/products/catalog-code",
                 data=data,
                 headers={"X-Requested-With": "fetch", "Accept": "application/json"},
             )
             self.assertEqual(response.status_code, 400)
             payload = response.get_json()
             self.assertFalse(payload["ok"])
-            self.assertIn("请输入客户号码和 BLD NO.", payload["error"])
+            self.assertIn("请选择产品，并输入一个有效的客户号码。", payload["error"])
 
-    def test_manual_map_json_requires_manage_aliases_permission(self):
+    def test_append_catalog_code_json_requires_manage_aliases_permission(self):
         from app.modules.admin.persistence import save_user
 
         with self.web.connect(self.web.DB_PATH) as conn:
@@ -286,7 +311,7 @@ class TestWebInquiryInteractions(WebAppTestBase):
 
         self.client.post("/login", data={"username": "map-plain-user", "password": "plain-pw", "next": "/"})
         response = self.client.post(
-            "/manual-map",
+            "/products/catalog-code",
             data={"source_code": "MAP-DENIED-1", "bld_no": "K-MAP-OE-001"},
             headers={"X-Requested-With": "fetch", "Accept": "application/json"},
         )
@@ -301,10 +326,10 @@ class TestWebInquiryInteractions(WebAppTestBase):
         self.assertIsNone(alias)
         self.client.post("/logout")
 
-    def test_manual_map_form_submit_still_redirects(self):
+    def test_append_catalog_code_form_submit_still_redirects(self):
         self.login()
         response = self.client.post(
-            "/manual-map",
+            "/products/catalog-code",
             data={"source_code": "MAP-FORM-1", "bld_no": "K-MAP-OE-001"},
             follow_redirects=False,
         )
@@ -336,10 +361,10 @@ class TestWebInquiryInteractions(WebAppTestBase):
         self.assertIn('data-map-oe-code="MAP-RENDER-UNMATCHED"', html)
         self.assertNotIn('data-map-oe-code="MAP-RENDER-OE"', html)
         self.assertIn('id="map-oe-modal"', html)
-        self.assertIn('name="sync_target" value="oe" checked', html)
-        self.assertIn('name="sync_target" value="brand_code"', html)
+        self.assertIn('name="code_kind" value="oe" checked', html)
+        self.assertIn('name="code_kind" value="brand_code"', html)
         self.assertIn("/products/lookup", html)
-        self.assertIn("/manual-map", html)
+        self.assertIn("/products/catalog-code", html)
 
     def test_partial_column_matches_allow_mapping_only_missing_numbers(self):
         from openpyxl import Workbook
@@ -367,8 +392,8 @@ class TestWebInquiryInteractions(WebAppTestBase):
         self.assertLess(cells[1].index("NEW-A-003"), cells[1].index("K-MAP-PART-001"))
 
         saved = self.client.post(
-            "/manual-map",
-            data={"product_revision": self.mapping_revision("K-MAP-PART-001"), "source_code": "NEW-B-002", "bld_no": "K-MAP-PART-001", "sync_target": "brand_code"},
+            "/products/catalog-code",
+            data={"product_revision": self.catalog_code_revision("K-MAP-PART-001"), "source_code": "NEW-B-002", "bld_no": "K-MAP-PART-001", "code_kind": "brand_code"},
             headers={"X-Requested-With": "fetch", "Accept": "application/json"},
         )
         self.assertTrue(saved.get_json()["ok"])

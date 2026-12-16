@@ -41,7 +41,6 @@ class ProductInquiryModuleTest(unittest.TestCase):
         self.product_service = ProductService(
             lambda: SQLiteProductUnitOfWork(self.database_path),
             lambda: None,
-            lambda: {},
             CatalogImportStorage(
                 self.root / "data" / "catalog.xlsx",
                 self.root / "data" / "product_images",
@@ -890,17 +889,16 @@ class ProductInquiryModuleTest(unittest.TestCase):
             self.artifact_store.get(artifact.id, owner_id="key:101")
         self.assertEqual(self.artifact_store.purge_expired(), 1)
 
-    def test_inquiry_validation_and_alias_transaction(self) -> None:
+    def test_inquiry_validation_and_catalog_code_transaction(self) -> None:
         self.add_product("K-MODULE-ALIAS", "MODULE-PRIMARY")
         with self.assertRaises(InquiryValidationError) as context:
             self.inquiry_service.run_numbers({}, export=False, actor="module-test")
         self.assertEqual(context.exception.code, "inquiry.numbers_required")
 
-        appended = self.inquiry_service.save_alias(
-            "MODULE-CUSTOMER",
-            "K-MODULE-ALIAS",
-            "consumer mapping",
-            "oe",
+        from app.platform.record_revision import record_revision
+        product = self.product_service.find_by_bld("K-MODULE-ALIAS")
+        appended = self.product_service.append_catalog_code(
+            product.bld_no, "MODULE-CUSTOMER", "oe", record_revision(product.web_payload()),
             actor="module-test",
         )
         self.assertTrue(appended)
@@ -918,9 +916,8 @@ class ProductInquiryModuleTest(unittest.TestCase):
             audit_actions = {
                 row["action"] for row in connection.execute("SELECT action FROM audit_logs").fetchall()
             }
-        self.assertEqual(alias["bld_no"], "K-MODULE-ALIAS")
-        self.assertEqual(alias["active"], 1)
-        self.assertIn("新增人工映射", audit_actions)
+        self.assertIsNone(alias)
+        self.assertNotIn("新增人工映射", audit_actions)
         self.assertIn("追加OE 号", audit_actions)
 
     def test_historical_database_adds_artifact_table(self) -> None:

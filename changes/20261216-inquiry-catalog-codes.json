@@ -1,0 +1,11 @@
+{
+  "date": "2026-12-16",
+  "version": "unreleased",
+  "title": "询价号码直接维护到产品目录",
+  "entries": [
+    "未命中号码可直接追加到所选产品的 OE 号或品牌号，不再建立人工映射。",
+    "同一号码或多个号码命中不同产品时，列出可选条目。",
+    "现有目录号码保留；旧人工映射记录不再参与查询。"
+  ],
+  "impact": {"data": "none", "api": "compatible", "operations": "quick-update"}
+}

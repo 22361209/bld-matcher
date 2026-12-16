@@ -199,7 +199,7 @@ def _append_rows(
                     inquiry_name,
                     match,
                     customer_product_code,
-                    variant_option_rows=catalog.variant_options_for(match.bld_no),
+                    variant_option_rows=catalog.inquiry_options_for(match, inquiry_oe),
                 ),
                 match_values,
                 match,

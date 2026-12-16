@@ -228,7 +228,6 @@ class DomainPageModuleTest(unittest.TestCase):
         product_service = ProductService(
             lambda: SQLiteProductUnitOfWork(self.database_path),
             lambda: None,
-            lambda: {},
         )
         service = ContractService(
             lambda: SQLiteContractUnitOfWork(self.database_path),

@@ -30,7 +30,7 @@ class ProductRepository(Protocol):
 
     def catalog_version(self) -> tuple[object, ...]: ...
 
-    def catalog_snapshot(self) -> tuple[tuple[object, ...], list[dict], dict[str, str], set[str]]: ...
+    def catalog_snapshot(self) -> tuple[tuple[object, ...], list[dict], set[str]]: ...
 
     def upsert(
         self,
@@ -39,6 +39,8 @@ class ProductRepository(Protocol):
         actor: str,
         preserve_blank_price: bool = False,
     ) -> ProductRecord: ...
+
+    def append_catalog_code(self, product: ProductRecord, code: str, kind: str, *, actor: str) -> bool: ...
 
     def begin_media_write(self) -> None: ...
 
@@ -153,10 +155,6 @@ ProductUnitOfWorkFactory = Callable[[], ProductUnitOfWork]
 
 class CatalogBootstrapPort(Protocol):
     def __call__(self) -> None: ...
-
-
-class LegacyAliasPort(Protocol):
-    def __call__(self) -> dict[str, str]: ...
 
 
 class ProductCatalogPort(Protocol):

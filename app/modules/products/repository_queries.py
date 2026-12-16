@@ -303,25 +303,19 @@ class ProductQueryRepositoryMixin(ProductRepositoryContext):
         product_version = self.connection.execute(
             "SELECT COUNT(*), COALESCE(MAX(updated_at), '') FROM products"
         ).fetchone()
-        alias_version = self.connection.execute(
-            "SELECT COUNT(*), COALESCE(MAX(updated_at), ''), COALESCE(SUM(active), 0) FROM aliases"
-        ).fetchone()
         return (
             int(product_version[0] or 0),
             str(product_version[1] or ""),
-            int(alias_version[0] or 0),
-            str(alias_version[1] or ""),
-            int(alias_version[2] or 0),
             *file_signatures,
         )
 
-    def catalog_snapshot(self) -> tuple[tuple[object, ...], list[dict], dict[str, str], set[str]]:
-        # Read version, products and aliases together. Release the snapshot before checking for newer commits.
+    def catalog_snapshot(self) -> tuple[tuple[object, ...], list[dict], set[str]]:
+        # Read version and products together. Release the snapshot before checking for newer commits.
         self.connection.execute("BEGIN")
         try:
             version = self.catalog_version()
-            products, aliases = rows_for_catalog(self.connection)
+            products = rows_for_catalog(self.connection)
             inactive = {str(row[0]) for row in self.connection.execute("SELECT bld_no FROM products WHERE active = 0")}
-            return version, products, aliases, inactive
+            return version, products, inactive
         finally:
             self.connection.rollback()

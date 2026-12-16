@@ -42,7 +42,6 @@ class ProductBrandCleanupTest(unittest.TestCase):
         self.service = ProductService(
             lambda: SQLiteProductUnitOfWork(self.database_path),
             lambda: None,
-            lambda: {},
         )
 
     def tearDown(self) -> None:
@@ -180,7 +179,6 @@ class ProductBrandCleanupTest(unittest.TestCase):
         service = ProductService(
             lambda: ConcurrentBeforeLockUnitOfWork(database_path),
             lambda: None,
-            lambda: {},
         )
         preview = service.preview_brand_normalization()
         backup_path = self.root / "data" / "local-backups" / "concurrent.sqlite3"

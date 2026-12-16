@@ -45,16 +45,6 @@
               </div>
             </div>
           </form>
-          {% if legacy_alias_conflicts %}
-            <details>
-              <summary>有 {{ legacy_alias_conflicts|length }} 条旧映射与当前记录不同，已按当前记录匹配</summary>
-              <ul>
-                {% for code, old, current in legacy_alias_conflicts %}
-                  <li>{{ code }}　旧映射 {{ old }}，当前{{ "映射 " ~ current if current else "已停用" }}</li>
-                {% endfor %}
-              </ul>
-            </details>
-          {% endif %}
           <div
             class="quick-results-host"
             data-quick-results-host

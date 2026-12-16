@@ -57,7 +57,7 @@ class VariantGroupTest(unittest.TestCase):
 
 
 class CatalogVariantMatchTest(unittest.TestCase):
-    def test_shared_oe_defaults_to_ball_joint_variant_regardless_of_row_order(self) -> None:
+    def test_shared_oe_lists_both_variants_regardless_of_row_order(self) -> None:
         for rows in (
             [_row("K8053LA", "SHARED-OE", "带球头"), _row("K8053LB", "SHARED-OE")],
             [_row("K8053LB", "SHARED-OE"), _row("K8053LA", "SHARED-OE", "带球头")],
@@ -66,7 +66,7 @@ class CatalogVariantMatchTest(unittest.TestCase):
                 catalog = ProductCatalog(rows)
                 match = catalog.match("", "SHARED-OE")
                 self.assertIsNotNone(match)
-                self.assertEqual(match.bld_no, "K8053LA")
+                self.assertEqual({row["BLD NO."] for row in match.candidate_rows}, {"K8053LA", "K8053LB"})
 
     def test_variant_options_for_returns_same_model_members(self) -> None:
         catalog = ProductCatalog([_row("K8053LA"), _row("K8053LB"), _row("K9999A")])
@@ -75,15 +75,23 @@ class CatalogVariantMatchTest(unittest.TestCase):
         self.assertEqual(catalog.variant_options_for("K9999A"), [])
         self.assertEqual(catalog.variant_options_for("K8053L"), [])
 
-    def test_same_model_split_conflict_resolves_to_default_variant(self) -> None:
+    def test_shared_oe_does_not_offer_unrelated_product(self) -> None:
+        catalog = ProductCatalog(
+            [_row("K8053LA"), _row("K9999A", "SHARED-OE"), _row("K9998A", "SHARED-OE")],
+        )
+        match = catalog.match("", "SHARED-OE")
+        self.assertIsNotNone(match)
+        self.assertEqual({row["BLD NO."] for row in match.candidate_rows}, {"K9999A", "K9998A"})
+        self.assertEqual(catalog.inquiry_options_for(match, "SHARED-OE"), [])
+
+    def test_same_model_split_conflict_requires_selection(self) -> None:
         catalog = ProductCatalog([
             _row("K8053LA", "OE-LA", "带球头"),
             _row("K8053LB", "OE-LB"),
         ])
         match = catalog.match("", "OE-LA\nOE-LB")
         self.assertIsNotNone(match)
-        self.assertEqual(match.bld_no, "K8053LA")
-        self.assertNotIn(" / ", match.bld_no)
+        self.assertEqual(match.bld_no, "K8053LA / K8053LB")
         self.assertEqual(match.matched_codes, ("OE-LA", "OE-LB"))
 
     def test_cross_model_split_conflict_keeps_marker_and_carries_candidates(self) -> None:

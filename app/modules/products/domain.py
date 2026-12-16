@@ -123,14 +123,12 @@ class ProductStats:
     products: int
     active: int
     inactive: int
-    aliases: int
 
     def as_dict(self) -> dict[str, int]:
         return {
             "products": self.products,
             "active": self.active,
             "inactive": self.inactive,
-            "aliases": self.aliases,
         }
 
 
