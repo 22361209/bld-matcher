@@ -1,6 +1,7 @@
 """Only actual component references affect cost refresh order and failure propagation."""
 from contextlib import closing
 from fractions import Fraction
+from functools import partial
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -27,6 +28,7 @@ from app.modules.tubes.repository import TubeUnitOfWork
 from app.modules.tubes.service import TubeService
 from scripts.prepare_costing_baseline import build_baseline
 from tests.costing_examples import check_sample
+from tests.costing_legacy_projection import legacy_descendant, legacy_projection
 
 
 def fee(name, amount, category="球头组件"):
@@ -75,6 +77,22 @@ class RefreshDependenciesTest(TestCase):
         return self.make("A01", fee("球销", "13"), fee("纸箱", "2", "外包装"),
                          fee("成品运费", "1", "成品运费"), scrap_credit_override=".5")
 
+    def test_unrelated_refresh_preserves_the_carton_basis_of_each_revision(self):
+        self.quote("10")
+        box = dict(category="外包装", name="箱", mode="package", unit_price="10", units_per_box="2", strap_rate="0.5")
+        with patch("app.modules.costing.service.calculate_cost", partial(calculate_cost, use_saved_carton_basis=True)):
+            old = self.make("OLD", reference(self.costs), box)
+        new = self.make("NEW", reference(self.costs), box)
+        self.quote("11")
+        self.assertEqual(self.confirm(old)["blocked"], [])
+        self.assertEqual(self.confirm()["blocked"], [])
+        first, second = self.current(old, new)
+        self.assertEqual((first["net_cost"], second["net_cost"]), ("11", "16"))
+        for saved, original in ((first, old), (second, new)):
+            self.assertEqual(saved["items"][1], original["items"][1])
+            self.assertEqual(saved.get("carton_basis"), original.get("carton_basis"))
+        self.assertEqual(len(CostingTransferService(self.path).export_snapshot()["revisions"]), 4)
+
     def test_independent_chains_only_check_and_save_the_selected_document_and_its_dependencies(self):
         self.quote("2")
         left_b = self.make("K402LA", reference(self.costs))
@@ -93,11 +111,11 @@ class RefreshDependenciesTest(TestCase):
         right_b = self.costs.update(right_b["id"], {"remark": "独立"}, expected_version=1, actor="同事")
         changed = self.refresh.confirm(plan["token"], actor="确认", **target)
         self.assertEqual((changed["blocked"], changed["total"], changed["updated_models"], changed["updated_rows"]),
-                         ([], 1, 1, 1))
+                         ([], 1, 0, 0))
         self.assertEqual(self.current(left_b, right_a, right_b, parent), [left_b, right_a, right_b, parent])
-        self.assertEqual(self.current(left_a)[0]["net_cost"], "6")
+        self.assertEqual(self.current(left_a), [left_a])
         all_rows = self.confirm()
-        self.assertEqual((all_rows["blocked"], all_rows["updated_models"]), ([], 4))
+        self.assertEqual((all_rows["blocked"], all_rows["updated_models"]), ([], 5))
         saved = self.current(left_a, right_a, left_b, right_b, parent)
         self.assertEqual([r["net_cost"] for r in saved], ["6", "9", "3", "18", "24"])
         self.assertEqual([r["version"] for r in saved], [2, 2, 3, 3, 2])
@@ -109,7 +127,7 @@ class RefreshDependenciesTest(TestCase):
         child = self.make("BJ", reference(self.costs), fee("外箱", "6", "外包装"))
         parent = self.make("ARM", reference(self.costs, "BJ", "component", "2"), kind="arm")
         self.quote("3")
-        self.assertEqual(self.confirm(parent)["updated_models"], 1)
+        legacy_projection(self.costs, parent, child, "3", {child["items"][0]["id"]: {"unit_price": "3"}})
         self.assertEqual(self.current(child), [child])
         transfer = CostingTransferService(self.path)
         snapshot = transfer.export_snapshot()
@@ -127,7 +145,7 @@ class RefreshDependenciesTest(TestCase):
         with self.assertRaisesRegex(CostingValidationError, "制造成本"):
             transfer.preview(snapshot)
 
-    def test_parent_only_projection_can_fill_a_missing_child_rate_and_replay_after_full_refresh(self):
+    def test_only_full_refresh_fills_a_missing_child_rate_and_replays_its_new_version(self):
         with closing(connect(self.path)) as db:
             upsert_material_item(db, {"model": "8057", "code": "P1", "part": "主板",
                                       "spec_text": "2×300×1000", "pieces": "1"})
@@ -148,16 +166,16 @@ class RefreshDependenciesTest(TestCase):
 
         for target, filename in ((parent, "detail.sqlite3"), (None, "full.sqlite3")):
             result = self.confirm(target)
-            self.assertEqual((result["blocked"], result["updated_models"]), ([], 1))
             current, priced = self.current(child, parent)
             if target:
-                self.assertEqual(current, blank)
+                self.assertEqual((len(result["blocked"]), result["updated_models"]), (1, 0))
+                self.assertEqual((current, priced), (blank, parent))
             else:
+                self.assertEqual((result["blocked"], result["updated_models"]), ([], 2))
                 self.assertEqual(current["net_cost"], "23.55")
-            self.assertEqual((priced["net_cost"], priced["minimum_tax_price"]), ("23.55", "32.39"))
-            proof = priced["items"][0]["source_info"]["component_price"]
-            self.assertEqual(proof["version"], 2)
-            self.assertIn(proof["projection"], priced["source_info"]["projections"])
+                self.assertEqual((priced["net_cost"], priced["minimum_tax_price"]), ("23.55", "32.39"))
+                self.assertEqual(priced["items"][0]["source_info"]["component_price"], {"version": 3})
+                self.assertNotIn("projections", priced["source_info"])
             source_snapshot = CostingTransferService(self.path).export_snapshot()
             receiver = self.path.with_name(filename)
             connect(receiver).close()
@@ -167,7 +185,7 @@ class RefreshDependenciesTest(TestCase):
             transfer.apply(source_snapshot, actor="接入", expected_digest=summary["digest"])
             self.assertEqual(transfer.export_snapshot(), source_snapshot)
 
-    def _refresh_three_levels(self, *, count, quantity):
+    def _legacy_three_levels(self, *, count, quantity):
         leaf = self.make("BALL", fee("球座", "7.2"), dict(
             category="球头组件", name="微调", mode="unit", quantity=quantity, unit_price="8.000000000000000001"))
         inner = reference(self.costs, "BALL", "component")
@@ -177,8 +195,7 @@ class RefreshDependenciesTest(TestCase):
         revised = self.costs.update(leaf["id"], {"items": [
             leaf["items"][0], dict(leaf["items"][1], unit_price="8.000000000000000002")
         ]}, expected_version=1, actor="核算")
-        result = self.confirm(arm)
-        self.assertEqual((result["blocked"], result["updated_models"], result["updated_rows"]), ([], 1, count))
+        legacy_descendant(self.costs, arm)
         self.assertEqual(self.current(leaf, middle), [revised, middle])
         saved, = self.current(arm)
         expected = (Fraction("7.2") + Fraction("8.000000000000000002") * Fraction(quantity)) * count * count
@@ -186,7 +203,7 @@ class RefreshDependenciesTest(TestCase):
         return middle, saved
 
     def test_rebuilt_projection_must_match_the_exact_grandchild_revision(self):
-        middle, saved = self._refresh_three_levels(count=1, quantity="0.1")
+        middle, saved = self._legacy_three_levels(count=1, quantity="0.1")
         self.assertEqual(saved["minimum_tax_price"], "11.01")
         snapshot = CostingTransferService(self.path).export_snapshot()
         recipient = self.path.with_name("target.sqlite3")
@@ -224,7 +241,7 @@ class RefreshDependenciesTest(TestCase):
         self.assertEqual(CostingService(recipient).list()["total"], 0)
 
     def test_repeated_500_by_500_component_prices_share_one_transferable_projection(self):
-        middle, saved = self._refresh_three_levels(count=500, quantity="0.100000000000000001")
+        middle, saved = self._legacy_three_levels(count=500, quantity="0.100000000000000001")
         self.assertEqual(saved["minimum_tax_price"], "2750000.01")
         (key, changes), = saved["source_info"]["projections"].items()
         self.assertEqual(key, projection_id(changes))
@@ -240,6 +257,16 @@ class RefreshDependenciesTest(TestCase):
         self.assertEqual((result["records"], result["revisions"]), (3, 5))
         self.assertEqual(CostingService(recipient).get(saved["id"]), saved)
         self.assertEqual(transfer.export_snapshot()["digest"], snapshot["digest"])
+        # Both prices are already equal to the legacy projection. Only the
+        # committed middle revision can replace the historical evidence.
+        plan = self.confirm()
+        self.assertEqual((plan["updated_models"], plan["updated_rows"], plan["blocked"]), (2, 1000, []))
+        updated, = self.current(saved)
+        self.assertEqual(read_amount(updated, "net_cost"), read_amount(saved, "net_cost"))
+        self.assertNotIn("projections", updated["source_info"])
+        for line in updated["items"]:
+            self.assertEqual(line["source_info"]["component_price"], {"version": 2})
+        self.assertEqual(CostingTransferService(self.path).export_snapshot()["revisions"][:5], snapshot["revisions"])
 
     def test_normalized_duplicate_child_checks_each_line_mode_even_when_the_price_is_cached(self):
         ref = dict(category="球头组件", name="球头", component=True, mode="unit", product_code="BALL", quantity="1")
@@ -363,7 +390,7 @@ class RefreshDependenciesTest(TestCase):
         tubes.save({**tubes.get_item(key), "active": 0}, actor="采购")
         before = self.current(tube, mid, top)
         result = self.confirm(top)
-        self.assertEqual((result["updated_models"], len(result["blocked"])), (0, 3))
+        self.assertEqual((result["updated_models"], len(result["blocked"])), (0, 0))
         plan = self.confirm()
         self.assertEqual((plan["updated_models"], len(plan["blocked"])), (2, 3))
         self.assertEqual({issue["codes"] for issue in plan["blocked"]}, {"K402LA", "MID", "ARM"})
@@ -447,6 +474,49 @@ class RefreshDependenciesTest(TestCase):
             self.assertEqual(self.confirm()["updated_rows"], 0)
         self.assertEqual(CostingTransferService(self.path).export_snapshot()["format_version"], 8)
 
+    def test_detail_reads_only_saved_component_versions_and_never_binds_a_descendant(self):
+        def material(**options):
+            with closing(connect(self.path)) as conn, conn:
+                return upsert_material_item(conn, dict(model="8057", part="主板", code="P1",
+                                                       spec_text="2×300×1000", pieces="1") | options)
+
+        def rate(price):
+            prices = MaterialPriceService(self.costs)
+            change = prices.request("SPHC", price)
+            prices.apply(change, prices.preview(change)["digest"], actor="采购")
+
+        original = material()
+        leaf = self.make("BUSH", dict(name="主板", category="衬套组件", mode="weight", weight="1",
+                                      unit_price="3", product_code="P1", scrap_expected=True),
+                         fee("待录", None), fee("运费", "5", "成品运费"), kind="bushing", scrap_credit_override="0")
+        mid = self.make("BALL", reference(self.costs, "BUSH", "component"), fee("箱", "2", "外包装"))
+        top = self.make("ARM", reference(self.costs, "BALL", "component"), kind="arm")
+        rate("5.123")
+        for target in (top, mid):
+            plan = self.confirm(target)
+            self.assertEqual((plan["blocked"], plan["details"]), ([], []))
+        self.assertEqual(self.current(leaf, mid, top), [leaf, mid, top])
+
+        first = self.confirm(leaf)
+        self.assertIn("首次绑定材料 P1", first["details"][0]["rows"][0]["source"])
+        bound, = self.current(leaf)
+        self.assertTrue(bound["items"][0]["grade_source"]["source_id"])
+        self.assertEqual(self.confirm(top)["updated_rows"], 0)
+        material(id=original, active="0")
+        material(spec_text="4×300×1000")
+        rate("8")
+        self.assertEqual(len(self.confirm(bound)["blocked"]), 1)
+        self.assertEqual(self.confirm(mid)["updated_rows"], 1)
+        self.assertEqual(self.confirm(top)["updated_rows"], 1)
+        child, middle, arm = self.current(leaf, mid, top)
+        self.assertEqual(child, bound)
+        self.assertEqual([r["net_cost"] for r in (child, middle, arm)], ["10.123", "7.123", "5.123"])
+        for row in (middle, arm):
+            self.assertEqual(row["items"][0]["source_info"]["component_price"], {"version": 2})
+            self.assertNotIn("projections", row["source_info"])
+        self.assertEqual(len(self.confirm()["blocked"]), 3)
+        self.assertEqual(CostingTransferService(self.path).export_snapshot()["format_version"], 8)
+
     def test_equal_price_replacement_requires_a_new_preview_and_never_replaces_a_confirmed_identity(self):
         def material(**fields):
             with closing(connect(self.path)) as conn, conn:
@@ -480,7 +550,7 @@ class RefreshDependenciesTest(TestCase):
         self.assertEqual(CostingTransferService(self.path).export_snapshot()["format_version"], 8)
 
     def test_copied_estimate_keeps_projected_history_only_while_bound(self):
-        _, arm = self._refresh_three_levels(count=1, quantity="0.1")
+        _, arm = self._legacy_three_levels(count=1, quantity="0.1")
         line = arm["items"][0]
         parked = dict(line, mode="estimate", estimate_mode="unit", amount="7",
                       copy_price_from={"id": arm["id"], "version": arm["version"], "item_id": line["id"]},
@@ -509,7 +579,7 @@ class RefreshDependenciesTest(TestCase):
         receiver = CostingService(remote)
         for service, price in ((self.costs, "9"), (receiver, "10")):
             service.update(leaf["id"], {"items": [fee("球销", price)]}, expected_version=1, actor="编辑")
-        self.confirm(arm)
+        legacy_descendant(self.costs, arm)
         self.assertEqual(self.current(middle), [middle])
         self.assertEqual(self.current(arm)[0]["net_cost"], "9")
         self.make("OTHER", fee("球销", "1"))
@@ -539,7 +609,7 @@ class RefreshDependenciesTest(TestCase):
         target.apply(common, actor="接入", expected_digest=common["digest"])
         receiver = CostingService(remote)
         receiver.update(leaf["id"], {"items": [fee("球销", "10")]}, expected_version=2, actor="编辑")
-        self.confirm(arm)
+        legacy_descendant(self.costs, arm)
         incoming = source.export_snapshot()
         with closing(connect(remote)) as db, db:
             db.execute("BEGIN IMMEDIATE")
@@ -592,10 +662,10 @@ class RefreshDependenciesTest(TestCase):
                          for code in ("SAFE", "BLOCKED")]
         self.costs.update(leaf["id"], {"items": [fee("球销", "9")]}, expected_version=1, actor="编辑")
         receiver = self._clone_receiver()
-        self.confirm(safe)  # Project through B1 using the shared C1 v2.
+        legacy_descendant(self.costs, safe)  # Project through B1 using the shared C1 v2.
         for service, price in ((self.costs, "10"), (receiver, "11")):
             service.update(leaf["id"], {"items": [fee("球销", price)]}, expected_version=2, actor="编辑")
-        self.confirm(blocked)  # Only this intermediate revision uses the conflicting C1 v3.
+        legacy_descendant(self.costs, blocked)  # Only this intermediate revision uses the conflicting C1 v3.
         self.costs.update(blocked["id"], {"items": [fee("工费", "2")]}, expected_version=2, actor="编辑")
         self._merge(receiver, conflicts={"C1", "BLOCKED"}, accepted={"SAFE"})
         self.assertEqual(receiver.get(safe["id"])["net_cost"], "9")

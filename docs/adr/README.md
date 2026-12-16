@@ -72,3 +72,5 @@ ADR 用于记录难以撤销或会影响多个领域的决定。新增框架、�
 - [ADR 0071 成本接入后按普通明细计价](0071-costing-normal-entry.md)
 - [ADR 0072 本机成本账本一次性切换](0072-local-cost-cutover.md)
 - [ADR 0073 按已录金额计算成本](0073-costing-recorded-amounts.md)
+- [ADR 0074 询价号码只来自产品目录](0074-inquiry-catalog-codes.md)
+- [ADR 0075 单张更新引用已保存的组件制造成本](0075-costing-saved-components.md)

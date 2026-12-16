@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {applyCostPart, attachPartPicker, beginPartSearch, changeCostMode, currentComponent} from "../../static/pages/costing_part_picker.js";
+import {applyCostPart, attachPartPicker, beginPartSearch, changeCostMode, componentRestores, currentComponent} from "../../static/pages/costing_part_picker.js";
 import {createLineCategories} from "../../static/pages/costing_line_category.js";
 import {matchPartCategories} from "../../static/pages/costing_part_category.js";
 import {blankCostItem, editableCostPayload} from "../../static/pages/costing_edit.js";
@@ -317,4 +317,38 @@ test("resuming a component takes only its current exact manufacturing price or k
     globalThis.fetch = fetch;
     globalThis.location = location;
   }
+});
+
+test("a component result belongs only to the latest uninterrupted intent on that row", () => {
+  const restoring = componentRestores();
+  const select = () => ({value: "unit", isConnected: true, setAttribute() {}, removeAttribute() {}});
+  const source = {kind: "component", id: "B"};
+  const first = {mode: "estimate", cost_source: source, amount: "20"};
+  const second = {...first};
+  const control = select();
+  const old = restoring.begin(first, control);
+  const other = restoring.begin(second, select());
+  assert.equal(restoring.cancel(first), true);
+  first.amount = "42";
+  assert.equal(control.value, "estimate");
+  assert.ok(old.signal.aborted);
+  control.value = "unit";
+  const latest = restoring.begin(first, control);
+  assert.equal(old.finish(), false);
+  assert.equal(restoring.size, 2);
+  assert.equal(other.finish(), true);
+  assert.equal(latest.finish(), true);
+  assert.equal(first.amount, "42");
+  assert.equal(restoring.size, 0);
+
+  const changedSource = restoring.begin(first, control);
+  first.cost_source = {...source};
+  assert.equal(changedSource.finish(), false);
+  const removed = restoring.begin(first, control);
+  control.isConnected = false;
+  assert.equal(removed.finish(), false);
+  const stale = restoring.begin(second, select());
+  restoring.clear();
+  assert.equal(stale.finish(), false);
+  assert.equal(restoring.size, 0);
 });

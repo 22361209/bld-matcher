@@ -1,6 +1,7 @@
 """Choices and initial values supplied to the cost sheet editor."""
 
 from .line_categories import CATEGORY_SHORTCUTS, CategoryCatalog
+from .values import CostingValidationError, decimal_text, number
 
 
 _TEMPLATE_LINES = {
@@ -24,6 +25,26 @@ _TEMPLATE_MODES = {"主板": "weight", "电泳": "weight", "运费": "freight", 
                    **dict.fromkeys(_BY_PIECE, "unit")}
 
 
+def _priced_reference(group, entry):
+    """Project an unambiguous price for the editor only. Keep the original transfer intact."""
+    option = dict(entry)
+    prices = set()
+    for field in ("amount", "unit_price"):
+        raw = option.pop(field, None)
+        if isinstance(raw, str) and not raw.strip():
+            continue
+        try:
+            value = number(raw, field)
+        except CostingValidationError:
+            return None
+        if value is not None:
+            prices.add(value)
+    if len(prices) != 1:
+        return None
+    field, unit = ("unit_price", "元/箱") if group == "cartons" else ("amount", "元/行")
+    return {**option, field: decimal_text(prices.pop()), "price_unit": unit}
+
+
 def editor_choices(references: dict, catalog: CategoryCatalog | None = None) -> dict:
     catalog = catalog or CategoryCatalog()
     choices = {}
@@ -32,8 +53,8 @@ def editor_choices(references: dict, catalog: CategoryCatalog | None = None) -> 
         choices[group] = []
         if not isinstance(entries, list):
             continue
-        for entry in entries:
-            if not isinstance(entry, dict):
+        for raw in entries:
+            if not isinstance(raw, dict) or (entry := _priced_reference(group, raw)) is None:
                 continue
             key = "外包装" if group == "cartons" else entry.get("category")
             category = catalog.defaults.get(key, "") if isinstance(key, str) else ""

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {applyCostReference, blankCostItem, calculationIssues, costAmountLabel, costingListReturnUrl, createCostPreviewGate, createCostTemplate, editableCostPayload, isCostCalculationField} from "../../static/pages/costing_edit.js";
+import {applyCostReference, blankCostItem, calculationIssues, costAmountLabel, costingListReturnUrl, createCostPreviewGate, createCostTemplate, editableCostPayload, isCostCalculationField, rememberCartonMeasurements} from "../../static/pages/costing_edit.js";
 import {costQuantityLabel, setCostInput} from "../../static/pages/costing_numbers.js";
 import {createLineCategories} from "../../static/pages/costing_line_category.js";
 
@@ -160,6 +160,45 @@ test("choosing a carton keeps its number and specification in separate editable 
   });
 });
 
+test("carton prices update only supplied measurements for the same code and specification", () => {
+  const item = {mode: "package", name: "加厚箱", category: "外包装", product_code: "BOX-AUDIT", spec: "20×10×10",
+    unit_price: "8", units_per_box: "2", strap_rate: "0.5", length: "20", width: "10", height: "10"};
+  const reference = {code: item.product_code, name: item.spec, unit_price: "10"};
+  const noPrompt = () => assert.fail("same code");
+  const original = {...item};
+  applyCostReference(item, reference, noPrompt);
+  assert.deepEqual(item, {...original, unit_price: "10"});
+  applyCostReference(item, {...reference, name: "", length: "21", width: null, height: "  "}, noPrompt);
+  assert.deepEqual(item, {...original, unit_price: "10", length: "21"});
+  for (const replacement of [{name: "30×15×12"}, {code: "BOX-B"}]) {
+    const changed = {...original};
+    applyCostReference(changed, {...reference, ...replacement, width: "15"}, () => true);
+    const [row] = editableCostPayload({items: [changed]}).items;
+    assert.deepEqual([row.length, row.width, row.height, row.units_per_box, row.strap_rate], ["", "15", "", "2", "0.5"]);
+  }
+  const unnamed = {...original, product_code: "", spec: ""};
+  applyCostReference(unnamed, {unit_price: "10"}, noPrompt);
+  assert.equal(unnamed.length, "");
+});
+
+test("editing the code or specification before selection cannot transfer the old measurements", () => {
+  const original = {mode: "package", product_code: "BOX-A", spec: "20×10×10", length: "20", width: "10", height: "10"};
+  for (const edit of [{spec: "30×10×10"}, {spec: ""}, {product_code: "BOX-B"}]) {
+    const item = {...original};
+    rememberCartonMeasurements(item);
+    Object.assign(item, edit);
+    applyCostReference(item, {code: item.product_code, name: item.spec || "30×10×10", unit_price: "10"}, () => true);
+    assert.deepEqual([item.length, item.width, item.height], ["", "", ""]);
+  }
+  const item = {...original};
+  rememberCartonMeasurements(item);
+  item.spec = "30×15×12";
+  item.length = "30";
+  rememberCartonMeasurements(item, ["length"]);
+  applyCostReference(item, {code: item.product_code, name: item.spec, unit_price: "10"}, () => true);
+  assert.deepEqual([item.length, item.width, item.height], ["30", "", ""]);
+});
+
 test("declining a different carton specification leaves every field intact", () => {
   const item = {mode: "package", name: "手填名称", category: "包装", spec: "54×31×22", product_code: "手填编码", unit_price: "9"};
   const original = {...item};
@@ -179,7 +218,7 @@ test("declining a different carton specification leaves every field intact", () 
 test("choosing references can replace defaults while preserving explicit attributes, including blank", () => {
   for (const attribute of ["自制", "委外加工", ""]) {
     const item = {...blankCostItem(), mode: "package", material_attribute: attribute};
-    applyCostReference(item, {name: "42×31×15.5", material_attribute: "外购"}, () => true, true);
+    applyCostReference(item, {name: "42×31×15.5", unit_price: "8", material_attribute: "外购"}, () => true, true);
     assert.equal(item.material_attribute, attribute);
   }
   const item = blankCostItem();
@@ -373,7 +412,7 @@ test("reference fees only set an explicit default if no category was selected", 
   for (const [current, assigned, expected] of [["", "外箱耗材", "外箱耗材"], ["专用纸箱", "外箱耗材", "专用纸箱"],
     ["悬挂球头", "", "悬挂球头"]]) {
     const carton = {mode: "package", category: current};
-    applyCostReference(carton, {name: "20×20×15", category: assigned}, null, false, categories);
+    applyCostReference(carton, {name: "20×20×15", unit_price: "8", category: assigned}, null, false, categories);
     assert.equal(carton.category, expected);
   }
 });
@@ -475,5 +514,20 @@ test("a change to material identity invalidates manufacturing totals even withou
   }
   for (const key of ["remark", "brand", "models", "review_note"]) {
     assert.equal(isCostCalculationField(key, true), false, key);
+  }
+});
+
+test("an unusable reference never clears a manual price, including an explicit zero", () => {
+  for (const mode of ["package", "fixed"]) {
+    const item = {mode, amount: "8", unit_price: "0", units_per_box: "2", name: "原行"};
+    const before = {...item};
+    for (const ref of [{}, {unit_price: "10", amount: "2"}, {unit_price: "", amount: null}]) {
+      assert.equal(applyCostReference(item, ref), false);
+      assert.deepEqual(item, before);
+    }
+    const field = mode === "package" ? "unit_price" : "amount";
+    assert.ok(applyCostReference(item, {name: "新行", [field]: "10"}));
+    assert.equal(item[field], "10");
+    assert.equal(item.units_per_box, "2");
   }
 });

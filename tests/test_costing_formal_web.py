@@ -65,7 +65,7 @@ class CostingFormalWebTest(WebAppTestBase):
         self.assertNotIn("独立试用", navigation)
         self.assertNotIn('href="/costs/import"', body)
         self.assertIn('href="/costs/new"', body)
-        references = {"cartons": [{"name": "54*41*15.5"}], "rates": [{"name": "电泳"}]}
+        references = {"cartons": [{"name": "54*41*15.5", "unit_price": "8"}], "rates": [{"name": "电泳", "amount": "0"}]}
         with patch.object(self.service, "references", return_value=references):
             editor = self.client.get("/costs/new").get_data(as_text=True)
         self.assertNotIn("approved_cost", editor)

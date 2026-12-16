@@ -26,8 +26,8 @@ class CostingCategoriesTest(TestCase):
             self.assertEqual(match_category(keyword), "", keyword)
 
     def test_template_and_references_supply_only_fixed_categories(self):
-        choices = editor_choices({"cartons": [{"name": "32*12*42"}], "rates": [
-            {"name": "电泳"}, {"name": "焊接管", "category": "本体表面处理"}]})
+        choices = editor_choices({"cartons": [{"name": "32*12*42", "unit_price": "10"}], "rates": [
+            {"name": "电泳", "amount": "1"}, {"name": "焊接管", "amount": "0", "category": "本体表面处理"}]})
         self.assertEqual(choices["category_aliases"], CATEGORY_ALIASES)
         for rows in choices["templates"].values():
             self.assertTrue(all(row["category"] in CATEGORY_ROLES for row in rows))

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from copy import deepcopy
+from io import BytesIO
 import json
 from pathlib import Path
 import sqlite3
@@ -50,6 +52,55 @@ class CostingTransferTest(unittest.TestCase):
         snapshot = self.compile(*sheets, references=references)
         self.exporter.apply(snapshot, actor="管理员", expected_digest=snapshot["digest"])
         return next(r for r in snapshot["records"] if r["code"] == sheets[0]["code"])
+
+    def test_carton_basis_replays_old_and_new_prices_without_accepting_mixed_totals(self):
+        from app.modules.costing.business_sync import apply_costing, export_costing, preview_costing
+
+        box = dict(name="箱", category="外包装", mode="package", unit_price="10", units_per_box="2", strap_rate="0.5")
+        old = self.compile(self.sheet(items=[dict(category="焊接组件", name="本体", amount="10"), box],
+                                      expected_net="15", expected_manufacturing="10"))
+        # Freeze the old v8 result independently of the calculator under test.
+        for row in (old["records"][0], old["revisions"][0]["after"]):
+            row.pop("carton_basis", None)
+            row["items"][1]["line_total"] = None
+            row.update(calculated_cost="10", known_subtotal="10", effective_cost="10", net_cost="10",
+                       minimum_tax_price="13.75", suggested_tax_price="13.75")
+        old["digest"] = snapshot_digest(old)
+        self.assertEqual(self.receiver.preview(old)["totals"][0]["minimum_tax_price"], "13.75")
+        self.receiver.apply(old, actor="qa", expected_digest=old["digest"])
+        key = old["records"][0]["id"]
+        first = self.target_service.get(key)
+        self.assertEqual(first["minimum_tax_price"], "13.75")
+        self.assertEqual(self.target_service.preview({}, previous=first)["minimum_tax_price"], "20.63")
+        self.assertEqual(self.receiver.export_snapshot(), old)
+        saved = self.target_service.update(key, {}, expected_version=1, actor="qa")
+        self.assertEqual((saved["minimum_tax_price"], saved["items"][1]["line_total"]), ("20.63", "5"))
+        mixed = self.receiver.export_snapshot()
+        self.assertEqual(mixed["revisions"][0], old["revisions"][0])
+        incoming = transfer_codec.read_transfer(BytesIO(b"".join(transfer_codec.transfer_chunks(mixed))))
+        self.exporter.apply(incoming, actor="qa", expected_digest=incoming["digest"])
+        self.assertEqual(self.exporter.export_snapshot(), mixed)
+        with closing(sqlite3.connect(self.source)) as db, db:
+            self.assertEqual(export_costing(db)["digest"], mixed["digest"])
+            self.assertEqual(preview_costing(db, incoming)["counts"]["unchanged"], 1)
+            db.execute("BEGIN IMMEDIATE")
+            for version, change in ((0, "mark"), (0, "total"), (1, "unmark"), (1, "unknown"), (1, "total")):
+                bad = deepcopy(mixed)
+                after = bad["revisions"][version]["after"]
+                if change == "total":
+                    after["items"][1]["line_total"] = "6"
+                elif change == "unmark":
+                    after.pop("carton_basis")
+                else:
+                    after["carton_basis"] = saved["carton_basis"] if change == "mark" else "unknown"
+                bad = transfer_codec.read_transfer(BytesIO(b"".join(transfer_codec.transfer_chunks(bad))))
+                bad["digest"] = snapshot_digest(bad)
+                with self.subTest(version=version, change=change):
+                    with self.assertRaises(CostingValidationError):
+                        self.exporter.preview(bad)
+                    with self.assertRaises(CostingValidationError):
+                        apply_costing(db, bad, set())
+            self.assertEqual(db.total_changes, 0)
 
     def test_only_archived_revisions_may_contain_an_approved_cost(self):
         for amount, minimum in (("80", "110"), ("0", "0")):

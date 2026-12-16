@@ -96,6 +96,30 @@ class _EditorCase(WebAppTestBase):
 
 
 class EditorRoundTripTest(_EditorCase):
+    def test_carton_reference_preview_save_and_component_lookup(self):
+        from unittest.mock import patch
+        from tests.costing_examples import check_sample
+
+        box = dict(name="纸箱", category="外包装", mode="package", product_code="BOX-AUDIT", spec="20×10×10",
+                   length="20", width="10", height="10", unit_price="9", units_per_box="2", strap_rate="0.5")
+        child = self.service.create(dict(code=self.code, kind="ball", items=[
+            dict(name="本体", category="球头组件", amount="10"), box]), actor="qa")
+        url = "/costs/" + child["id"]
+        options = [dict(code=box["product_code"], name=spec, unit_price="10") for spec in (box["spec"], "30×15×12")]
+        with patch.object(self.service, "references", return_value={"cartons": options}):
+            same = self.save(url, self.editor(url, "applyCostReference(items[1],refs.cartons[0],()=>true);"))
+            self.check_price("15.65", "21.52", "10")
+            changed = self.save(url, self.editor(url, "applyCostReference(items[1],refs.cartons[1],()=>true);"))
+        self.assertEqual([same["items"][1][k] for k in ("length", "width", "height")], ["20", "10", "10"])
+        row = changed["items"][1]
+        self.assertEqual([row[k] for k in ("length", "width", "height", "strap_rate")], [None, None, None, "0.5"])
+        self.assertEqual(row["spec"], "30×15×12")
+        self.check_price("15", "20.63", "10")
+        candidate, = self.service.lookup_prices(self.code)
+        self.assertEqual(candidate["unit_price"], "10")
+        check_sample(self, "本体10纸箱10装2同箱保留尺寸及换箱缺尺寸", same["items"][1]["line_total"],
+                     same["minimum_tax_price"], row["line_total"], changed["minimum_tax_price"])
+
     def test_restoring_fixed_fee_honors_an_explicit_amount_equal_to_the_estimate(self):
         url = self.create({"category": "焊接组件", "name": "焊接工费", "amount": "2"})
         mode = 'import {changeCostMode} from "./static/pages/costing_part_picker.js";'

@@ -98,7 +98,12 @@ class GradeIdentityTest(TestCase):
         set_price(self.costs, "9")
         for r in parents:
             detail = self.confirm(record_id=r["id"], version=1)
-            self.assertEqual((detail["updated_rows"], len(detail["blocked"])), (0, 2))
+            # A parent alone consumes the saved child, never its replaced raw material.
+            self.assertEqual((detail["updated_rows"], detail["blocked"]), (0, []))
+            self.assertEqual(self.costs.get(r["id"]), r)
+        for child in saved:
+            direct = self.confirm(record_id=child["id"], version=child["version"])
+            self.assertEqual([issue["codes"] for issue in direct["blocked"]], [child["code"]])
         plan = self.confirm()
         self.assertEqual({entry["codes"] for entry in plan["blocked"]}, {r["code"] for r in saved + parents})
         self.assertEqual((plan["updated_models"], plan["updated_rows"]), (1, 1))

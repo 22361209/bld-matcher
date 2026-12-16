@@ -16,7 +16,7 @@ _METADATA = ("id", "version", "created_at", "updated_at", "created_by", "updated
 def detail_snapshot(record: dict) -> dict:
     inputs = dict(record)
     inputs.pop("approved_cost", None)
-    calculated = calculate_cost(inputs, preview=record["source"] == "migrated")
+    calculated = calculate_cost(inputs, preview=record["source"] == "migrated", use_saved_carton_basis=True)
     record_component_uses(calculated, [{} for _ in calculated["items"]])
     return {**calculated, **{key: record[key] for key in _METADATA}}
 
@@ -59,11 +59,14 @@ def replay_snapshot(record: dict) -> dict:
     if record["source"] == "migrated" and "approved_cost" in record:
         raise CostingValidationError("迁入单不接受整单核定。")
     if "intake" in record:
+        if "carton_basis" in record:
+            raise CostingValidationError("接入首版不能包含新版纸箱计价依据。")
         original = original_input(record)
         current = adopt(original, detail_snapshot)
         return current if current == record else adopt(original, _prior_totals)
     calculated = detail_snapshot(record)
-    if calculated == record:
+    # A marked revision can only use the current totals, never a legacy fallback.
+    if calculated == record or "carton_basis" in record:
         return calculated
     before_body_rule = (record["source"] != "migrated" and "请添加产品本体制造明细" not in record.get("issues", []))
     calculated = _prior_totals(record, before_body_rule=before_body_rule)

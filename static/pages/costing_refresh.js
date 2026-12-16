@@ -73,7 +73,7 @@ if (dialog) {
     try {
       const data = await request("preview", body);
       status.textContent = `共 ${data.total} 单，将更新 ${data.updated_models} 单、${data.updated_rows} 行。保留 ${data.estimates} 行暂估。` +
-        (scope === "sheet" ? "子组件按最新资料试算，不改写其他子单。" : "");
+        (scope === "sheet" ? "组件取已保存的制造成本。需要采用新材料价时请先更新子单。" : "");
       results(content, data);
       pending = {...body, token: data.token};
       apply.hidden = !data.updated_rows;

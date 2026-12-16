@@ -11,6 +11,33 @@ from app.modules.costing.domain import CostingValidationError, calculate_cost, w
 
 
 class CostingPricingTest(unittest.TestCase):
+    def test_carton_and_strap_have_independent_inputs_and_share_exact_division(self):
+        box = dict(category="外包装", name="纸箱", mode="package", unit_price="8", units_per_box="11",
+                   length="20", width="10", height="10", strap_rate="0.5")
+
+        def calculate(**changes):
+            return calculate_cost(dict(code="QA", items=[dict(box, **changes)]))
+
+        for key in ("length", "width", "height", "strap_rate"):
+            with self.subTest(key=key):
+                record = calculate(**{key: None})
+                row, = record["items"]
+                self.assertIsNone(row[key])
+                self.assertTrue(row["issues"])
+                self.assertEqual((row["line_total_fraction"], record["minimum_tax_price"]), ("8/11", "1"))
+        zero = calculate(length=None, strap_rate="0")
+        self.assertEqual(zero["items"][0]["issues"], [])
+        self.assertNotIn("carton_basis", zero)
+        self.assertEqual(calculate(length=None, unit_price="0")["minimum_tax_price"], "0")
+        for key in ("unit_price", "units_per_box"):
+            record = calculate(**{key: None}, length=None)
+            self.assertIsNone(record["items"][0]["line_total"])
+            self.assertIsNone(record["minimum_tax_price"])
+        for invalid in (dict(units_per_box=0), dict(strap_rate="-1"), dict(width="-1"),
+                        dict(unit_price="1000000000000", units_per_box="0.1")):
+            with self.assertRaises(CostingValidationError):
+                calculate(length=None, **invalid)
+
     def test_exact_fraction_prices_across_package_counts_and_cent_boundaries(self):
         # Compare the exact total and the final cent against an independent calculation.
         prices = ("0.01", "10.07", "80", "79.999999999999999999", "80.000000000000000001")

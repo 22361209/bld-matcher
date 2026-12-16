@@ -139,10 +139,49 @@ async function lookupParts(panel, query, signal) {
 }
 
 // A parked choice is an identity, not a current price. Never substitute a same-code purchase.
-export async function currentComponent(panel, source) {
-  const parts = await lookupParts(panel, source.code, AbortSignal.timeout(15000));
+export async function currentComponent(panel, source, signal) {
+  const timeout = AbortSignal.timeout(15000);
+  const parts = await lookupParts(panel, source.code, signal ? AbortSignal.any([signal, timeout]) : timeout);
   return parts.find(part => trimmed(part.unit_price) && ["kind", "id", "code", "origin", "supplier_id"]
     .every(key => part.cost_source?.[key] === source[key]));
+}
+
+// Keep the estimate editable until its own lookup succeeds. Aborting alone
+// cannot invalidate a response that has already arrived.
+export function componentRestores() {
+  const pending = new Map();
+  const cancel = (item, resetMode = true) => {
+    const request = pending.get(item);
+    if (!request) return false;
+    pending.delete(item);
+    request.controller.abort();
+    request.target.removeAttribute("aria-busy");
+    if (resetMode) request.target.value = item.mode;
+    return true;
+  };
+  return {
+    get size() { return pending.size; },
+    cancel,
+    clear() { for (const item of pending.keys()) cancel(item); },
+    begin(item, target) {
+      cancel(item, false);
+      const source = item.cost_source;
+      const controller = new AbortController();
+      const request = {target, controller};
+      pending.set(item, request);
+      target.setAttribute("aria-busy", "true");
+      return {
+        signal: controller.signal,
+        finish() {
+          if (pending.get(item) !== request) return false;
+          pending.delete(item);
+          target.removeAttribute("aria-busy");
+          return target.isConnected && target.value === "unit" &&
+            item.cost_source === source && item.mode === "estimate";
+        },
+      };
+    },
+  };
 }
 
 function renderOption(part, id, index) {

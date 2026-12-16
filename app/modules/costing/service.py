@@ -72,13 +72,18 @@ def evaluate(repo, data, *, before=None, preview=False):
     return record
 
 
+def _inherit_identity(record, before):
+    """Carry only the permanent identity into a freshly calculated revision."""
+    record.update(id=before["id"], version=before["version"] + 1, created_at=before["created_at"],
+                  created_by=before["created_by"], source=before["source"])
+
+
 def _assign_identity(record, actor, *, before=None, source="manual"):
     now = _timestamp()
     if before is None:
         record.update(id=uuid4().hex, version=1, created_at=now, created_by=actor, source=source)
     else:
-        record.update(id=before["id"], version=before["version"] + 1, created_at=before["created_at"],
-                      created_by=before["created_by"], source=before["source"])
+        _inherit_identity(record, before)
     record.update(updated_at=now, updated_by=actor)
     for row in record["items"]:
         if not row["id"]:

@@ -1,4 +1,4 @@
-"""Explicit repricing. Build one consistent projection, then verify it again under the write lock."""
+"""Explicit repricing. Recheck the same saved or in-batch revisions under the write lock."""
 from __future__ import annotations
 
 from graphlib import CycleError, TopologicalSorter
@@ -9,10 +9,10 @@ from typing import NamedTuple
 from . import local_cutover
 from .stamping_identity import stamping_price_issue
 from .cost_basis import manufacturing_cost
-from .component_prices import refresh_basis, retain_projections
+from .component_prices import retain_projections
 from .domain import CostingNotFound, calculate_cost, displayed_cost
 from .price_sources import PriceSources, dependencies
-from .service import CostingService, _timestamp
+from .service import CostingService, _inherit_identity, _timestamp
 from .values import CostingConflict, CostingValidationError, decimal_text, number, text
 
 
@@ -28,8 +28,6 @@ class _ResolvedPrice(NamedTuple):
 def _reprice(before, changes, resolved):
     if not changes:
         return before
-    # The batch evidence is immutable and belongs only to the first revision.
-    before = {k: v for k, v in before.items() if k != "intake"}
     rows = []
     for row in before["items"]:
         edit = changes.get(row["id"])
@@ -48,9 +46,7 @@ def _reprice(before, changes, resolved):
             if "attribute" in edit:
                 row["material_attribute"] = edit["attribute"]
         rows.append(row)
-    if all(e["kind"] == "stamping" and e["price"] == e["old"] for e in changes.values()):
-        return {**before, "items": rows}
-    evaluated = calculate_cost({**before, "items": rows}, preview=True)
+    evaluated = calculate_cost({**before, "items": rows}, preview=True, use_saved_carton_basis=True)
     for i, (row, updated) in enumerate(zip(rows, evaluated["items"], strict=True), 1):
         if row["id"] in changes:
             if updated["line_total"] is None:
@@ -62,8 +58,10 @@ def _reprice(before, changes, resolved):
     if (evaluated.get("scrap_credit") != before.get("scrap_credit")
             or evaluated.get("scrap_credit_fraction") != before.get("scrap_credit_fraction")):
         raise CostingValidationError("复算会改变原废料抵减额，请先核对。")
-    # Replace all derived fields together, including the removal of a former ratio.
-    return {**{k: v for k, v in before.items() if not k.endswith("_fraction") and k != "approved_cost"}, **evaluated}
+    # Optional derived fields (e.g. credit_required) can disappear during calculation.
+    _inherit_identity(evaluated, before)
+    retain_projections(evaluated)
+    return evaluated
 
 
 def _detail(before, after, edits):
@@ -80,22 +78,22 @@ class _Plan:
     def __init__(self, repo, record_id, version):
         self.sources = PriceSources(repo)
         self.record_id = record_id
-        self.sheets = {r["id"]: r for r in repo.list(q="", kind="", status="", sort="code", limit=-1, offset=0)}
         if record_id is not None:
-            if record_id not in self.sheets:
+            sheet = repo.get(record_id)
+            if sheet is None:
                 raise CostingNotFound()
-            if type(version) is not int or self.sheets[record_id]["version"] != version:
+            if type(version) is not int or sheet["version"] != version:
                 raise CostingConflict("成本单版本已变化，请重新打开核对。")
-        elif version is not None:
-            raise CostingValidationError("更新范围无效。")
-        self.targets = set(self.sheets) if record_id is None else {record_id}
-        self.checked = {}
-        self.projected = {}
+            self.sheets = {record_id: sheet}
+        else:
+            if version is not None:
+                raise CostingValidationError("更新范围无效。")
+            self.sheets = {r["id"]: r for r in repo.list(q="", kind="", status="", sort="code", limit=-1, offset=0)}
+        self.checked = {key: sheet["version"] for key, sheet in self.sheets.items()}
+        self.prepared = {}
         self.resolved = {}
         self.updates = []
         self.prices = {}
-        self.bases = {}
-        self.projections = {}
         self.blocked = []
         self.details = []
         self.reviews = []
@@ -110,9 +108,13 @@ class _Plan:
             self.estimates += 1
             return None
         if src:
-            component = self.projected.get(src["id"]) if src["kind"] == "component" else None
-            if src["kind"] == "component" and component is None:
-                raise CostingValidationError(f"组件 {src['code']} 未找到或未通过更新核对。")
+            component = None
+            if src["kind"] == "component" and self.record_id is None:
+                # A batch can consume only a child that has passed this same plan.
+                # A detail lookup instead lets resolve() read the saved direct child.
+                component = self.prepared.get(src["id"])
+                if component is None:
+                    raise CostingValidationError(f"组件 {src['code']} 未找到或未通过更新核对。")
             cache_key = tuple(sorted(src.items()))
             if cache_key not in self.prices:
                 self.prices[cache_key] = self.sources.resolve(src, component=component)
@@ -120,7 +122,7 @@ class _Plan:
             if not candidate["unit_price"]:
                 raise CostingValidationError(f"{src['code']} 缺少有效单价或无法拆分制造成本。")
             return (candidate["unit_price"], src["code"], src, candidate["material_attribute"], None,
-                    candidate.get("unit_price_fraction"))
+                    candidate.get("unit_price_fraction"), candidate.get("component_price"))
         if mode == "weight":
             material, reason = self.sources.stamps.lookup(row)
             if material and not all(text(material[key], "grade_source", 500) for key in ("code", "sync_id")):
@@ -129,7 +131,7 @@ class _Plan:
                 grade = material["material_grade"]
                 if grade in self.sources.rates:
                     stamp = {"kind": "stamping", "source_id": material["sync_id"], "product_code": material["code"]}
-                    return self.sources.rates[grade], grade, stamp, None, material.get("master"), None
+                    return self.sources.rates[grade], grade, stamp, None, material.get("master"), None, None
                 reason = f"{grade or '未识别牌号'} 未维护材料单价"
             if reason and (row.get("weight_source") or row.get("grade_source") or row.get("auto_grade_price")):
                 raise CostingValidationError(reason)
@@ -150,19 +152,12 @@ class _Plan:
                 raise CostingValidationError(f"{sheet['code']} 第 {i} 行，{exc.message}") from exc
             if not choice:
                 continue
-            price, source, identity, attribute, master, ratio = choice
+            price, source, identity, attribute, master, ratio, proof = choice
             kind = identity["kind"]
             value = number(price, "unit_price")
             if value is None:
                 raise CostingValidationError(f"{source} 未提供有效单价。")
             price = decimal_text(value)
-            proof = None
-            if kind == "component":
-                key = identity["id"]
-                if key not in self.bases:
-                    self.bases[key] = refresh_basis(self.sheets[key], self.projected[key],
-                                                    writing_child=key in self.targets, projections=self.projections)
-                proof = self.bases[key]
             resolved[row["id"]] = _ResolvedPrice(price, source, identity, master, ratio, proof)
             changed_type = kind == "tube" and attribute != row.get("material_attribute")
             bind_grade = kind == "stamping" and not row.get("weight_source") and not row.get("grade_source")
@@ -170,8 +165,12 @@ class _Plan:
             same_price = same_display and ratio == row.get("unit_price_fraction")
             if same_display and not same_price:
                 source += "（精确单价变化）"
-            if same_price and not changed_type and not bind_grade:
+            replace_projection = kind == "component" and "projection" in row["source_info"].get("component_price", {})
+            if same_price and not changed_type and not bind_grade and not replace_projection:
                 continue
+            if proof:
+                note = "，采用已存版本，单价不变" if same_price else ""
+                source += f"（第 {proof['version']} 版{note}）"
             if bind_grade:
                 note = "，单价不变" if same_price else ""
                 source = f"{source}（首次绑定材料 {identity['product_code']}{note}）"
@@ -183,21 +182,10 @@ class _Plan:
                 edits[row["id"]].update(old_attribute=row.get("material_attribute"), attribute=attribute)
         return edits, resolved
 
-    def _dependencies(self):
-        # A detail preview follows only the selected sheet's component references.
-        # Missing references are reported by _lookup with their row number.
-        graph = {}
-        pending = set(self.targets)
-        while pending:
-            key = pending.pop()
-            sheet = self.sheets[key]
-            self.checked[key] = sheet["version"]
-            graph[key] = sorted(child for child in dependencies(sheet) if child in self.sheets)
-            pending.update(child for child in graph[key] if child not in graph)
-        return {key: graph[key] for key in sorted(graph)}
-
     def _project(self):
-        graph = self._dependencies()
+        # Only target sheets participate in the dependency order.
+        graph = {key: sorted(child for child in dependencies(sheet) if child in self.sheets)
+                 for key, sheet in sorted(self.sheets.items())}
         sorter = TopologicalSorter(graph)
         try:
             sorter.prepare()
@@ -209,16 +197,13 @@ class _Plan:
                 try:
                     edits, resolved = self._changes(sheet)
                     after = _reprice(sheet, edits, resolved)
-                    if edits and key in self.targets:
-                        retain_projections(after, self.projections)
                 except (CostingValidationError, CostingConflict) as exc:
-                    # No projection means every parent referencing this sheet
-                    # will also fail its own price lookup.
+                    # Leave this branch out of the batch, including its parents.
                     self._block(key, exc.message)
                 else:
-                    self.projected[key] = after
+                    self.prepared[key] = after
                     self.resolved[key] = resolved
-                    if edits and key in self.targets:
+                    if edits:
                         self.details.append(_detail(sheet, after, edits))
                         self.updates.append((sheet, after))
                 sorter.done(key)
@@ -228,10 +213,10 @@ class _Plan:
 
     def result(self):
         self._project()
-        result = {"total": len(self.targets), "updated_models": len(self.updates),
+        result = {"total": len(self.sheets), "updated_models": len(self.updates),
                   "updated_rows": sum(len(d["rows"]) for d in self.details), "details": self.details,
                   "blocked": self.blocked, "reviews": self.reviews, "estimates": self.estimates}
-        payload = json.dumps([self.record_id, sorted(self.targets), self.checked, self.resolved, result],
+        payload = json.dumps([self.record_id, sorted(self.sheets), self.checked, self.resolved, result],
                              sort_keys=True, ensure_ascii=False)
         # Even an identical update plan must be previewed on the replacement ledger.
         if local_cutover.requires_current_version(self.sources.connection):
@@ -259,7 +244,7 @@ class CostRefreshService:
                 raise CostingConflict("预览后成本或价格来源已变化，请重新预览。")
             now = _timestamp()
             for before, after in plan.updates:
-                after.update(version=before["version"] + 1, updated_by=actor, updated_at=now)
+                after.update(updated_by=actor, updated_at=now)
                 self.costing._save_edit(work.repository, before, after, actor)
             work.commit()
             return result

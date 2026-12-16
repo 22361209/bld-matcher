@@ -183,9 +183,11 @@ class IncompleteComponentGuardTest(TestCase):
                           expected_version=1, actor="核算")
         with self.assertRaises(CostingConflict):
             self.refresh.confirm(stale["token"], actor="核算")
-        for scope in ({"record_id": parent["id"], "version": 1}, {}):
+        for scope, blocked in (({"record_id": parent["id"], "version": 1}, set()),
+                               ({"record_id": middle["id"], "version": 1}, {"MID"}),
+                               ({}, {"MID", "TOP"})):
             plan = self.refresh.preview(**scope)
-            self.assertEqual({item["codes"] for item in plan["blocked"]}, {"MID", "TOP"})
+            self.assertEqual({item["codes"] for item in plan["blocked"]}, blocked)
             self.assertEqual(plan["updated_models"], 0 if scope else 1)
             self.refresh.confirm(plan["token"], actor="核算", **scope)
         self.assertEqual([self.costs.get(s["id"]) for s in (middle, parent)], [middle, parent])

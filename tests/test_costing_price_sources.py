@@ -4,6 +4,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 
+from tests.costing_legacy_projection import legacy_projection
+
 from app.database import connect
 from app.modules.costing.cost_basis import manufacturing_cost
 from app.modules.costing.cost_refresh import CostRefreshService
@@ -95,7 +97,7 @@ class PriceSourcesTest(TestCase):
         self.assertEqual(self.apply()["updated_models"], 0)
         self.assertEqual(len(self.costs.revisions(arm["id"])), 2)
 
-    def test_detail_projects_all_levels_without_rewriting_children_then_all_updates_them(self):
+    def test_detail_uses_saved_child_then_all_writes_three_real_versions(self):
         child = self.component()
         mid = self.sheet("MID", [self.row(kind="component"), fee("衬套组件", "镀锌", 1),
                                  fee("成品运费", "成品运费", 20)], kind="bushing")
@@ -103,14 +105,18 @@ class PriceSourcesTest(TestCase):
         self.assertEqual(top["net_cost"], "27")
         self.quote("3")
         stale = self.refresh.preview()
-        self.assertEqual(self.apply(top)["updated_models"], 1)
-        self.assertEqual(self.current(top)["net_cost"], "37")
-        self.assertEqual((self.current(child), self.current(mid)), (child, mid))
+        self.assertEqual(self.apply(top)["updated_models"], 0)
+        self.assertEqual([self.current(r) for r in (child, mid, top)], [child, mid, top])
+        plan = self.refresh.confirm(stale["token"], actor="核算")
+        self.assertEqual(plan["updated_models"], 3)
+        self.assertEqual((self.current(mid)["net_cost"], self.current(top)["net_cost"]), ("38.5", "37"))
+        for row in (self.current(mid), self.current(top)):
+            self.assertEqual(row["version"], 2)
+            self.assertEqual(row["items"][0]["source_info"]["component_price"], {"version": 2})
+            self.assertNotIn("projections", row["source_info"])
         with self.assertRaises(CostingConflict):
             self.refresh.confirm(stale["token"], actor="核算")
-        self.assertEqual(self.apply()["updated_models"], 2)
-        self.assertEqual(self.current(mid)["net_cost"], "38.5")
-        self.assertEqual(self.current(top)["version"], 2)
+        self.assertEqual(len(CostingTransferService(self.costs.db_path).export_snapshot()["revisions"]), 6)
 
     def test_estimate_is_an_entire_line_for_every_category_and_survives_repricing(self):
         rows = [{**fee(group, group, "1.5"), "mode": "estimate", "quantity": "9"} for group in CATEGORY_ROLES]
@@ -272,7 +278,7 @@ class PriceSourcesTest(TestCase):
         child = self.component()
         arm = self.sheet("ARM", [self.row(kind="component")])
         self.quote("3")
-        self.apply(arm)
+        legacy_projection(self.costs, arm, child, "17.5", {child["items"][0]["id"]: {"unit_price": "3"}})
         projected = self.current(arm)["items"][0]
         self.assertEqual(projected["unit_price"], "17.5")
         self.assertIn("projection", projected["source_info"]["component_price"])

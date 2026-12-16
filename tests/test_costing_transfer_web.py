@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from html import unescape
 import io
+import json
 import re
 import time
 from unittest.mock import patch
@@ -84,6 +86,34 @@ class CostingTransferWebTest(WebAppTestBase):
         self.assertEqual(self.client.post("/costs/transfer/apply", json={"preview_token": token},
                                          headers={"Accept": "application/json"}).status_code, 400)
         self.assertEqual(self.target.list()["total"], 0)
+
+    def test_references_offer_one_unambiguous_price_per_unit_without_changing_the_package(self):
+        from app.modules.costing.transfer_service import snapshot_digest
+
+        options = [
+            {"name": "单价", "unit_price": "10"}, {"name": "金额", "amount": "10.00"},
+            {"name": "相同", "unit_price": "10.0", "amount": 10}, {"name": "零", "unit_price": "", "amount": 0},
+            {"name": "高精度", "amount": "1.000000000000000001"},
+            {"name": "冲突", "unit_price": "10", "amount": "2"},
+            {"name": "精度不同", "unit_price": "1", "amount": "1.000000000000000001"},
+            {"name": "缺价"}, {"name": "异常", "unit_price": "10", "amount": "?"}, {"amount": "-1"},
+        ]
+        self.snapshot["references"] = {"rates": options, "cartons": options}
+        self.snapshot["digest"] = snapshot_digest(self.snapshot)
+        preview = self.preview()
+        self.assertEqual(preview.status_code, 200)
+        self.assertEqual(self.apply(preview.get_json()["preview_token"]).status_code, 200)
+        page = self.client.get("/costs/new").get_data(as_text=True)
+        choices = json.loads(unescape(re.search(r'data-references="([^"]+)"', page)[1]))
+        for group, field, unit in (("rates", "amount", "元/行"), ("cartons", "unit_price", "元/箱")):
+            visible = choices[group]
+            self.assertEqual([r["name"] for r in visible], ["单价", "金额", "相同", "零", "高精度"])
+            self.assertEqual([r[field] for r in visible], ["10", "10", "10", "0", "1.000000000000000001"])
+            for r in visible:
+                self.assertEqual(set(r) & {"amount", "unit_price"}, {field})
+                self.assertEqual(r["price_unit"], unit)
+        exported = read_transfer(io.BytesIO(self.client.get("/costs/transfer/export").data))
+        self.assertEqual(exported, self.snapshot)
 
     def test_transfer_requires_admin_even_for_cost_maintainers(self):
         from app.modules.admin.factory import get_admin_service

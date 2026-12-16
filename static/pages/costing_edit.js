@@ -1,5 +1,5 @@
 import {createWeightLookup, weightLookupControls, weightSourceDetails, showWeightOrigin} from "./costing_weight_lookup.js";
-import {applyCostPart, attachPartPicker, beginPartSearch, changeCostMode, currentComponent} from "./costing_part_picker.js";
+import {applyCostPart, attachPartPicker, beginPartSearch, changeCostMode, componentRestores, currentComponent} from "./costing_part_picker.js";
 import {rowActionButton as rowButton} from "../components/row_action_button.js";
 import {createScrapSummary} from "./costing_scrap.js";
 import {createLineCategories} from "./costing_line_category.js";
@@ -21,9 +21,25 @@ export const isCostCalculationField = (key, manufacturing = false) => key === "p
 
 export const blankCostItem = () => ({name: "", category: "", material_attribute: "自制", mode: "fixed", amount: "", quantity: "1", processing_fee: "0", review_note: ""});
 
+const referencePrice = (mode, option) => mode === "fixed" ? option.amount : option.unit_price;
+
+const cartonDimensions = ["length", "width", "height"];
+const measuredFor = new WeakMap();
+const cartonIdentity = item => ({code: text(item.product_code).trim(), spec: text(item.spec).trim()});
+
+// Typing a new code or spec does not make existing measurements belong to that carton.
+export const rememberCartonMeasurements = (item, fields = cartonDimensions) => {
+  const owners = measuredFor.get(item) || {};
+  const identity = cartonIdentity(item);
+  for (const field of fields) owners[field] = identity;
+  measuredFor.set(item, owners);
+};
+
 export const applyCostReference = (item, reference, confirmReplace, keepMaterialAttribute = false, categories) => {
+  const price = referencePrice(item.mode, reference);
+  if (!text(price).trim() || (reference.amount != null && reference.unit_price != null)) return false;
   if (item.mode === "fixed") {
-    item.amount = reference.amount;
+    item.amount = price;
     if (!item.name) item.name = reference.name;
     if (!item.category && item.name === reference.name) {
       item.category = reference.category || "";
@@ -34,11 +50,16 @@ export const applyCostReference = (item, reference, confirmReplace, keepMaterial
     return true;
   }
   if (item.mode !== "package") return false;
-  const spec = text(reference.name).trim();
-  const current = text(item.product_code).trim();
+  const previous = cartonIdentity(item);
   const partCode = text(reference.code).trim();
-  if (current && current !== partCode && !confirmReplace(`确认用纸箱「${spec}」替换当前编码「${current}」？`)) return false;
-  item.name = "纸箱";
+  const spec = text(reference.name).trim() || (partCode && previous.code === partCode ? previous.spec : "");
+  const matches = box => box.code === partCode && (partCode
+    ? !box.spec || !spec || box.spec === spec
+    : Boolean(spec) && box.spec === spec);
+  const sameCarton = matches(previous);
+  if (previous.code && previous.code !== partCode &&
+      !confirmReplace(`确认用纸箱「${spec}」替换当前编码「${previous.code}」？`)) return false;
+  if (!sameCarton || !item.name) item.name = "纸箱";
   if (!item.category) {
     item.category = reference.category || "";
     categories?.replace(item);
@@ -46,7 +67,13 @@ export const applyCostReference = (item, reference, confirmReplace, keepMaterial
   if (!keepMaterialAttribute && reference.material_attribute) item.material_attribute = reference.material_attribute;
   item.spec = spec;
   item.product_code = partCode;
-  for (const key of ["unit_price", "length", "width", "height"]) item[key] = reference[key];
+  item.unit_price = price;
+  const owners = measuredFor.get(item);
+  for (const key of cartonDimensions) {
+    if (text(reference[key]).trim()) item[key] = reference[key];
+    else if (!matches(owners?.[key] ?? previous)) item[key] = "";
+  }
+  rememberCartonMeasurements(item);
   return true;
 };
 
@@ -207,6 +234,7 @@ export const initializeCostEditor = (form) => {
   // Older transfers may store the mode with surrounding spaces.
   for (const item of record.items) {
     item.mode = text(item.mode ?? "fixed").trim();
+    if (item.mode === "package" || item.estimate_mode === "package") rememberCartonMeasurements(item);
     rememberSource(item);
   }
   const savedOrSelectedAttributes = new WeakSet(record.items.filter((item) => "material_attribute" in item));
@@ -227,6 +255,9 @@ export const initializeCostEditor = (form) => {
   const retry = form.querySelector("[data-costing-retry]");
   const saveActions = [...form.elements].filter(node => node.matches("[data-costing-save], [data-costing-leave-save]"));
   const gate = createCostPreviewGate(saveActions, copying);
+  // An untouched legacy sheet shows its stored price until the user requests a calculation.
+  let needsCartonPreview = Boolean(record.id) && record.items.some(item =>
+    item.mode === "package" && item.line_total == null && item.unit_price != null && item.units_per_box != null);
   let timer;
   let dirty = false;
   let saving = false;
@@ -365,7 +396,7 @@ export const initializeCostEditor = (form) => {
     }
     return result;
   };
-  const restoring = new Set();
+  const restoring = componentRestores();
   const preview = async () => {
     if (!editable || saving || restoring.size || weights.unresolved()) return;
     const token = gate.current();
@@ -381,6 +412,7 @@ export const initializeCostEditor = (form) => {
       if (weights.unresolved() || key !== gate.key(payload())) return;
       updateTotals(result.record);
       gate.displayed(token, key);
+      needsCartonPreview = false;
       if (!refreshBlocked) showError("");
       status.textContent = hasUnsavedChanges() ? "有未保存修改" : "";
     } catch (error) {
@@ -594,7 +626,12 @@ export const initializeCostEditor = (form) => {
       const label = element("label", "", item.mode === "package" ? "选择纸箱参考资料" : "选择常用费用参考");
       const referenceSelect = element("select"); referenceSelect.dataset.costingReference = index;
       const placeholder = element("option", "", "选择后带入，可继续修改"); placeholder.value = ""; referenceSelect.append(placeholder);
-      options.forEach((option, optionIndex) => { const entry = element("option", "", `${option.code || ""} ${option.name || ""} · ${costAmountLabel(option.unit_price ?? option.amount, "未填价格")}`); entry.value = String(optionIndex); referenceSelect.append(entry); });
+      options.forEach((option, optionIndex) => {
+        const price = costAmountLabel(referencePrice(item.mode, option));
+        const entry = element("option", "", `${option.code || ""} ${option.name || ""} · ${price} ${option.price_unit}`);
+        entry.value = String(optionIndex);
+        referenceSelect.append(entry);
+      });
       label.append(referenceSelect); details.append(label);
     }
     if (item.mode === "weight") {
@@ -648,6 +685,7 @@ export const initializeCostEditor = (form) => {
     if (accepted) weights.clearMode(item);
     else if (original) original.restore();
     else return;
+    restoring.cancel(item);
     const row = input.closest("[data-costing-row]");
     if (row.nextElementSibling?.classList.contains("costing-detail-row")) row.nextElementSibling.remove();
     const replacement = renderRow(item, index);
@@ -661,6 +699,7 @@ export const initializeCostEditor = (form) => {
     target.select();
   });
   const renderItems = () => {
+    restoring.clear();
     categoryPicker?.close();
     if (closePartPicker) closePartPicker();
     tbody.replaceChildren(...record.items.map(renderRow));
@@ -693,28 +732,26 @@ export const initializeCostEditor = (form) => {
   };
   const confirmRelease = item => {
     if (!window.confirm(`解除${sourceName(item)}「${item.cost_source.code}」的引用？将清除引用单价，保留名称、编码和暂估金额。`)) return false;
+    restoring.cancel(item);
     releaseSource(item);
     return true;
   };
   const restoreComponent = async (item, target) => {
-    const source = item.cost_source;
-    target.disabled = true;
-    restoring.add(target);
+    const request = restoring.begin(item, target);
     invalidateCalculation();
-    status.textContent = "正在读取组件成本…";
+    status.textContent = "正在读取组件成本，选回暂估可取消。";
     let part;
     try {
-      part = await currentComponent(partPanel, source);
+      part = await currentComponent(partPanel, item.cost_source, request.signal);
     } catch {
       // Leave the manual estimate intact on lookup failure.
-    } finally {
-      restoring.delete(target);
-      target.disabled = false;
     }
-    if (!target.isConnected || item.cost_source !== source || item.mode !== "estimate" || !part) {
+    if (!request.finish()) return;
+    if (!part) {
       target.value = item.mode;
+      const token = gate.current();
       await preview();
-      if (target.isConnected && !part) showError("未取得该组件的当前制造成本，已保留暂估金额。");
+      if (target.isConnected && gate.accepts(token)) showError("未取得该组件的当前制造成本，已保留暂估金额。");
       return;
     }
     item.unit_price = part.unit_price;
@@ -730,6 +767,7 @@ export const initializeCostEditor = (form) => {
     if (!Number.isInteger(index) || !record.items[index] || !ITEM_FIELDS.includes(key)) return;
     const item = record.items[index];
     const previous = item[key];
+    const cancelled = restoring.cancel(item, key !== "mode");
     const resumingWeight = key === "mode" && previous === "estimate" &&
       item.estimate_mode === "weight" && target.value === "weight";
     if (key === "mode") {
@@ -738,6 +776,7 @@ export const initializeCostEditor = (form) => {
       }
       if (item.cost_source && !["unit", "estimate"].includes(target.value) && !confirmRelease(item)) {
         target.value = previous;
+        if (cancelled) scheduleCalculation();
         return;
       }
       changeCostMode(item, target.value);
@@ -745,6 +784,7 @@ export const initializeCostEditor = (form) => {
     else if (key === "category") categories.input(item, target.value);
     else if (key === "unit_price") setManualUnitPrice(item, target.value);
     else item[key] = target.value;
+    if (cartonDimensions.includes(key)) rememberCartonMeasurements(item, [key]);
     const changedCode = key === "product_code" && ["weight", "estimate"].includes(item.mode) && weights.changed(item) !== false;
     if (key === "weight" && item.mode === "weight") weights.manual(item);
     if (key === "mode" && !resumingWeight) {
@@ -771,7 +811,7 @@ export const initializeCostEditor = (form) => {
     if (changedCode && item.mode === "weight") {
       invalidateCalculation();
       markEdited();
-    } else if (isCostCalculationField(key, showsManufacturing) || key === "supplier") scheduleCalculation();
+    } else if (cancelled || isCostCalculationField(key, showsManufacturing) || key === "supplier") scheduleCalculation();
     else {
       markEdited();
       if (key === "name" && Boolean(text(previous).trim()) !== Boolean(target.value.trim())) updateReview();
@@ -953,6 +993,14 @@ export const initializeCostEditor = (form) => {
     const body = payload();
     if (!gate.canSave(body)) {
       showError("请等最新核算结果显示后，再点保存。");
+      return;
+    }
+    if (needsCartonPreview) {
+      invalidateCalculation();
+      await preview();
+      if (!needsCartonPreview && gate.canSave(body) && !saving) {
+        status.textContent = "已重新计算纸箱分摊，请核对后保存。";
+      }
       return;
     }
     saving = true;

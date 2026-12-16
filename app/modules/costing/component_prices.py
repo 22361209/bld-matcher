@@ -14,36 +14,9 @@ def projection_id(changes: dict) -> str:
     return hashlib.sha256(encoded(changes)).hexdigest()
 
 
-def refresh_basis(saved: dict, projected: dict, *, writing_child: bool, projections: dict) -> dict:
-    if saved is projected:
-        return {"version": saved["version"]}
-    if writing_child:
-        return {"version": saved["version"] + 1}
-    # A detail refresh prices its dependencies without revising them. Store the
-    # changed inputs once per revision even if 500 lines reference the same child.
-    changes = {}
-    for old, new in zip(saved["items"], projected["items"], strict=True):
-        if any(old.get(k) != new.get(k) for k in ("unit_price", "unit_price_fraction")):
-            price = {k: new[k] for k in ("unit_price", "unit_price_fraction") if k in new}
-            if (new.get("cost_source") or {}).get("kind") == "component":
-                price["component_price"] = new["source_info"]["component_price"]
-            changes[old["id"]] = price
-    proof = {"version": saved["version"]}
-    # A parent-only refresh must be reproducible from the unchanged child and
-    # the very same delta that the ledger will export. Check before saving it.
-    replay = _projected_child(saved, changes, []) if changes else saved
-    if manufacturing_fraction(replay) != manufacturing_fraction(projected):
-        raise CostingValidationError("子单调价依据无法复算制造成本，请先更新子单。")
-    if changes:
-        token = projection_id(changes)
-        projections[token] = changes
-        proof["projection"] = token
-    return proof
-
-
-def retain_projections(sheet: dict, additions: dict | None = None) -> None:
+def retain_projections(sheet: dict) -> None:
     """Only keep evidence still reachable from this sheet, including parked prices."""
-    available = {**sheet["source_info"].get("projections", {}), **(additions or {})}
+    available = sheet["source_info"].get("projections", {})
     if not available:
         sheet["source_info"] = {}
         return
@@ -85,7 +58,7 @@ def _projected_child(child: dict, changes: dict, pending: list) -> dict:
     # prices have always used its manufacturing lines only.
     inputs = {**child, "items": rows}
     inputs.pop("approved_cost", None)
-    result = calculate_cost(inputs, preview=True)
+    result = calculate_cost(inputs, preview=True, use_saved_carton_basis=True)
     # Unrelated rows may be incomplete. Every row claimed as repriced must
     # produce an amount, just as at the time of the refresh.
     if any(row["id"] in changes and row["line_total"] is None for row in result["items"]):

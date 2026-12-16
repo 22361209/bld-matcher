@@ -2,6 +2,7 @@
 # Entries describe a business action, not a Python method or a required suite size.
 # Changes here require the same review as changes to the underlying pricing rule.
 EXAMPLES = {
+    "本体10纸箱10装2同箱保留尺寸及换箱缺尺寸": ("5.65", "21.52", "5", "20.63"),
     # Whole-sheet cost, manufacturing cost and the arm's two-piece reference.
     "球头制造12.50加外箱1包装工费0.50运费2": ("16", "12.5", "25"),
     "只把运费改为3": ("17", "12.5", "25"),

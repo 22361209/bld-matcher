@@ -18,6 +18,7 @@ from .weight_cost import prepare_scrap, scrap_unresolved
 from .quote_roles import validate_line
 
 NEGATIVE_NET_ISSUE = "废料抵减额超过明细合计，请核对"
+CARTON_BASIS = "independent_strap_v1"
 MAX_ITEMS = 500
 MAX_REFERENCE_BYTES = 8 * 1024 * 1024
 MODE_INPUTS = {
@@ -126,7 +127,8 @@ def reference_snapshot(value: object) -> dict:
         raise CostingValidationError("参考资料格式无效。", "references") from exc
 
 
-def _total(row: dict, values: dict[str, Decimal | None], issues: list[str]) -> Fraction | None:
+def _total(row: dict, values: dict[str, Decimal | None], issues: list[str], *,
+           independent_strap: bool) -> Fraction | None:
     mode = row["mode"]
 
     def need(key: str) -> Fraction:
@@ -152,15 +154,19 @@ def _total(row: dict, values: dict[str, Decimal | None], issues: list[str]) -> F
         result = need("unit_price") * need("weight")
     else:
         price, quantity, strap = need("unit_price"), need("units_per_box"), need("strap_rate")
-        strap_length = Fraction()
+        carton = price
         if strap:
             length, width, height = need("length"), need("width"), need("height")
-            strap_length = (length + height) * 4 + (width + height) * 4 + (length + width) * 2
+            if not issues:
+                strap_length = (length + height) * 4 + (width + height) * 4 + (length + width) * 2
+                carton += strap_length * strap / 100
         if values["units_per_box"] is not None and quantity <= 0:
             raise CostingValidationError("每箱装几只必须大于 0。", "units_per_box")
-        carton = price + strap_length * strap / 100
-        result = carton / quantity if quantity else Fraction()
-    if issues:
+        if values["unit_price"] is None or not quantity or (issues and not independent_strap):
+            return None
+        # Keep missing strap inputs and their issues. Never use a partial perimeter.
+        result = carton / quantity
+    if issues and mode != "package":
         return None
     if abs(result) > MAX_VALUE:
         raise CostingValidationError("计算金额超出允许范围。", "items")
@@ -256,6 +262,7 @@ def _review_notes(item: dict) -> list[str]:
 
 def calculate_cost(data: Mapping[str, object], *, previous: dict | None = None,
                    catalog: CategoryCatalog | None = None, preview: bool = False,
+                   use_saved_carton_basis: bool = False,
                    resolve_sources: Callable[[dict], None] | None = None) -> dict:
     """Calculate the whole sheet from normalized inputs and the saved source snapshots."""
     if not isinstance(data, Mapping):
@@ -301,9 +308,14 @@ def calculate_cost(data: Mapping[str, object], *, previous: dict | None = None,
         # Only the transaction that owns the catalogue may attach exact unit prices.
         result["items"] = items
         resolve_sources(result)
+    # Ordinary edits always use today's rule. Only replay and targeted refresh
+    # preserve the saved basis for cartons outside the requested change.
+    independent_strap = not use_saved_carton_basis or data.get("carton_basis") == CARTON_BASIS
     for row, values in row_inputs:
         row_issues: list[str] = []
-        line_total = _total(row, values, row_issues)
+        line_total = _total(row, values, row_issues, independent_strap=independent_strap)
+        if row["mode"] == "package" and row_issues and line_total is not None:
+            result["carton_basis"] = CARTON_BASIS
         set_amount(row, "line_total", line_total)
         row["issues"] = row_issues + _review_notes(row)
         if scrap_unresolved(row, result["scrap_credit_override"]):
