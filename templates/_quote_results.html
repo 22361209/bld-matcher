@@ -30,7 +30,7 @@
       <span class="submit-wait-message" aria-live="polite" data-quote-inline-status></span>
     {% if can("add_customer_prices") %}
       <details class="toolbar-popover linear-popover quote-new">
-      <summary class="linear-button primary">新增报价</summary>
+      <summary class="linear-button subtle">新增报价</summary>
       <form action="{{ url_for('quote_web.save_quote') }}" method="post" class="toolbar-popover-form quote-form">
         {{ csrf_field() }}
         <label>
@@ -79,7 +79,7 @@
       </form>
       </details>
     <details class="toolbar-popover linear-popover">
-      <summary class="linear-button primary">导入报价记录</summary>
+      <summary class="linear-button subtle">导入报价记录</summary>
       <form action="{{ url_for('quote_web.quote_import_preview') }}" method="post" enctype="multipart/form-data" class="toolbar-popover-form toolbar-upload-form">
         {{ csrf_field() }}
         <label>

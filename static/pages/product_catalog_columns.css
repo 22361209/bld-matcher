@@ -1,0 +1,55 @@
+.products-command .product-columns-control .toolbar-popover-form {
+  left: 0;
+  right: auto;
+  width: min(352px, calc(100vw - 32px));
+  padding: 10px 12px 12px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  color: var(--linear-text);
+  background: var(--linear-surface);
+}
+
+.product-columns-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.product-columns-group + .product-columns-group {
+  border-top: 1px solid var(--linear-line);
+  margin-top: 6px;
+  padding-top: 6px;
+}
+
+.product-columns-group > p {
+  margin: 0 0 3px;
+  padding-inline: 6px;
+  color: var(--linear-muted);
+  font-size: 12px;
+}
+
+.product-column-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px 8px;
+}
+
+.app-surface .product-column-options > .data-grid-filter-option {
+  display: grid;
+  grid-template-columns: 15px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  padding: 6px;
+  border: 0;
+  border-radius: 4px;
+  font-size: 13px;
+}
+
+.app-surface .product-column-options > .data-grid-filter-option > input[type="checkbox"] {
+  display: block;
+  width: 15px;
+  min-width: 0;
+  height: 15px;
+  margin: 0;
+}

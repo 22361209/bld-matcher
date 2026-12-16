@@ -425,20 +425,6 @@ button:hover,
   display: inline-flex;
 }
 
-.toolbar-popover summary {
-  display: inline-flex;
-  align-items: center;
-  min-height: 34px;
-  padding: 7px 11px;
-  border-radius: 6px;
-  background: #edf2f7;
-  color: #243244;
-  font-weight: 700;
-  cursor: pointer;
-  user-select: none;
-  list-style: none;
-}
-
 .toolbar-panel .secondary-actions {
   gap: 8px;
 }
@@ -449,14 +435,6 @@ button:hover,
   min-height: 34px;
   padding: 7px 9px;
   font-size: 14px;
-}
-
-.toolbar-popover summary::-webkit-details-marker {
-  display: none;
-}
-
-.toolbar-popover[open] summary {
-  background: #e3ebf3;
 }
 
 .toolbar-popover-form,
@@ -915,30 +893,6 @@ textarea {
   font-size: 15px;
   font-weight: 800;
   cursor: pointer;
-}
-
-.download-confirm-button {
-  border: 1px solid var(--linear-accent);
-  background: var(--linear-accent);
-  color: #ffffff;
-}
-
-.download-confirm-button:hover,
-.download-confirm-button:focus-visible {
-  border-color: var(--linear-accent-hover);
-  background: var(--linear-accent-hover);
-}
-
-.download-cancel-button {
-  border: 1px solid var(--linear-line);
-  background: var(--linear-subtle);
-  color: var(--precision-ink-soft);
-}
-
-.download-cancel-button:hover,
-.download-cancel-button:focus-visible {
-  border-color: var(--linear-line-strong);
-  background: var(--precision-hover);
 }
 
 .modal-actions {

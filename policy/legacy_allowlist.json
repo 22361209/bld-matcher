@@ -17,7 +17,7 @@
     "app/routes/inquiry.py": 10,
     "app/routes/products.py": 8,
     "static/app.js": 203,
-    "static/styles.css": 1224
+    "static/styles.css": 1178
   },
   "public_write_endpoints": [
     "app/modules/admin/auth_web.py:do_login"

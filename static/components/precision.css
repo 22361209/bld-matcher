@@ -529,35 +529,14 @@ button,
   border-radius: 4px;
 }
 
-.linear-button {
+.linear-button,
+.toolbar-popover > summary {
   min-height: 34px;
   padding: 7px 12px;
-  border-color: var(--precision-line-strong);
-  color: var(--precision-ink-soft);
-  background: #fff;
   font-size: 13px;
   font-weight: 600;
 }
 
-.linear-button.primary {
-  border-color: var(--precision-cobalt);
-  background: var(--precision-cobalt);
-  color: #fff;
-}
-
-.linear-button.primary:hover,
-.linear-button.primary:focus-visible {
-  border-color: var(--precision-cobalt-deep);
-  background: var(--precision-cobalt-deep);
-}
-
-.linear-button.subtle {
-  border-color: var(--precision-line-strong);
-  color: var(--precision-ink-soft);
-  background: #fff;
-}
-
-.linear-button.danger,
 .danger {
   border-color: #d8b5b2;
   color: var(--precision-danger);

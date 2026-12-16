@@ -81,7 +81,7 @@ UI protocol version: 1.5.
 - 可用搜索输入声明 `data-search-shortcut` 和 `aria-keyshortcuts="Shift+f"`，由共享 `search_shortcut.js` 处理 Shift+F：聚焦并选中已有文字，不自动提交。当前不在输入框、文本域、选择框或可编辑内容内编辑时触发，保留正常大写 F 输入；默认使用当前页面第一个可见可编辑搜索框。打开弹窗或列筛选面板时只在当前对话框内查找；隐藏、折叠、禁用、只读或无搜索框时不拦截按键。普通编辑字段、上传框和行内产品选择器不标记为页面搜索。Ctrl/⌘+F 继续使用浏览器查找；局部刷新后的新搜索框遵循同一协议。
 - 普通 `search-form` 的单个文本输入在桌面端使用共享的 `--search-field-width: 320px`；窄屏时输入占满可用行宽。多条件筛选、表格列筛选和弹窗字段按其容器网格布局，不套用单字段命令行规则。
 - “一个输入 + 立即执行的一个操作”（例如新增客户、增加产品候选值）使用 `search-form inline-search-command`。它在桌面端保持输入与按钮同一行、8px 间距和 16px 内容缩进；搜索清除按钮生成的 `.search-input-wrap` 也必须保持该宽度，不能把操作挤到下一行或远端。窄屏才允许换行，并使用 12px 横向缩进。
-- 搜索/筛选和创建等当前主动作使用 `linear-button primary`；保存、取消、重置、返回等可逆或次要动作使用 `linear-button subtle`；删除、停用等不可逆动作使用 `linear-button danger` 并遵循确认规则。一个操作组只保留一个 primary，工具栏操作放入 `command-actions`，弹窗或编辑表单的提交与取消放入 `form-actions`，不要为对齐给按钮写页面级尺寸或颜色。
+- 执行查询、保存、导入等主要提交使用 `linear-button primary`；打开新增、下载、取消、重置和返回等普通动作使用 `linear-button subtle`；删除、停用等高影响操作使用 `linear-button danger` 并遵循确认规则。动作条普通按钮与下拉入口使用同一默认底色、描边和悬停反馈；打开菜单不另换蓝色。按钮颜色定义在 `static/components/command_controls.css`。页签、筛选选中态、状态标签及表格图标保留各自语义。一个操作组只保留一个 primary，工具栏操作放入 `command-actions`，弹窗或编辑表单的提交与取消放入 `form-actions`，不要为对齐给按钮写页面级尺寸或颜色。
 - 所有候选下拉（combobox、产品候选选择器、列筛选候选）必须显式设置 `--linear-surface` 背景和 `--linear-text` 主文字色，说明文字使用 `--linear-muted`，新增候选使用 `--linear-accent`，悬浮/键盘当前项使用 `--linear-subtle`。不得依赖浏览器按钮默认文字色、父元素继承色或只在悬浮时才获得可读对比度。
 
 这些规则由共享样式和 `tests/test_admin_add_form_layout.py`、`tests/test_combobox_styles.py` 的回归检查共同约束。新增控件类型或需要偏离该规则时，先更新本协议和相应回归测试；本次协议演进记录在 ADR 0017。

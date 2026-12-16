@@ -65,7 +65,7 @@
                 <input name="q" value="{{ query }}" placeholder="母件编码、零件编码或规格，例如 8234 / 2.5 357 / 357*1260" data-search-shortcut aria-keyshortcuts="Shift+f">
               </label>
               <input type="hidden" id="material-status-input" name="status" value="{{ status }}">
-              <button class="linear-button" type="submit">搜索</button>
+              <button class="linear-button primary" type="submit">搜索</button>
               <details class="toolbar-popover linear-popover status-popover">
                 <summary>{{ status_label }}</summary>
                 <div class="status-menu" role="group" aria-label="材料状态筛选">
@@ -78,7 +78,7 @@
           <div class="data-section-actions material-table-actions">
             <button class="linear-button subtle" type="button" data-reset-list-for="materials">重置列表</button>
             {% if can("manage_material_items") %}
-              <button class="linear-button primary" type="button" data-open-material-modal>新增材料明细</button>
+              <button class="linear-button subtle" type="button" data-open-material-modal>新增材料明细</button>
               <details class="toolbar-popover linear-popover">
                 <summary>导入材料数据</summary>
                 <form action="{{ url_for('upload_material_data') }}" method="post" enctype="multipart/form-data" class="toolbar-popover-form material-import-form">

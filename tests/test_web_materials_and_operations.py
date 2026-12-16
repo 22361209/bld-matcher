@@ -313,7 +313,7 @@ class TestWebMaterialsAndOperations(WebAppTestBase):
         self.assertIn('action="/materials/items/history#materials-results"', html)
         self.assertIn("data-enter-navigation", html)
         self.assertIn('name="spec_text"', html)
-        self.assertIn('<button class="linear-button" type="submit">搜索</button>', html)
+        self.assertIn('<button class="linear-button primary" type="submit">搜索</button>', html)
         self.assertIn('class="embedded-submit" type="submit">预览导入', html)
         self.assertIn("母件编码", html)
         self.assertIn("零件编码", html)

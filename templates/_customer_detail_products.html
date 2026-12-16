@@ -2,7 +2,7 @@
       <div class="data-section-header"><div><h2>客户产品编码</h2><p>按客户产品编码管理对应 BLD 号、产品名称与双方图纸；图纸按版本保留，可回拨任意历史版本为当前版本。BLD 号必须已在该客户的报价历史中出现。</p></div><span>{{ customer_products|length }} 项</span></div>
       {% if can("edit_customers") %}
       <div class="command-actions customer-products-actions">
-        <button class="linear-button primary" type="button" data-open-customer-product-modal {% if not quoted_options %}disabled title="该客户暂无报价记录，无法新增商品"{% endif %}>新增商品</button>
+        <button class="linear-button subtle" type="button" data-open-customer-product-modal {% if not quoted_options %}disabled title="该客户暂无报价记录，无法新增商品"{% endif %}>新增商品</button>
       </div>
       {% endif %}
       {% if customer_products %}

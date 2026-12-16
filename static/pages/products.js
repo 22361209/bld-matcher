@@ -13,7 +13,7 @@ import {
   loadProductOptions,
   setProductOptionPickerValue,
 } from "./product_option_picker.js?v=20261216-1";
-import { productColumnKeys, setupProductColumnVisibility } from "./product_catalog_columns.js?v=20261216-1";
+import { productColumnKeys, setupProductColumnVisibility } from "./product_catalog_columns.js?v=20261216-2";
 import { setupDataGridControls } from "../components/data_grid_controls.js?v=20260729-2";
 
 if (document.body.dataset.page === "products.list") {
@@ -615,7 +615,9 @@ if (document.body.dataset.page === "products.list") {
   });
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || event.target.closest("[data-picker-dialog]")) return;
+    const focusedPopover = toolbarPopovers.find(popover => popover.open && popover.contains(document.activeElement));
     toolbarPopovers.forEach((popover) => { popover.open = false; });
+    if (focusedPopover) focusedPopover.querySelector(":scope > summary")?.focus({ preventScroll: true });
     if (drawingUnavailableModal?.classList.contains("open")) {
       closeDrawingUnavailableModal();
       return;

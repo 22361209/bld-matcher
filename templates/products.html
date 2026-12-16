@@ -13,6 +13,7 @@
 {% block page_class %}shell wide app-surface{% endblock %}
 {% block page_head %}
   <link rel="stylesheet" href="{{ url_for('static', filename='pages/products.css', v=static_version('pages/products.css')) }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='pages/product_catalog_columns.css', v=static_version('pages/product_catalog_columns.css')) }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='pages/catalog_visibility.css', v=static_version('pages/catalog_visibility.css')) }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='pages/product_media_uploader.css', v=static_version('pages/product_media_uploader.css')) }}">
 {% endblock %}
@@ -45,10 +46,22 @@
         <div class="secondary-actions command-actions">
           <button class="linear-button subtle" type="button" data-reset-list-for="products">重置列表</button>
           <details class="toolbar-popover product-columns-control" data-product-columns-control hidden>
-            <summary>显示列</summary>
+            <summary class="linear-button subtle">显示列</summary>
             <div class="toolbar-popover-form">
-              <div class="product-column-options" data-product-column-options role="group" aria-label="选择目录显示列"></div>
-              <button class="linear-button subtle" type="button" data-product-columns-reset>显示全部</button>
+              <div class="product-columns-heading">
+                <strong>目录显示列</strong>
+                <button class="linear-button subtle" type="button" data-product-columns-reset>显示全部</button>
+              </div>
+              <div data-product-column-options>
+                <div class="product-columns-group" role="group" aria-label="目录资料">
+                  <p>目录资料</p>
+                  <div class="product-column-options" data-product-column-group="catalog"></div>
+                </div>
+                <div class="product-columns-group" role="group" aria-label="重量与包装">
+                  <p>重量与包装</p>
+                  <div class="product-column-options" data-product-column-group="packaging"></div>
+                </div>
+              </div>
             </div>
           </details>
           <span class="data-grid-controls-visually-hidden" aria-live="polite" data-column-order-status></span>
@@ -57,12 +70,12 @@
             <a class="linear-button subtle" href="{{ url_for('product_option_values') }}">基础信息</a>
           {% endif %}
           {% if can("edit_products") %}
-            <button class="linear-button primary" type="button" data-open-product-modal>新增产品</button>
+            <button class="linear-button subtle" type="button" data-open-product-modal>新增产品</button>
           {% endif %}
           {% if can("import_catalog") %}
             {% if brand_normalization_preview and brand_normalization_preview.changed_count %}
               <details class="toolbar-popover linear-popover">
-                <summary>规范品牌 {{ brand_normalization_preview.changed_count }}</summary>
+                <summary class="linear-button subtle">规范品牌 {{ brand_normalization_preview.changed_count }}</summary>
                 <form action="{{ url_for('normalize_product_brands') }}" method="post" class="toolbar-popover-form">
                   {{ csrf_field() }}
                   <input type="hidden" name="confirmation" value="normalize-product-brands-v1">
@@ -84,7 +97,7 @@
           {% endif %}
           {% if can("export_catalog") %}
             <details class="toolbar-popover linear-popover">
-              <summary>导出目录</summary>
+              <summary class="linear-button subtle">导出目录</summary>
               <form action="{{ url_for('export_products') }}" method="post" class="toolbar-popover-form toolbar-export-form" data-submit-wait data-submit-wait-text="正在生成筛选后的目录，浏览器会开始下载..." data-submit-wait-button-text="导出中..." data-submit-wait-reset="6000">
                 {{ csrf_field() }}
                 <input type="hidden" name="bld" value="{{ bld_query }}">

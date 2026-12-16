@@ -61,15 +61,24 @@ export function setupProductColumnVisibility(control) {
       }
     }
     const focusedOption = options.contains(document.activeElement) ? document.activeElement.value : "";
-    options.replaceChildren(...headings.map(heading => {
-      const label = document.createElement("label");
-      const input = document.createElement("input");
-      input.type = "checkbox";
-      input.value = heading.dataset.col;
-      input.checked = !hidden.has(input.value);
-      label.append(input, heading.querySelector("[data-column-label]")?.dataset.columnLabel || input.value);
-      return label;
-    }));
+    options.querySelectorAll("[data-product-column-group]").forEach(group => {
+      const isPackaging = group.dataset.productColumnGroup === "packaging";
+      group.replaceChildren(...headings.filter(heading => (
+        heading.hasAttribute("data-product-packaging-col") === isPackaging
+      )).map(heading => {
+        const label = document.createElement("label");
+        label.className = "data-grid-filter-option";
+        const input = document.createElement("input");
+        const text = document.createElement("span");
+        input.type = "checkbox";
+        input.value = heading.dataset.col;
+        input.checked = !hidden.has(input.value);
+        const headingLabel = heading.querySelector("[data-column-label]")?.dataset.columnLabel || input.value;
+        text.textContent = isPackaging ? headingLabel.split("（", 1)[0] : headingLabel;
+        label.append(input, text);
+        return label;
+      }));
+    });
     if (focusedOption) Array.from(options.querySelectorAll("input")).find(input => input.value === focusedOption)?.focus();
     control.hidden = false;
     applyVisibility();

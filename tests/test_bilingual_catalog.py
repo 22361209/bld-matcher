@@ -55,17 +55,20 @@ class BilingualCatalogTest(WebAppTestBase):
                 self.assertIn("visibility=all", html)
                 self.assertNotIn('name="visibility" data-catalog-visibility', html)
 
-    def test_chinese_visible_cells_never_copy_english_models(self):
-        response = self.client.get("/products/fragment", query_string={"bld": "CATLANG-", "lang": "zh"})
-        html = response.text
-        self.assertIn('data-col="models">中文车型 2018–2023', html)
-        self.assertIn('data-col="models">未填写', html)
-        self.assertRegex(html, r'data-col="item">\s*<span>前下控制臂')
-        self.assertIn('product-mobile-card-item" title="前下控制臂"', html)
-        self.assertIn('product-mobile-card-model" title="未填写">车型 · 未填写', html)
-        # Original values remain in copy payloads; visible model cells are independent.
-        self.assertNotIn('data-col="models">Foreign Model', html)
-        self.assertNotIn('product-mobile-card-model" title="Foreign Model', html)
+    def test_catalog_shows_separate_model_columns_without_language_fallback(self):
+        for language in ("en", "zh"):
+            with self.subTest(language=language):
+                response = self.client.get("/products/fragment", query_string={"bld": "CATLANG-", "lang": language})
+                html = response.text
+                self.assertIn('data-col="models">Foreign Model 2010–2015', html)
+                self.assertIn('data-col="models-zh">中文车型 2018–2023', html)
+                self.assertIn('data-col="models-zh">—', html)
+                self.assertNotIn('data-col="models-zh">Foreign Model', html)
+                if language == "zh":
+                    self.assertRegex(html, r'data-col="item">\s*<span>前下控制臂')
+                    self.assertIn('product-mobile-card-item" title="前下控制臂"', html)
+                    self.assertIn('product-mobile-card-model" title="未填写">车型 · 未填写', html)
+                    self.assertNotIn('product-mobile-card-model" title="Foreign Model', html)
 
     def test_save_round_trip_unchecked_flags_and_legacy_save(self):
         data = MultiDict([

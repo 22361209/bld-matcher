@@ -1,4 +1,4 @@
-import { confirmDestructive } from "./components/confirm-dialog.js?v=20260725-1";
+import { confirmDestructive } from "./components/confirm-dialog.js?v=20261216-1";
 
 document.addEventListener("submit", (event) => {
   confirmDestructive(event);

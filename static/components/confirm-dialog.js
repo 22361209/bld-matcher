@@ -47,6 +47,11 @@ export const confirmDestructive = (event) => {
   pendingForm = event.target;
   pendingSubmitter = submitter;
   if (message instanceof HTMLElement) message.textContent = text;
+  if (okButton instanceof HTMLElement) {
+    const dangerous = submitter.classList.contains("danger") || submitter.classList.contains("row-action-remove");
+    okButton.classList.toggle("primary", !dangerous);
+    okButton.classList.toggle("danger", dangerous);
+  }
   dialog?.showModal();
   return true;
 };

@@ -8,7 +8,7 @@
     </div>
     <div class="command-actions">
       <a class="linear-button subtle customer-back-link" href="{{ url_for('customers') }}">← 返回客户列表</a>
-      {% if can("view_price_history") and can("view_customer_prices") %}<a class="linear-button primary" href="{{ url_for('quote_web.quotes', customer_name=customer.name) }}">查看报价</a>{% endif %}
+      {% if can("view_price_history") and can("view_customer_prices") %}<a class="linear-button subtle" href="{{ url_for('quote_web.quotes', customer_name=customer.name) }}">查看报价</a>{% endif %}
       {% if can("edit_customers") %}
       <form method="post" action="{{ url_for('set_customer_status', customer_id=customer.id) }}">
         {{ csrf_field() }}

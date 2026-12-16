@@ -28,7 +28,7 @@
         <button class="linear-button primary" type="submit">搜索</button>
         {% if filters.q or filters.status %}<a class="linear-button subtle" href="{{ url_for('customers') }}">清除</a>{% endif %}
       </form>
-      {% if can("add_customers") %}<button class="linear-button primary customer-create-trigger" type="button" data-open-customer-create-modal>新增客户</button>{% endif %}
+      {% if can("add_customers") %}<button class="linear-button subtle customer-create-trigger" type="button" data-open-customer-create-modal>新增客户</button>{% endif %}
     </div>
 
     {% if can("add_customers") %}

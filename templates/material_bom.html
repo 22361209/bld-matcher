@@ -52,7 +52,7 @@
           {{ csrf_field() }}<label>材料数据 Excel<input type="file" name="material_data" accept=".xlsx" required></label><button class="linear-button primary">预览导入</button>
         </form>
       </details>
-      {% if view=='tree' %}{{ go('新增母件','assembly','','','linear-button primary') }}{% elif view=='library' %}{{ go('新建物料','create','','','linear-button subtle') }}{% endif %}<a class="linear-button subtle" href="{{ url_for('materials') }}">生成料单</a>
+      {% if view=='tree' %}{{ go('新增母件','assembly','','','linear-button subtle') }}{% elif view=='library' %}{{ go('新建物料','create','','','linear-button subtle') }}{% endif %}<a class="linear-button subtle" href="{{ url_for('materials') }}">生成料单</a>
     </div>
   </div>
   {% if mode %}

@@ -1,3 +1,58 @@
+/* Common action colors: toolbar/small actions, primary submit, destructive. */
+.linear-button,
+.toolbar-popover > summary,
+.download-cancel-button,
+.download-confirm-button {
+  color: var(--precision-ink-soft);
+  background: var(--linear-surface);
+  border-color: var(--linear-line-strong);
+}
+
+.download-confirm-button,
+.download-cancel-button {
+  border-width: 1px;
+  border-style: solid;
+}
+
+.linear-button:hover,
+.toolbar-popover > summary:hover,
+.toolbar-popover[open] > summary,
+.download-cancel-button:hover,
+.download-cancel-button:focus-visible {
+  background: var(--linear-subtle);
+  filter: none;
+}
+
+.linear-button.primary,
+.download-confirm-button {
+  color: #fff;
+  background: var(--linear-accent);
+  border-color: var(--linear-accent);
+}
+
+.linear-button.primary:hover,
+.linear-button.primary:focus-visible,
+.download-confirm-button:hover,
+.download-confirm-button:focus-visible {
+  background: var(--linear-accent-hover);
+  border-color: var(--linear-accent-hover);
+  filter: none;
+}
+
+.linear-button.danger {
+  color: var(--linear-danger);
+  background: #fff8f7;
+  border-color: #d8b5b2;
+}
+
+.linear-button.danger:hover,
+.linear-button.danger:focus-visible {
+  color: var(--linear-danger);
+  background: #fff0f0;
+  border-color: #c98d8d;
+  filter: none;
+}
+
 /* Shared toolbar controls; direct children keep table and dialog actions separate. */
 
 .app-surface :is(.workspace-command, .command-actions, .data-section-actions, .search-form, .command-form, .search-command-row, .command-controls):not(:where(table *, dialog *, [role="dialog"] *, .toolbar-popover-form *)) > .linear-button,

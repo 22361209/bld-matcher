@@ -66,7 +66,7 @@
               </form>
             {% endif %}
             {% if output_pending %}
-              <button class="linear-button primary" type="button" data-open-download-modal>下载 Excel</button>
+              <button class="linear-button subtle" type="button" data-open-download-modal>下载 Excel</button>
               {% if can("view_product_drawings") %}
                 <form data-inquiry-drawings action="{{ url_for('download_match_drawings') }}" method="post" class="inline-form" data-submit-wait data-submit-wait-text="正在打包图纸..." data-submit-wait-button-text="打包中..." data-submit-wait-reset="6000">
                   {{ csrf_field() }}
@@ -96,9 +96,9 @@
               {% endif %}
             {% else %}
               {% if can_regenerate_download %}
-                <button class="linear-button primary" type="button" data-open-download-modal>下载 Excel</button>
+                <button class="linear-button subtle" type="button" data-open-download-modal>下载 Excel</button>
               {% else %}
-                <a class="linear-button primary" href="{{ url_for('download', name=download_name(output_path)) }}" download="{{ output_path.name }}">下载 Excel</a>
+                <a class="linear-button subtle" href="{{ url_for('download', name=download_name(output_path)) }}" download="{{ output_path.name }}">下载 Excel</a>
               {% endif %}
               {% if upload_path and can("view_product_drawings") %}
                 <form data-inquiry-drawings action="{{ url_for('download_match_drawings') }}" method="post" class="inline-form" data-submit-wait data-submit-wait-text="正在打包图纸..." data-submit-wait-button-text="打包中..." data-submit-wait-reset="6000">

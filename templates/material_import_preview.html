@@ -13,7 +13,7 @@
   {{ csrf_field() }}
   <input type="hidden" name="confirm" value="1">
   <input type="hidden" name="preview_id" value="{{ preview_id }}">
-  <button>确认导入</button>
+  <button class="linear-button primary" type="submit">确认导入</button>
 </form>
 {% endif %}
 <a href="{{ url_for('legacy_material_items') }}">返回材料明细</a></section>

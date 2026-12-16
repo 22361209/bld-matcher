@@ -87,17 +87,6 @@ body[data-page="materials.workspace"] main.materials-clean-page .material-stat-s
   width: 100%;
 }
 
-.material-table-search .linear-button {
-  border-color: var(--linear-accent);
-  background: var(--linear-accent);
-  color: #ffffff;
-}
-
-.material-table-search .linear-button:hover {
-  border-color: var(--linear-accent-hover);
-  background: var(--linear-accent-hover);
-}
-
 .material-items-command {
   margin-bottom: 12px;
 }

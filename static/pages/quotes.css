@@ -25,19 +25,6 @@
   gap: 8px;
 }
 
-.app-surface .quote-actions .linear-popover > summary {
-  border-color: var(--linear-accent);
-  background: var(--linear-accent);
-  color: #ffffff;
-}
-
-.app-surface .quote-actions .linear-popover > summary:hover,
-.app-surface .quote-actions .linear-popover[open] > summary {
-  border-color: var(--linear-accent-hover);
-  background: var(--linear-accent-hover);
-  color: #ffffff;
-}
-
 .quote-edit-trigger {
   margin-left: 8px;
   padding: 0;

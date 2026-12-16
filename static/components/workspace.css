@@ -359,16 +359,14 @@
   white-space: nowrap;
 }
 .linear-button,
-.app-surface .linear-popover > summary {
+.toolbar-popover > summary {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   min-height: 32px;
   padding: 6px 10px;
-  border: 1px solid var(--linear-line-strong);
+  border: 1px solid;
   border-radius: 4px;
-  background: var(--linear-surface);
-  color: var(--precision-ink-soft);
   font-size: 14px;
   font-weight: 700;
   text-decoration: none;
@@ -377,15 +375,8 @@
   transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
 }
 
-.linear-button:hover,
-.app-surface .linear-popover > summary:hover {
-  border-color: var(--linear-line-strong);
-  background: var(--precision-hover);
-  filter: none;
-}
-
 .linear-button:focus-visible,
-.app-surface .linear-popover > summary:focus-visible,
+.toolbar-popover > summary:focus-visible,
 .data-table a:focus-visible,
 .data-table button:focus-visible,
 .recent-files a:focus-visible {
@@ -394,51 +385,17 @@
 }
 
 .linear-button:focus,
-.app-surface .linear-popover > summary:focus {
+.toolbar-popover > summary:focus {
   outline: 0;
 }
 
-.linear-button.primary {
-  border-color: var(--linear-accent);
-  background: var(--linear-accent);
-  color: #ffffff;
-}
-
-.linear-button.primary:hover {
-  border-color: var(--linear-accent-hover);
-  background: var(--linear-accent-hover);
-}
-
-.linear-button.subtle {
-  border-color: var(--linear-line-strong);
-  background: var(--linear-subtle);
-  color: var(--precision-ink-soft);
-}
-
-.linear-button.danger {
-  border-color: #d9b8b8;
-  background: #fff8f8;
-  color: #9f3a3a;
-}
-
-.linear-button.danger:hover {
-  border-color: #c98d8d;
-  background: #fff0f0;
-  color: #872f2f;
-}
-
-.app-surface .linear-popover > summary {
+.toolbar-popover > summary {
+  user-select: none;
   list-style: none;
 }
 
-.app-surface .linear-popover > summary::-webkit-details-marker {
+.toolbar-popover > summary::-webkit-details-marker {
   display: none;
-}
-
-.app-surface .linear-popover[open] > summary {
-  background: var(--linear-accent-soft);
-  border-color: #9dbedd;
-  color: var(--linear-accent);
 }
 
 .app-surface .toolbar-popover-form,

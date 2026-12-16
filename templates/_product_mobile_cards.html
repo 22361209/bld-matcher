@@ -54,7 +54,8 @@
           <div><dt>产品名称</dt><dd>{{ product.display_item or "未填写" }}</dd></div>
           <div><dt>OE NO.1</dt><dd>{{ product.oe_no_1 or "未填写" }}</dd></div>
           <div><dt>品牌号码 / OE NO.2</dt><dd>{{ product.oe_no_2 or "未填写" }}</dd></div>
-          <div><dt>车型</dt><dd>{{ product.display_models or "未填写" }}</dd></div>
+          <div><dt>英文车型</dt><dd>{{ product.models or "—" }}</dd></div>
+          <div><dt>中文车型</dt><dd>{{ product.models_zh or "—" }}</dd></div>
           <div><dt>产品状态</dt><dd>{{ product.display_status }}</dd></div>
           <div><dt>启停状态</dt><dd>{{ "启用" if product.active else "已停用" }}</dd></div>
           {% for name, label, example in packaging.fields %}
