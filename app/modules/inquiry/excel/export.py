@@ -7,12 +7,10 @@ from openpyxl import load_workbook
 import xlrd
 
 from app.matcher import ProductCatalog
-from app.product_status import (
-    format_product_status, product_status_header_for_price_mode, product_status_language_for_price_mode,
-)
+from app.product_status import product_status_header_for_price_mode, product_status_language_for_price_mode
 
 from ..adjustments import InquiryAdjustment, match_inquiry_row, ensure_adjustments_consumed, workbook_row_adjustment_key
-from ..domain import PriceOptions
+from ..domain import PriceOptions, status_label
 from .analysis import SheetLayout, analyze_xlsx_with_bld, annotate_row_summary_with_match_columns, summary_row
 from .cleanup import trim_unused_row_dimensions
 from .headerless_export import (
@@ -229,7 +227,7 @@ def generate_xlsx_with_bld(
             if price_header:
                 values.extend([
                     xlsx_export_price(row["price_cny"], options),
-                    format_product_status(row["product_status"], language),
+                    status_label(row, language),
                 ])
             values.append(row["match_note"])
             write_result_row(

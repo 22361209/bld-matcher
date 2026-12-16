@@ -17,7 +17,7 @@ from app.helpers import (
 from app.matcher import split_codes
 from app.modules.inquiry.quote_prices import preview_values
 from app.modules.inquiry.factory import get_inquiry_service
-from app.modules.inquiry.domain import InquiryValidationError
+from app.modules.inquiry.domain import InquiryValidationError, status_label
 from app.modules.inquiry.web_helpers import (
     customer_code_column_from_request,
     header_rows_from_request,
@@ -27,7 +27,6 @@ from app.modules.inquiry.web_helpers import (
     selected_match_columns,
     validated_user_upload_path,
 )
-from app.product_status import format_product_status
 from app.security import actor_name, can, permission_required
 
 
@@ -39,7 +38,7 @@ logger = logging.getLogger(__name__)
 def _option_view(option: dict) -> dict:
     return {
         "bld_no": option.get("bld_no", ""),
-        "product_status": format_product_status(option.get("product_status", ""), "zh", multiline=False),
+        "product_status": status_label(option, "zh", multiline=False),
         **({"price_cny": option.get("price_cny")} if can("view_catalog_prices") else {}),
         "image_gallery": product_image_urls(option, allow_thumb_only=True),
     }
@@ -53,6 +52,7 @@ def _enrich_result_rows(summary: dict) -> dict:
         if values[1] is not None:
             values[1] = float(values[1])
     for row in summary.get("rows", []):
+        row["display_status"] = status_label(row, "zh")
         if not can("view_catalog_prices"):
             row.pop("price_cny", None)
         row["source_key"] = row.get("adjustment_key", "").split(":fragment:")[0]

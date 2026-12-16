@@ -10,9 +10,9 @@ import {
 } from "./product_catalog_navigation.js?v=20261107-1";
 import { scrollDataGridToTop } from "./inline_results_navigation.js?v=20260729-3";
 import {
-  invalidateProductOptionCache,
+  loadProductOptions,
   setProductOptionPickerValue,
-} from "./product_option_picker.js?v=20261002-1";
+} from "./product_option_picker.js?v=20261216-1";
 import { setupDataGridControls } from "../components/data_grid_controls.js?v=20260729-2";
 
 if (document.body.dataset.page === "products.list") {
@@ -261,6 +261,7 @@ if (document.body.dataset.page === "products.list") {
   };
   const openProductModal = () => {
     resetModalPosition(productModal);
+    loadProductOptions(productForm);
     productModal?.classList.add("open");
     productModal?.setAttribute("aria-hidden", "false");
     document.body.classList.add("modal-open");
@@ -291,7 +292,7 @@ if (document.body.dataset.page === "products.list") {
       return;
     }
     productForm.reset();
-    const fields = ["oe_no_1", "oe_no_2", "models", "models_zh", "item_zh", "price_cny"];
+    const fields = ["oe_no_1", "oe_no_2", "models", "models_zh", "price_cny"];
     fields.forEach((name) => {
       const input = productForm.elements.namedItem(name);
       if (input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement) {
@@ -299,7 +300,7 @@ if (document.body.dataset.page === "products.list") {
       }
     });
     setProductOptionPickerValue(productForm, "brand", source.series ?? "");
-    setProductOptionPickerValue(productForm, "item", source.item ?? "");
+    setProductOptionPickerValue(productForm, "item", source.item ?? "", source.item_zh);
     setProductOptionPickerValue(productForm, "product_status", source.product_status ?? "");
     const active = productForm.elements.namedItem("active");
     if (active instanceof HTMLInputElement) active.checked = Boolean(source.active);
@@ -393,7 +394,7 @@ if (document.body.dataset.page === "products.list") {
   });
 
   productForm?.addEventListener("submit", async (event) => {
-    if (typeof window.fetch !== "function") return;
+    if (event.defaultPrevented || typeof window.fetch !== "function") return;
     event.preventDefault();
     const submitButton = event.submitter instanceof HTMLButtonElement ? event.submitter : null;
     if (submitButton) submitButton.disabled = true;
@@ -407,7 +408,6 @@ if (document.body.dataset.page === "products.list") {
       });
       const payload = await response.json();
       if (!response.ok || !payload.ok) throw new Error(payload.error || "保存失败，请稍后重试。");
-      invalidateProductOptionCache();
       closeProductModal();
       await loadProducts(productCatalogMutationUrl(payload.redirect_url, window.location.href), {
         history: "push",
@@ -601,7 +601,6 @@ if (document.body.dataset.page === "products.list") {
       setStatus(event.data.message || "产品保存失败。", "error");
       return;
     }
-    invalidateProductOptionCache();
     closeProductEditModal();
     await loadProducts(window.location.href, {
       history: "replace",
@@ -611,7 +610,7 @@ if (document.body.dataset.page === "products.list") {
     loadProducts(window.location.href, { history: "none" });
   });
   document.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape") return;
+    if (event.key !== "Escape" || event.target.closest("[data-picker-dialog]")) return;
     toolbarPopovers.forEach((popover) => { popover.open = false; });
     if (drawingUnavailableModal?.classList.contains("open")) {
       closeDrawingUnavailableModal();

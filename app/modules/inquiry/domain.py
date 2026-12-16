@@ -253,6 +253,19 @@ def export_price(value: object, options: PriceOptions) -> int | float | None:
     return None
 
 
+def inquiry_labels(row: dict) -> dict[str, str]:
+    """Copy the resolved labels alongside the immutable match data for later rendering."""
+    return {k: row[k] for k in ("display_status_zh", "display_status_en", "display_item_zh") if k in row}
+
+
+def status_label(row: dict, language: str, *, multiline: bool = True) -> str:
+    text = row.get(f"display_status_{language}")
+    if text is None:
+        # In-memory catalogs and old spreadsheets only contain the Chinese source text.
+        return format_product_status(row.get("product_status"), language, multiline=multiline)
+    return text if multiline else " ".join(text.splitlines())
+
+
 def product_payload(row: dict | None) -> dict | None:
     if not row:
         return None
@@ -263,13 +276,13 @@ def product_payload(row: dict | None) -> dict | None:
     ]
     return {
         "bld_no": compact_text(row.get("BLD NO.")),
-        "series": row.get("SERIES") or "",
-        "item": row.get("ITEM") or "",
+        "series": row.get("display_series", row.get("SERIES")) or "",
+        "item": row.get("display_item", row.get("ITEM")) or "",
         "oe_no_1": row.get("OE NO.1") or "",
         "oe_no_2": row.get("OE NO.2") or "",
         "models": row.get("Models") or "",
         "price_cny": row.get("price_cny"),
-        "product_status": row.get("product_status") or "",
+        "product_status": row.get("display_status_zh", row.get("product_status")) or "",
         "image_paths": image_paths,
     }
 
@@ -308,6 +321,7 @@ def bld_fragment_matches(catalog: ProductCatalog, query: object) -> list[dict]:
                 "bld_no": bld_no,
                 "price_cny": row.get("price_cny"),
                 "product_status": row.get("product_status") or "",
+                **inquiry_labels(row),
                 "image_path": row.get("image_path") or "",
                 "image_path_2": row.get("image_path_2") or "",
                 "image_path_3": row.get("image_path_3") or "",
@@ -412,10 +426,7 @@ def format_rows(
                 "match_note": row.get("match_note") or row.get("reason") or "",
                 "score": row.get("score", 0),
                 "price_cny": float(row["price_cny"]) if isinstance(row.get("price_cny"), Decimal) else row.get("price_cny"),
-                "product_status": format_product_status(
-                    row.get("product_status"),
-                    product_status_language_for_price_mode(options.price_mode),
-                ),
+                "product_status": status_label(row, product_status_language_for_price_mode(options.price_mode)),
                 "export_price": export_price(row.get("price_cny"), options),
                 "export_price_label": PRICE_LABELS.get(options.price_mode, ""),
                 "matched_oe_codes": row.get("matched_oe_codes") or [],
@@ -618,8 +629,8 @@ def quick_search(catalog: ProductCatalog | None, query: str) -> list[dict]:
                         "query": code,
                         "product": {
                             "bld_no": match.bld_no,
-                            "series": row.get("SERIES", ""),
-                            "item": row.get("ITEM", ""),
+                            "series": row.get("display_series", row.get("SERIES", "")),
+                            "item": row.get("display_item", row.get("ITEM", "")),
                             "oe_no_1": row.get("OE NO.1", ""),
                             "oe_no_2": row.get("OE NO.2", ""),
                             "models": row.get("Models", ""),

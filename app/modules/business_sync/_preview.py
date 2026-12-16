@@ -37,6 +37,7 @@ from ._package_archive import Manifest, PackageReader, Payload
 from ._package_snapshot import prepared_package
 from ._product_drawings import drawing_import_problem
 from ._product_image_transfer import product_image_entries
+from ._product_options import preview_options
 from ._quote_customers import customer_name_key, customer_name_matches
 from ._quote_numbers import plan_quote_numbers
 from ._schema import DATASETS
@@ -95,6 +96,8 @@ def _preview_package(
             material_sources.update(r[0] for r in connection.execute(
                 "SELECT origin FROM bom_links WHERE origin IS NOT NULL UNION SELECT origin FROM bom_source_aliases UNION SELECT origin FROM bom_removed_sources"))
         for key, incoming_rows in payload.items():
+            if key == "product_options":
+                continue
             if key == "costing":
                 summary[key] = preview_costing(connection, incoming_rows[0])
                 continue
@@ -220,6 +223,11 @@ def _preview_package(
                 summary[key]["legacy_date_warning"] = bool(
                     date_changes and "quote_batch_peers" not in manifest and counts["new"]
                 )
+        if "product_options" in payload:
+            options = preview_options(connection, payload["product_options"], access, payload["products"], summary["products"])
+            if options["denied_required"]:
+                required_actions.add(options["denied_required"])
+            summary["product_options"] = options
         if new_products and (images := media_dirs.get("product_images")):
             try:
                 check_discovered_image_ownership(connection, new_products, images)

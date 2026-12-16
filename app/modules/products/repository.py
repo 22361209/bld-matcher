@@ -11,7 +11,6 @@ from app.database import connect
 from app.drawings import save_product_drawing
 from app.platform.audit_store import log_event
 from app.product_media_transaction import ProductMediaTransaction
-from app.product_status import canonical_product_status
 
 from .repository_catalog import ProductCatalogRepositoryMixin
 from .repository_media import ProductMediaRepositoryMixin
@@ -36,12 +35,6 @@ class SQLiteProductRepository(
         self.database_path = database_path
         self.media_transaction = ProductMediaTransaction()
         self._rename_media_transaction: ProductRenameMediaTransaction | None = None
-        self.connection.create_function(
-            "PRODUCT_STATUS_KEY",
-            1,
-            canonical_product_status,
-            deterministic=True,
-        )
 
     def _save_product_drawing(
         self,

@@ -13,6 +13,7 @@ from tests.web_app_test_base import (
 class TestWebQuotesContractsCustomers(WebAppTestBase):
     def test_product_price_visibility_follows_quote_write_permission(self):
         from app.modules.admin.persistence import save_role, save_user
+        from app.modules.products.option_values import add_option_value
         from app.modules.products.persistence import upsert_product
         from openpyxl import load_workbook
 
@@ -55,6 +56,8 @@ class TestWebQuotesContractsCustomers(WebAppTestBase):
                 {"username": username, "password": "price-hide-pw", "role": role_key, "active": "1"},
                 actor="tester",
             )
+            # This role can select another name, but cannot create a catalog option.
+            add_option_value(conn, "item", "Price Vis Arm Renamed")
             upsert_product(
                 conn,
                 {
@@ -118,10 +121,13 @@ class TestWebQuotesContractsCustomers(WebAppTestBase):
             workbook.close()
         self.assertNotIn("Unit Price", headers)
 
+        options = self.client.get("/products/options?bilingual=1").get_json()["option_data"]
+        self.assertTrue(any(r["value"] == "Price Vis Arm Renamed" for r in options["rows"]))
         saved = self.client.post(
             "/products/save",
             data={
                 "revision": self.product_revision("K-PRICE-VIS-001"), "bld_no": "K-PRICE-VIS-001",
+                "option_revision": options["revision"],
                 "series": "TEST",
                 "item": "Price Vis Arm Renamed",
                 "active": "1",

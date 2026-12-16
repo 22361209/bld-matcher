@@ -17,6 +17,7 @@ from app.product_media import (
 from app.product_media_transaction import ProductMediaTransaction
 
 from .domain import ProductRecord, validated_price_value
+from .option_selection import resolve_selection
 from .repository_context import ProductRepositoryContext
 from .repository_media_transactions import ProductRenameMediaTransaction
 
@@ -101,6 +102,7 @@ class ProductWriteRepositoryMixin(ProductRepositoryContext):
         *,
         actor: str,
         preserve_blank_price: bool = False,
+        copy_source: ProductRecord | None = None,
     ) -> ProductRecord:
         self.begin_media_write()
         code = compact_text(data.get("bld_no"))
@@ -116,7 +118,7 @@ class ProductWriteRepositoryMixin(ProductRepositoryContext):
             check_image_ownership(self.connection, code, 1, Path(name))
         upsert_product(
             self.connection,
-            dict(data),
+            resolve_selection(self.connection, dict(data), current, copy_source),
             source="web",
             actor=actor,
             commit=False,

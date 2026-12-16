@@ -1502,6 +1502,12 @@ def _install_cost_price_sources(conn: sqlite3.Connection) -> None:
     conn.execute("INSERT INTO costing_source_identity SELECT lower(hex(randomblob(16))) WHERE NOT EXISTS (SELECT 1 FROM costing_source_identity)")
 
 
+def _bilingual_product_options(conn: sqlite3.Connection) -> None:
+    from .modules.products.option_migration import install_bilingual_options
+
+    install_bilingual_options(conn)
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     ("001_audit_log_actor", _add_audit_actor),
     ("002_product_price_and_image", _add_product_price_and_image),
@@ -1569,6 +1575,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     ("064_costing_reference_prices", _install_cost_price_sources),
     ("065_costing_structured_ledger", _new_cost_ledger),
     ("066_costing_detail_cost", _cost_from_details),
+    ("067_bilingual_product_options", _bilingual_product_options),
 )
 
 

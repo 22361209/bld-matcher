@@ -153,19 +153,15 @@ def register(app) -> None:
             image_files = _pending_product_images()
             if drawing_file and drawing_file.filename:
                 validate_product_drawing_file(drawing_file)
-            data = {
-                "bld_no": request.form.get("bld_no", ""),
-                "series": request.form.get("series", ""),
-                "item": request.form.get("item", ""),
-                "oe_no_1": request.form.get("oe_no_1", ""),
-                "oe_no_2": request.form.get("oe_no_2", ""),
-                "models": request.form.get("models", ""),
-                "price_cny": request.form.get("price_cny", ""),
-                "product_status": request.form.get("product_status", ""),
-                "image_path": request.form.get("image_path", ""),
-                "active": request.form.get("active", "0"),
+            data: dict[str, object] = {
+                field: request.form.get(field, "")
+                for field in (
+                    "bld_no", "series", "item", "oe_no_1", "oe_no_2", "models", "price_cny", "product_status", "image_path",
+                )
             }
-            for field in ("item_zh", "models_zh", "catalog_visible_en", "catalog_visible_zh"):
+            data["active"] = request.form.get("active", "0")
+            data["_require_registered_options"] = not can("manage_product_options")
+            for field in ("item_zh", "models_zh", "catalog_visible_en", "catalog_visible_zh", "option_revision"):
                 if field in request.form:
                     data[field] = request.form.getlist(field)[-1]
             copy_source_product_id = request.form.get("copy_source_product_id", "").strip()

@@ -1,29 +1,34 @@
 {% macro brand_picker(product) %}
             <label>
               品牌 / SERIES
+              <input type="hidden" name="option_revision" value="">
               <div class="product-option-picker" data-option-picker data-picker-mode="multi" data-picker-field="brand">
                 <div class="product-option-picker-combobox" data-picker-combobox>
                   <div class="product-option-picker-chips" data-picker-chips hidden></div>
-                  <input type="text" data-picker-input autocomplete="off" placeholder="输入筛选品牌；无匹配可直接新增">
+                  <input type="text" data-picker-input autocomplete="off" aria-label="品牌 / SERIES，可多选" placeholder="按英文或中文选择，可多选">
                 </div>
                 <div class="product-option-picker-dropdown" data-picker-dropdown hidden></div>
-                <textarea name="series" rows="3" data-picker-value placeholder="每行一个品牌，例如 HONDA">{{ product.series if product else "" }}</textarea>
+                <textarea hidden name="series" rows="3" data-picker-value placeholder="每行一个品牌，例如 HONDA">{{ product.series if product else "" }}</textarea>
               </div>
             </label>
 {% endmacro %}
 
+
+{% macro single_picker(product, field, label) %}
+  {% set value = product[field] if product and field in product.keys() else '' %}
+  <label{% if field == "item" %} class="full"{% endif %}>
+    {{ label }}
+    <div class="product-option-picker" data-option-picker data-picker-mode="single" data-picker-field="{{ field }}"
+      {% if field == 'item' %}data-prior-zh="{{ product.item_zh if product else '' }}"{% endif %}>
+      <input type="text" data-picker-input autocomplete="off" value="{{ value }}" placeholder="按英文或中文选择">
+      <div class="product-option-picker-dropdown" data-picker-dropdown hidden></div>
+      <textarea hidden name="{{ field }}" data-picker-value>{{ value }}</textarea>
+    </div>
+  </label>
+{% endmacro %}
+
 {% macro item_picker(product) %}
-            <label class="full">
-              产品名称（英文） / ITEM
-              <div class="product-option-picker" data-option-picker data-picker-mode="single" data-picker-field="item">
-                <input name="item" data-picker-input autocomplete="off" value="{{ product.item if product else "" }}" placeholder="Front Left Lower Control Arm">
-                <div class="product-option-picker-dropdown" data-picker-dropdown hidden></div>
-              </div>
-            </label>
-            <label class="full">
-              产品名称（中文）
-              <input name="item_zh" value="{{ product.item_zh if product else '' }}" data-item-zh placeholder="核对对应中文名称，未确认可留空">
-            </label>
+  {{ single_picker(product, 'item', '产品名称 / ITEM') }}
 {% endmacro %}
 
 {% macro catalog_fields(product, rows=3) %}
@@ -45,11 +50,27 @@
 {% endmacro %}
 
 {% macro status_picker(product) %}
-            <label>
-              产品状态
-              <div class="product-option-picker" data-option-picker data-picker-mode="single" data-picker-field="product_status">
-                <input name="product_status" data-picker-input autocomplete="off" value="{{ product.product_status if product and 'product_status' in product.keys() else '' }}" placeholder="例如 1 个球头 2 个衬套">
-                <div class="product-option-picker-dropdown" data-picker-dropdown hidden></div>
-              </div>
-            </label>
+  {{ single_picker(product, 'product_status', '产品状态 / PRODUCT STATUS') }}
+{% endmacro %}
+
+{% macro quick_add() %}
+  {% if can("manage_product_options") %}
+    <dialog class="dialog-panel confirm-dialog product-option-create" data-picker-dialog aria-labelledby="picker-create-title">
+      <div class="dialog-header confirm-dialog-header">
+        <h2 id="picker-create-title" data-quick-title>新增双语选项</h2>
+        <button class="dialog-close confirm-dialog-close" type="button" data-quick-close aria-label="关闭">×</button>
+      </div>
+      <p class="confirm-dialog-message">立即加入基础信息，取消编辑产品也会保留此选项。</p>
+      <form method="post" action="{{ url_for('quick_product_option') }}">
+        {{ csrf_field() }}
+        <label>英文 <input name="en" maxlength="256" lang="en" autocomplete="off"></label>
+        <label>中文 <input name="zh" maxlength="256" autocomplete="off"></label>
+        <p class="message error" role="alert" hidden></p>
+        <div class="confirm-dialog-actions">
+          <button class="linear-button subtle" type="button" data-quick-close>取消</button>
+          <button class="linear-button primary" type="submit">新增并选用</button>
+        </div>
+      </form>
+    </dialog>
+  {% endif %}
 {% endmacro %}

@@ -44,6 +44,7 @@ from ._product_drawings import (
     apply_drawing_references, archive_deleted_drawings, check_imported_drawings, deletion_paths, drawing_import_problem,
 )
 from ._product_image_transfer import PRODUCT_IMAGE_SLOTS_FIELD, product_image_entries
+from ._product_options import apply_options, missing_local_options
 from ._quote_customers import customer_name_key, customer_name_matches
 from ._quote_numbers import plan_quote_numbers, reserve_imported_numbers
 from ._schema import DATASETS, LOCAL_MEDIA_COLUMNS, MEDIA_DATASETS
@@ -302,7 +303,18 @@ def _apply_package(
         previous_tubes = bom_tube_references(connection) if payload.get("tubes") else {}
         check_bom = bool({"bom_parts", "bom_links", "materials"}.intersection(payload))
         previous_overlaps = pending_overlaps(connection) if check_bom else set()
+        # Only legacy packages may infer options from product fields. Bilingual
+        # packages must honor the reviewed dictionary, including disabled aliases.
+        missing_options: dict[str, str] = {}
+        if "product_options" in payload:
+            result["product_options"] = apply_options(
+                connection, payload["product_options"], selected_conflicts.get("product_options", set()), access,
+            )
+            if result["product_options"]["conflict"]:
+                missing_options = missing_local_options(connection, payload["products"])
         for key, incoming_rows in payload.items():
+            if key == "product_options":
+                continue
             if key == "costing":
                 result[key] = apply_costing(connection, incoming_rows[0], selected_conflicts.get(key, set()))
                 continue
@@ -361,6 +373,12 @@ def _apply_package(
                     if key == "products" and local_row is None:
                         kept_deleted_products.add(str(incoming[identity]))
                     continue
+                if key == "products" and (absent := missing_options.get(str(incoming[identity]))):
+                    if access is not None:
+                        access.require("manage_product_options")
+                    raise ValueError(
+                        f"本机缺少产品 {incoming[identity]} 引用的{absent}。请先补齐或勾选采用包内整套基础信息。"
+                    )
                 if access is not None:
                     denied = access.row_denial(
                         key, new=local_row is None,
@@ -409,12 +427,13 @@ def _apply_package(
                     imported_products.add(str(incoming[identity]))
                     if local_row is None:
                         new_products.add(str(incoming[identity]))
-                    register_product_option_values(
-                        connection,
-                        series=str(incoming.get("series") or ""),
-                        item=str(incoming.get("item") or ""),
-                        product_status=str(incoming.get("product_status") or ""),
-                    )
+                    if "product_options" not in payload:
+                        register_product_option_values(
+                            connection,
+                            series=str(incoming.get("series") or ""),
+                            item=str(incoming.get("item") or ""),
+                            product_status=str(incoming.get("product_status") or ""),
+                        )
                 if key == "quotes":
                     imported = connection.execute(
                         f"SELECT id FROM {table} WHERE {identity} = ?",

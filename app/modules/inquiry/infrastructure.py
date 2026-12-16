@@ -11,7 +11,6 @@ from app.excel_io import generate_excel_with_bld, preview_inquiry_columns, sanit
 from app.helpers import clean_original_filename, safe_upload_name
 from app.matcher import ProductCatalog
 from app.product_status import (
-    format_product_status,
     product_status_header_for_price_mode,
     product_status_language_for_price_mode,
 )
@@ -23,6 +22,7 @@ from .domain import (
     augment_summary_with_bld_fragments,
     bld_fragment_summary,
     looks_like_bld_shorthand,
+    status_label,
 )
 from .adjustments import InquiryAdjustment
 from .excel.analysis import analyze_number_rows, analyze_xlsx_with_bld
@@ -112,33 +112,33 @@ class WorkbookInquiryEngine:
         sheet = workbook.worksheets[0]
         sheet.title = "OpenClaw号码"
         headers = ["OE号", "BLD NO."]
+        language = product_status_language_for_price_mode(options.price_mode)
         price_label = PRICE_LABELS.get(options.price_mode, "")
         if price_label:
             headers.append(price_label)
             headers.append(product_status_header_for_price_mode(options.price_mode))
         headers.extend(["匹配说明", "产品名称", "车型"])
         sheet.append(headers)
-        for row in summary.get("rows", []):
+        for row_number, row in enumerate(summary.get("rows", []), start=2):
             values = [row.get("oe") or row.get("name") or "", row.get("bld_no") or ""]
             if price_label:
                 values.append(xlsx_export_price(row.get("price_cny"), options))
-                values.append(
-                    format_product_status(
-                        row.get("product_status"),
-                        product_status_language_for_price_mode(options.price_mode),
-                    )
-                )
+                values.append(status_label(row, language))
             product = row.get("product") or {}
+            name = product.get("item", "") if isinstance(product, dict) else ""
+            if price_label and language == "zh":
+                name = row.get("display_item_zh") or name
             values.extend(
                 [
                     row.get("match_note") or row.get("reason") or "",
-                    product.get("item", "") if isinstance(product, dict) else "",
+                    name,
                     product.get("models", "") if isinstance(product, dict) else "",
                 ]
             )
             sheet.append(values)
-            if str(values[0]).startswith("#"):
-                sheet.cell(sheet.max_row, 1).data_type = "s"
+            for index, value in enumerate(values, start=1):
+                if isinstance(value, str):
+                    sheet.cell(row_number, index).data_type = "s"
         for letter, width in {"A": 28, "B": 18, "C": 14, "D": 18, "E": 34, "F": 26, "G": 34}.items():
             sheet.column_dimensions[letter].width = width
         output_path.parent.mkdir(parents=True, exist_ok=True)

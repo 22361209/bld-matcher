@@ -89,7 +89,12 @@ class BilingualCatalogTest(WebAppTestBase):
         for field in ("item_zh", "models_zh", "catalog_visible_en", "catalog_visible_zh"):
             self.assertEqual(retained[field], saved[field])
         form = self.client.get(f"/products/{saved['id']}/edit").text
-        self.assertLess(form.index("产品名称（英文）"), form.index("产品名称（中文）"))
+        self.assertIn('data-picker-field="item"', form)
+        self.assertIn('data-prior-zh="自定中文名"', form)
+        self.assertNotIn('name="item_zh"', form)
+        self.assertIn('name="option_revision"', form)
+        self.assertIn('data-picker-dialog', form)
+        self.assertLess(form.index('name="en"'), form.index('name="zh"'))
         self.assertIn("国产车型 2012–2016", form)
 
     def test_new_product_defaults_and_explicit_empty_chinese_models(self):
@@ -262,6 +267,9 @@ class BilingualBusinessSyncTest(unittest.TestCase):
                                  ("已核对中文", "独立车型 2025", 0))
             with tarfile.open(package) as archive:
                 payload = json.load(archive.extractfile("data.json"))
+            # A v1 archive contains only the datasets named in its manifest.
+            self.assertIn("product_options", payload)
+            payload = {"products": payload["products"]}
             for field in ("item_zh", "models_zh", "catalog_visible_en", "catalog_visible_zh"):
                 payload["products"][0].pop(field)
             payload["products"][0]["models"] = "Legacy changed English"

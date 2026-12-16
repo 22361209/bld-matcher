@@ -16,7 +16,7 @@ from ..adjustments import (
     ensure_adjustments_consumed,
     workbook_row_adjustment_key,
 )
-from ..domain import decimal_price
+from ..domain import decimal_price, inquiry_labels
 from .pricing import numeric_price
 from .header_rows import read_only_xlsx_header, validate_header_rows
 from .source_columns import SourceSheetColumns
@@ -40,6 +40,7 @@ def option_payload(row: dict) -> dict:
     return {
         "bld_no": compact_text(row.get("BLD NO.")),
         "product_status": str(row.get("product_status") or "").strip(),
+        **inquiry_labels(row),
         "price_cny": numeric_price(row.get("price_cny")),
         **{field: str(row.get(field) or "").strip() for field in PRODUCT_IMAGE_FIELDS},
     }
@@ -117,6 +118,7 @@ def summary_row(
         "bld_no": match.bld_no if match else "",
         "price_cny": price_cny,
         "product_status": product_status,
+        **(inquiry_labels(match.row) if match and not is_conflict else {}),
         **image_fields,
         "reason": match.reason if match else "未找到",
         "score": match.score if match else 0,

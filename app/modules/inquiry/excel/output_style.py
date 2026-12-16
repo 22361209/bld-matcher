@@ -59,6 +59,8 @@ def write_result_row(
         # so overwriting a formatted blank cannot change the source formatting.
         cell._style = None
         cell.value = value
+        if isinstance(value, str):
+            cell.data_type = "s"
         cell.font = font
         cell.alignment = _OUTPUT_ALIGNMENT
         if offset == 1 and price_format:

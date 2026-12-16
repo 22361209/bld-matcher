@@ -5,7 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
 
-from app.catalog_export import export_products_xlsx
+from app import catalog_export
 from app.modules.products.persistence import import_catalog
 from app.platform.clock import now_text
 
@@ -20,7 +20,7 @@ from .repository_context import ProductRepositoryContext
 
 class ProductCatalogRepositoryMixin(ProductRepositoryContext):
     def export_catalog_source(self, path: Path) -> None:
-        export_products_xlsx(self.connection, path, export_format="bld", include_source_fields=True)
+        catalog_export.export_products_xlsx(self.connection, path, export_format="bld", include_source_fields=True)
 
     def import_catalog(self, path: Path, *, actor: str) -> int:
         return import_catalog(self.connection, path, replace=False, actor=actor, commit=False)
@@ -49,13 +49,14 @@ class ProductCatalogRepositoryMixin(ProductRepositoryContext):
             rows = [row for row in rows if row[visible_field]]
         if not rows:
             return 0
-        export_products_xlsx(
+        catalog_export.export_products_xlsx(
             self.connection,
             path,
             export_format=export_format,
             product_rows=rows,
             include_price=include_price,
             language=language,
+            labels=self._catalog_labels(),
         )
         status_label = {
             "active": "仅启用产品",

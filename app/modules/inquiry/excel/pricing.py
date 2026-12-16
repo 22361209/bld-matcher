@@ -4,10 +4,10 @@ from decimal import Decimal
 
 from openpyxl.compat.strings import safe_string
 
-from app.product_status import format_product_status, product_status_language_for_price_mode
+from app.product_status import product_status_language_for_price_mode
 
 from ..domain import PRICE_EXPORT_MODES as PRICE_EXPORT_MODES
-from ..domain import InquiryValidationError, PRICE_LABELS, PriceOptions, decimal_price, export_price
+from ..domain import InquiryValidationError, PRICE_LABELS, PriceOptions, decimal_price, export_price, status_label
 
 
 def xlsx_export_price(value: object, options: PriceOptions) -> int | float | None:
@@ -56,7 +56,4 @@ def match_export_price(
 def match_export_status(match, price_mode: str) -> str:
     if price_mode not in {"tax", "net", "usd"} or not match or match.candidate_rows:
         return ""
-    return format_product_status(
-        match.row.get("product_status"),
-        product_status_language_for_price_mode(price_mode),
-    )
+    return status_label(match.row, product_status_language_for_price_mode(price_mode))

@@ -106,6 +106,73 @@ class BusinessSyncAuthorizationTests(WebAppTestBase):
         with connect(self.web.DB_PATH) as db:
             self.assertEqual(db.execute("SELECT price_cny FROM products WHERE bld_no='SYNC-PRODUCT-ONLY'").fetchone()[0], 12)
 
+    def test_bilingual_options_require_maintenance_permission_at_confirmation(self):
+        self.addCleanup(self.cleanup_option_values, "SYNCBRAND")
+        with connect(self.source) as db:
+            db.execute("""INSERT INTO product_option_values(kind,value,label_en,label_zh)
+                          VALUES ('brand','SYNCBRAND','SYNCBRAND','同步测试品牌')""")
+        permissions = ("edit_catalog_prices", "edit_products")
+        self.authorize(*permissions, "manage_product_options")
+        package = self.package("products")
+        html = self.preview(package)
+        self.assertIn("同步测试品牌", html)
+        self.authorize(*permissions, deny=("manage_product_options",))
+        self.assertIn("确认导入需要维护权限（维护基础选项）", self.preview(package))
+        self.apply(html, status=403)
+        with connect(self.web.DB_PATH) as db:
+            self.assertIsNone(db.execute("SELECT 1 FROM product_option_values WHERE value='SYNCBRAND'").fetchone())
+            db.execute("""INSERT INTO product_option_values(kind,value,label_en,label_zh)
+                          VALUES ('brand','SYNCBRAND','SYNCBRAND','本机品牌')""")
+        html = self.preview(package)
+        self.assertIn("保留本机基础信息", html)
+        self.assertNotIn('value="product_options:all"', html)
+        self.apply(html, status=403, use_package="product_options:all")
+        self.apply(html)
+        with connect(self.web.DB_PATH) as db:
+            self.assertEqual(db.execute("SELECT label_zh FROM product_option_values WHERE value='SYNCBRAND'").fetchone()[0], "本机品牌")
+        self.authorize(*permissions, "manage_product_options")
+        html = self.preview(package)
+        self.assertIn('value="product_options:all"', html)
+        self.apply(html, use_package="product_options:all")
+        self.authorize(*permissions, deny=("manage_product_options",))
+        self.apply(self.preview(package))
+        with connect(self.web.DB_PATH) as db:
+            self.assertEqual(db.execute("SELECT label_zh FROM product_option_values WHERE value='SYNCBRAND'").fetchone()[0], "同步测试品牌")
+
+    def test_missing_brand_alias_requires_explicit_option_choice_and_permission(self):
+        self.addCleanup(self.cleanup_option_values, "SYNC-ALIAS-%")
+        self.addCleanup(self.cleanup_products, "SYNC-ALIAS-TEST")
+        with connect(self.source) as db:
+            db.execute("""INSERT INTO product_option_values(kind,value,label_en,label_zh,enabled,merged_into)
+                          VALUES ('brand','SYNC-ALIAS-NEW','SYNC-ALIAS-NEW','包内品牌',1,''),
+                                 ('brand','SYNC-ALIAS-OLD','SYNC-ALIAS-OLD','停用别名',0,'SYNC-ALIAS-NEW')""")
+            db.execute("""INSERT INTO products(bld_no,series,created_at,updated_at)
+                          VALUES ('SYNC-ALIAS-TEST','SYNC-ALIAS-OLD',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)""")
+        with connect(self.web.DB_PATH) as db:
+            db.execute("""INSERT INTO product_option_values(kind,value,label_en,label_zh)
+                          VALUES ('brand','SYNC-ALIAS-NEW','SYNC-ALIAS-NEW','本机品牌')""")
+        package = self.package("products")
+        permissions = ("edit_catalog_prices", "edit_products")
+        self.authorize(*permissions, "manage_product_options")
+        html = self.preview(package)
+        self.assertIn("本机缺少产品 SYNC-ALIAS-TEST 引用的品牌「SYNC-ALIAS-OLD」", html)
+        self.assertRegex(html, 'value="product_options:all"[^>]*required')
+        self.authorize(*permissions, deny=("manage_product_options",))
+        denied = self.preview(package)
+        self.assertIn("确认导入需要维护权限（维护基础选项）", denied)
+        self.assertNotIn('name="preview_token"', denied)
+        self.apply(html, status=403)
+        self.authorize(*permissions, "manage_product_options")
+        self.apply(html)
+        with connect(self.web.DB_PATH) as db:
+            self.assertIsNone(db.execute("SELECT 1 FROM product_option_values WHERE value='SYNC-ALIAS-OLD'").fetchone())
+            self.assertIsNone(db.execute("SELECT 1 FROM products WHERE bld_no='SYNC-ALIAS-TEST'").fetchone())
+        self.apply(html, use_package="product_options:all")
+        with connect(self.web.DB_PATH) as db:
+            row = db.execute("SELECT enabled,merged_into FROM product_option_values WHERE value='SYNC-ALIAS-OLD'").fetchone()
+            self.assertEqual(tuple(row), (0, "SYNC-ALIAS-NEW"))
+            self.assertIsNotNone(db.execute("SELECT 1 FROM products WHERE bld_no='SYNC-ALIAS-TEST'").fetchone())
+
     def test_new_and_changed_customers_use_separate_permissions_and_identity_changes_are_rechecked(self):
         with connect(self.source) as db:
             self.customer(db, "Client One", "identity-one")

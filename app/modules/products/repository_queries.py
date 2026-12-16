@@ -11,7 +11,6 @@ from app.modules.products.persistence import (
     product_stats,
     rows_for_catalog,
 )
-from app.product_status import canonical_product_status, format_product_status
 
 from .domain import (
     ProductFilterOption,
@@ -19,16 +18,18 @@ from .domain import (
     ProductFilters,
     ProductRecord,
     ProductStats,
-    compact,
+    item_filter_key,
 )
 from .repository_context import ProductRepositoryContext
-from .catalog_brands import catalog_brand_label
+from .option_labels import OptionLabels
 
 
-def _record(row: sqlite3.Row | None) -> ProductRecord | None:
+def _record(row: sqlite3.Row | None, labels: OptionLabels | None = None, language: str = "en") -> ProductRecord | None:
     if row is None:
         return None
     keys = set(row.keys())
+    item_zh = str(row["item_zh"] or "") if "item_zh" in keys else ""
+    status = str(row["product_status"] or "") if "product_status" in keys else ""
     return ProductRecord(
         id=int(row["id"]),
         bld_no=str(row["bld_no"] or ""),
@@ -37,12 +38,16 @@ def _record(row: sqlite3.Row | None) -> ProductRecord | None:
         oe_no_1=str(row["oe_no_1"] or ""),
         oe_no_2=str(row["oe_no_2"] or ""),
         models=str(row["models"] or ""),
-        item_zh=str(row["item_zh"] or "") if "item_zh" in keys else "",
+        item_zh=item_zh,
         models_zh=str(row["models_zh"] or "") if "models_zh" in keys else "",
         catalog_visible_en=bool(row["catalog_visible_en"]) if "catalog_visible_en" in keys else True,
         catalog_visible_zh=bool(row["catalog_visible_zh"]) if "catalog_visible_zh" in keys else True,
         price_cny=float(row["price_cny"]) if row["price_cny"] is not None else None,
-        product_status=str(row["product_status"] or "") if "product_status" in keys else "",
+        product_status=status,
+        display_series=labels.brands(row["series"], language) if labels else None,
+        display_item=labels.item(row["item"], item_zh, language) if labels else None,
+        display_status=labels.status(status, language) if labels else None,
+        display_status_zh=labels.status(status, "zh") if labels else None,
         image_path=str(row["image_path"] or ""),
         image_path_2=str(row["image_path_2"] or "") if "image_path_2" in keys else "",
         image_path_3=str(row["image_path_3"] or "") if "image_path_3" in keys else "",
@@ -84,26 +89,21 @@ def _option_values(
     *,
     field: str,
     language: str = "en",
+    labels: OptionLabels | None = None,
 ) -> list[tuple[str, str]]:
     values: list[tuple[str, str]] = []
+    labels = labels or OptionLabels()
     if field == "brand":
-        seen_tokens: set[str] = set()
-        series = str(row["series"] or "")
-        for line in series.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
-            token = compact(line)
-            key = token.casefold()
-            if not token or key in seen_tokens:
-                continue
-            seen_tokens.add(key)
-            values.append((token, catalog_brand_label(token, language)))
+        for token in labels.brand_keys(row["series"]):
+            values.append((token, labels.brand(token, language)))
     elif field == "item":
-        item = str(row["item_zh" if language == "zh" else "item"] or "").strip()
+        item = item_filter_key(labels.item(row["item"], row["item_zh"], language))
         if item:
             values.append((item, item))
     else:
-        status = canonical_product_status(row["product_status"])
+        status = labels.key("product_status", row["product_status"])
         if status:
-            values.append((status, format_product_status(status, language, multiline=False)))
+            values.append((status, labels.status(status, language, multiline=False)))
     return values or [("", "（空白）")]
 
 
@@ -114,7 +114,9 @@ def _finalize_options(
     selected: tuple[str, ...],
     blank_selected: bool,
     language: str = "en",
+    labels: OptionLabels | None = None,
 ) -> tuple[ProductFilterOption, ...]:
+    labels = labels or OptionLabels()
     selected_values = (*selected, "") if blank_selected else selected
     for value in selected_values:
         key = value.casefold()
@@ -125,9 +127,9 @@ def _finalize_options(
         if not value:
             label = "（空白）"
         elif field == "product_status":
-            label = format_product_status(value, "en", multiline=False)
+            label = labels.status(value, language, multiline=False)
         elif field == "brand":
-            label = catalog_brand_label(value, language)
+            label = labels.brand(value, language)
         else:
             label = value
         buckets[key] = ProductFilterOption(value=value, label=label, count=0)
@@ -154,6 +156,7 @@ class ProductQueryRepositoryMixin(ProductRepositoryContext):
         offset: int = 0,
         sort_by: str = "bld",
     ) -> list[sqlite3.Row]:
+        self._catalog_labels()
         return list_products(
             self.connection,
             query=filters.query,
@@ -182,9 +185,11 @@ class ProductQueryRepositoryMixin(ProductRepositoryContext):
             limit=max(1, min(500, int(limit))),
             offset=max(0, int(offset)),
         )
-        return [record for row in rows if (record := _record(row)) is not None]
+        labels = self._catalog_labels()
+        return [record for row in rows if (record := _record(row, labels, filters.language)) is not None]
 
     def count(self, filters: ProductFilters) -> int:
+        self._catalog_labels()
         return count_products(
             self.connection,
             query=filters.query,
@@ -205,6 +210,7 @@ class ProductQueryRepositoryMixin(ProductRepositoryContext):
         )
 
     def filter_options(self, filters: ProductFilters) -> ProductFilterOptions:
+        labels = self._catalog_labels()
         rows = product_filter_option_rows(self.connection, filters)
         buckets: dict[str, dict[str, ProductFilterOption]] = {
             "brand": {},
@@ -226,7 +232,7 @@ class ProductQueryRepositoryMixin(ProductRepositoryContext):
             for field, include_column in include_columns.items():
                 if not row[include_column]:
                     continue
-                for value, label in _option_values(row, field=field, language=filters.language):
+                for value, label in _option_values(row, field=field, language=filters.language, labels=labels):
                     _add_option_count(
                         buckets[field],
                         value=value,
@@ -241,6 +247,7 @@ class ProductQueryRepositoryMixin(ProductRepositoryContext):
                 selected=filters.brands,
                 blank_selected=filters.brand_blank,
                 language=filters.language,
+                labels=labels,
             ),
             item=_finalize_options(
                 buckets["item"],
@@ -253,6 +260,8 @@ class ProductQueryRepositoryMixin(ProductRepositoryContext):
                 field="product_status",
                 selected=filters.product_statuses,
                 blank_selected=filters.product_status_blank,
+                language=filters.language,
+                labels=labels,
             ),
         )
 
@@ -301,11 +310,16 @@ class ProductQueryRepositoryMixin(ProductRepositoryContext):
             except OSError:
                 file_signatures.append((0, 0))
         product_version = self.connection.execute(
-            "SELECT COUNT(*), COALESCE(MAX(updated_at), '') FROM products"
+            """SELECT COUNT(*), COALESCE(MAX(updated_at), ''),
+                      (SELECT COUNT(*) FROM product_option_values),
+                      (SELECT COALESCE(MAX(updated_at), '') FROM product_option_values)
+               FROM products"""
         ).fetchone()
         return (
             int(product_version[0] or 0),
             str(product_version[1] or ""),
+            int(product_version[2] or 0),
+            str(product_version[3] or ""),
             *file_signatures,
         )
 

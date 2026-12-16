@@ -28,7 +28,7 @@
               {% endif %}
             </div>
           </details>
-          <span class="product-mobile-card-status">{{ format_product_status(product.product_status if "product_status" in product.keys() else "", catalog_language) }}</span>
+          <span class="product-mobile-card-status">{{ product.display_status }}</span>
         </div>
         <button class="product-mobile-card-detail-trigger" type="button" data-product-detail-trigger aria-haspopup="dialog">
           <span class="product-mobile-card-item" title="{{ product.display_item }}">{{ product.display_item or "未填写" }}</span>
@@ -54,7 +54,7 @@
           <div><dt>OE NO.1</dt><dd>{{ product.oe_no_1 or "未填写" }}</dd></div>
           <div><dt>品牌号码 / OE NO.2</dt><dd>{{ product.oe_no_2 or "未填写" }}</dd></div>
           <div><dt>车型</dt><dd>{{ product.display_models or "未填写" }}</dd></div>
-          <div><dt>产品状态</dt><dd>{{ format_product_status(product.product_status if "product_status" in product.keys() else "", catalog_language) }}</dd></div>
+          <div><dt>产品状态</dt><dd>{{ product.display_status }}</dd></div>
           <div><dt>启停状态</dt><dd>{{ "启用" if product.active else "已停用" }}</dd></div>
           <div><dt>产品图片</dt><dd>{{ product_image_urls(product)|length }} 张</dd></div>
           <div><dt>PDF 图纸</dt><dd>{% if can("view_product_drawings") and product.drawing_available %}<a href="{{ url_for('product_drawing', product_id=product.id) }}" target="_blank" rel="noopener">查看图纸</a>{% elif can("view_product_drawings") %}暂无图纸{% else %}无图纸查看权限{% endif %}</dd></div>

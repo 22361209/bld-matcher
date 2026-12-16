@@ -18,6 +18,7 @@ from app.modules.development.worksheet import LEGACY_MATERIALS
 from app.modules.materials.plate_codes import normalize_package_plate_codes
 from app.modules.exact_money import exact_real, fraction
 from app.modules.products.domain import MAX_CATALOG_PRICE
+from app.modules.products.option_transfer import export_option_rows, validate_option_rows
 from app.modules.quotes.domain import QUOTE_MAX_PRICE
 from app.platform.audit_store import log_event
 from app.product_image_processing import PRODUCT_IMAGE_LARGE_MAX_BYTES, validate_synced_product_image
@@ -31,6 +32,7 @@ from ._comparison import columns
 from ._tube_weights import TUBE_WEIGHT_FIELDS, has_tube_weight_fields, normalize_synced_tube, prepare_tube_export
 from ._media_transaction import CheckedManifest, media_relative_path, normalized_media_target
 from ._product_media_snapshot import stage_product_media
+from ._product_options import check_package_references
 from ._product_drawings import display_name
 from ._product_image_transfer import (
     PRODUCT_IMAGE_MEMBER_PREFIX,
@@ -43,6 +45,7 @@ from ._quote_customers import quote_customer_ids, validate_quote_customer_ids
 from ._quote_numbers import quote_batch_peers, validate_quote_batch_peers
 from ._schema import (
     DATASETS, DATE_DATASETS, DATE_PACKAGE_VERSION,
+    DATE_VERSIONS, DATED_PRODUCT_OPTIONS_VERSION, PRODUCT_OPTIONS_VERSION,
     STRUCTURED_COSTING_VERSION,
     BOM_PACKAGE_VERSION, BOM_REMOVAL_PACKAGE_VERSION, BOM_PARENT_PACKAGE_VERSION, BOM_PLATE_CODE_PACKAGE_VERSION, BOM_DATASETS,
     COMPLETED_WORKSHEET_VERSION,
@@ -155,8 +158,11 @@ def _manifest_datasets(manifest: object) -> tuple[str, ...]:
         raise ValueError("旧成本数据须规范后重新导出。也可重新导出不含成本的业务包。")
     if type(version) is not int or version not in SUPPORTED_PACKAGE_VERSIONS:
         raise ValueError("业务数据包版本不受支持，请先升级系统后再导入。")
-    if version == DATE_PACKAGE_VERSION:
-        validate_date_export(tuple(selected))
+    with_options = version in (PRODUCT_OPTIONS_VERSION, DATED_PRODUCT_OPTIONS_VERSION)
+    if with_options != ("product_options" in selected) or (with_options and "products" not in selected):
+        raise ValueError("产品基础信息必须随产品目录使用新版数据包。")
+    if version in DATE_VERSIONS:
+        validate_date_export(tuple(key for key in selected if key != "product_options"))
     elif "date_changes" in manifest:
         raise ValueError("日期业务包需使用新版格式。")
     core_bom = ("bom_parts", "bom_links", "bom_source_aliases")
@@ -164,7 +170,7 @@ def _manifest_datasets(manifest: object) -> tuple[str, ...]:
     bom_versions = (BOM_PACKAGE_VERSION, BOM_REMOVAL_PACKAGE_VERSION, BOM_PARENT_PACKAGE_VERSION, BOM_PLATE_CODE_PACKAGE_VERSION)
     required_bom = core_bom if version == BOM_PACKAGE_VERSION else BOM_DATASETS
     # v16–19 always carry a BOM. Newer full cost packages can also include one.
-    if ((has_bom or version in bom_versions) and (version not in (*bom_versions, STRUCTURED_COSTING_VERSION)
+    if ((has_bom or version in bom_versions) and (version not in (*bom_versions, STRUCTURED_COSTING_VERSION, PRODUCT_OPTIONS_VERSION)
             or not {"materials", *required_bom}.issubset(selected))):
         raise ValueError("BOM 物料及装配关系必须使用完整的新版数据包。")
     if "development" in selected and version < 5:
@@ -335,6 +341,12 @@ def read_package(package_path: Path) -> tuple[Manifest, Payload]:
             raise ValueError("业务数据包媒体文件计数与实际内容不一致。")
     typed_payload: Payload = {}
     for key in selected:
+        if key == "product_options":
+            if not payload[key]:
+                raise ValueError("产品基础信息不能为空。")
+            validate_option_rows(payload[key])
+            typed_payload[key] = payload[key]
+            continue
         if key == "costing":
             typed_payload[key] = payload[key]
             continue
@@ -347,7 +359,7 @@ def read_package(package_path: Path) -> tuple[Manifest, Payload]:
                 raise ValueError(f"{DATASETS[key][2]}包含无效编号。")
             _normalize_real_inputs(key, row)
             # A date subset must never activate the full-package "disable local-only" option.
-            if version != DATE_PACKAGE_VERSION and key in DATE_DATASETS and ("change_at" in row or "change_kind" in row):
+            if version not in DATE_VERSIONS and key in DATE_DATASETS and ("change_at" in row or "change_kind" in row):
                 raise ValueError("日期变更明细不能按完整数据包导入，请重新导出。")
             if key == "quotes" and (not isinstance(row[identity], str) or row[identity] != row[identity].strip()):
                 raise ValueError("报价记录包含无效同步标识。")
@@ -365,16 +377,19 @@ def read_package(package_path: Path) -> tuple[Manifest, Payload]:
         if duplicates:
             raise ValueError(f"{DATASETS[key][2]}包含重复编号：{'、'.join(duplicates[:10])}")
         typed_payload[key] = rows
-    if version == DATE_PACKAGE_VERSION:
-        validate_date_metadata(manifest.get("date_changes"), selected, typed_payload)
+    if "product_options" in typed_payload:
+        check_package_references(typed_payload["products"], typed_payload["product_options"])
+    if version in DATE_VERSIONS:
+        date_selection = tuple(key for key in selected if key != "product_options")
+        validate_date_metadata(manifest.get("date_changes"), date_selection, typed_payload)
         if enabled_media - {"product_images"}:
             raise ValueError("日期业务包只能附带所选产品的图片。")
     if "quote_customer_ids" in manifest:
-        if version != DATE_PACKAGE_VERSION:
+        if version not in DATE_VERSIONS:
             raise ValueError("报价客户标识仅适用于日期包。")
         validate_quote_customer_ids(manifest["quote_customer_ids"], typed_payload)
     if "quote_batch_peers" in manifest:
-        if version != DATE_PACKAGE_VERSION or "quotes" not in selected:
+        if version not in DATE_VERSIONS or "quotes" not in selected:
             raise ValueError("只有含报价的日期业务包可以携带报价批次信息。")
         validate_quote_batch_peers(manifest["quote_batch_peers"], typed_payload["quotes"],
                                    manifest["date_changes"]["deletions"])
@@ -405,7 +420,9 @@ def read_package(package_path: Path) -> tuple[Manifest, Payload]:
         raise ValueError("BOM 母件型号与业务包版本不一致，请重新导出。")
     if typed_payload.get("costing"):
         expected_version = STRUCTURED_COSTING_VERSION
-    if (version != DATE_PACKAGE_VERSION and (expected_version or version >= HANDED_WORKSHEET_PACKAGE_VERSION)
+    if "product_options" in typed_payload:
+        expected_version = PRODUCT_OPTIONS_VERSION
+    if (version not in DATE_VERSIONS and (expected_version or version >= HANDED_WORKSHEET_PACKAGE_VERSION)
             and version != expected_version):
         if {BOM_PARENT_PACKAGE_VERSION, BOM_PLATE_CODE_PACKAGE_VERSION}.intersection((expected_version, version)):
             raise ValueError("BOM 母件型号与业务包版本不一致，请重新导出。")
@@ -455,6 +472,8 @@ def export_package(
     read_package_fn: PackageReader,
     date_range: DateRange | None = None,
 ) -> Path:
+    if "product_options" in selected:
+        raise ValueError("产品基础信息随产品目录自动导出，不能单独选择。")
     bounds = date_bounds(date_range) if date_range is not None else None
     if bounds is not None:
         validate_date_export(selected)
@@ -499,6 +518,11 @@ def export_package(
             payload[key] = rows
         peers = quote_batch_peers(connection, payload.get("quotes", [])) if bounds is not None else {}
         deletions = exported_deletions(connection, selected, bounds) if bounds is not None else []
+        # Translations can change without a corresponding product edit. Include
+        # the complete dictionary, including merge targets, in both modes.
+        if "products" in selected and (options := export_option_rows(connection)):
+            selected = (*selected, "product_options")
+            payload["product_options"] = options
     includes = {
         "drawings": bool("products" in selected and include_drawings),
         "product_images": bool("products" in selected and include_images),
@@ -516,6 +540,8 @@ def export_package(
         version = max(version, TUBE_WEIGHT_PACKAGE_VERSION)
     if set(BOM_DATASETS).intersection(selected):
         version = max(version, BOM_PLATE_CODE_PACKAGE_VERSION)
+    if "product_options" in payload:
+        version = PRODUCT_OPTIONS_VERSION
     manifest: Manifest = {
         "package_type": PACKAGE_TYPE,
         "version": version,
@@ -534,7 +560,7 @@ def export_package(
             manifest["quote_batch_peers"] = peers
             if "customers" in selected:
                 manifest["quote_customer_ids"] = customer_ids
-        manifest["version"] = DATE_PACKAGE_VERSION
+        manifest["version"] = DATED_PRODUCT_OPTIONS_VERSION if "product_options" in payload else DATE_PACKAGE_VERSION
         manifest["date_changes"] = {"start": date_range[0], "end": date_range[1], "deletions": deletions}
     output_path.parent.mkdir(parents=True, exist_ok=True)
     temporary = output_path.with_name(f".{output_path.name}.{uuid.uuid4().hex}.tmp")

@@ -13,6 +13,7 @@ from ._schema import BOM_DATASETS, DATASETS, DELETION_PERMISSIONS
 READ = {
     "customers": ("view_customers",),
     "products": ("view_products", "view_catalog_prices"),
+    "product_options": ("view_products", "view_catalog_prices"),
     "quotes": ("view_customer_prices",),
     "tubes": ("manage_tube_items",),
     "materials": ("manage_material_items",),
@@ -22,6 +23,7 @@ READ = {
 WRITE = {
     "customers": (),
     "products": ("edit_products", "edit_catalog_prices"),
+    "product_options": (),  # Only an actual option write requires management rights.
     "quotes": (),
     "tubes": (),
     "materials": (),
@@ -31,6 +33,7 @@ WRITE = {
 ROW_RIGHTS = {
     "customers": ("add_customers", "edit_customers"),
     "quotes": ("add_customer_prices", "edit_customer_prices"),
+    "product_options": ("manage_product_options", "manage_product_options"),
 }
 DRAWING_RIGHTS = {"drawings": "view_product_drawings", "material_drawings": "view_material_drawings"}
 
@@ -49,7 +52,7 @@ class SyncAccess:
             return False
         if not write:
             return True
-        # Customers and quotes check the selected writes inside the transaction. Unchanged rows need no write right.
+        # Row-level rights are checked inside the transaction. Unchanged rows need no write right.
         return key in WRITE and self.granted.issuperset(WRITE[key])
 
     def row_denial(self, key: str, *, new: bool, identity_changed: bool) -> str:

@@ -6,6 +6,7 @@ from app.product_status import canonical_product_status
 
 from .brand_normalization import canonicalize_brands
 from .domain import ProductOptionValue
+from .option_labels import is_component_list
 
 
 def _option_value(row: sqlite3.Row) -> ProductOptionValue:
@@ -83,7 +84,8 @@ def add_option_value(connection: sqlite3.Connection, kind: str, value: str) -> b
 
 def rename_option_value(connection: sqlite3.Connection, option_id: int, value: str) -> None:
     connection.execute(
-        "UPDATE product_option_values SET value = ?, updated_at = datetime('now','localtime') WHERE id = ?",
+        """UPDATE product_option_values SET value = ?, label_en=NULL, label_zh=NULL,
+           updated_at = datetime('now','localtime') WHERE id = ?""",
         (value, option_id),
     )
 
@@ -133,7 +135,11 @@ def register_product_option_values(
 
     candidates: list[tuple[str, str]] = [("brand", brand) for brand in normalized_option_values("brand", series)]
     candidates.extend(("item", name) for name in normalized_option_values("item", item))
-    candidates.extend(("product_status", status) for status in normalized_option_values("product_status", product_status))
+    # Preserve words in free text when registering legacy imports. Duplicate
+    # detection and product associations still use the compact status key.
+    for status in normalized_option_values("product_status", product_status, preserve_status_text=True):
+        key = canonical_product_status(status)
+        candidates.append(("product_status", key if is_component_list(key) else status))
     seen: set[tuple[str, str]] = set()
     for kind, value in candidates:
         if (kind, value) in seen:

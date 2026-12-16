@@ -126,7 +126,15 @@ class TestProductOptionSorting(WebAppTestBase):
         brand_html = brand.get_data(as_text=True)
         self.assertIn("<h2>品牌</h2>", brand_html)
         self.assertNotIn("<h2>产品名称</h2>", brand_html)
-        self.assertNotIn("使用次数", brand_html)
+        self.assertIn("关联产品", brand_html)
+        for key, heading in (("brand", "品牌"), ("item", "产品名称"), ("product_status", "产品状态")):
+            html = self.client.get("/product-options", query_string={"view": key}).text
+            self.assertLess(html.index(">英文" + heading), html.index(">中文" + heading))
+            self.assertIn('action="/product-options/batch"', html)
+            self.assertIn('data-review', html)
+            self.assertIn('data-grip', html)
+            self.assertIn('data-merge', html)
+            self.assertIn('pages/product_options.js', html)
 
     def test_save_and_delete_redirect_back_to_current_view(self) -> None:
         self.login()

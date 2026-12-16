@@ -72,6 +72,11 @@ class ProductRecord:
     models_zh: str = ""
     catalog_visible_en: bool = True
     catalog_visible_zh: bool = True
+    # Search projections only. Never use display labels for edits or revision checks.
+    display_series: str | None = None
+    display_item: str | None = None
+    display_status: str | None = None
+    display_status_zh: str | None = None
 
     def web_payload(self) -> dict[str, object]:
         return {
@@ -181,6 +186,10 @@ def compact(value: object) -> str:
     return " ".join(str(value or "").split()).strip()
 
 
+def item_filter_key(value: str) -> str:
+    return "\n".join(part for line in value.splitlines() if (part := compact(line)))
+
+
 def _filter_source_values(value: object) -> Iterable[object]:
     if value is None:
         return ()
@@ -214,8 +223,7 @@ def _selected_filter_values(
             blank_selected = True
             continue
         if kind == "item":
-            text = raw_text.replace("\r\n", "\n").replace("\r", "\n")
-            normalized = "\n".join(part for line in text.split("\n") if (part := compact(line)))
+            normalized = item_filter_key(raw_text)
         elif kind == "product_status":
             normalized = canonical_product_status(raw_text)
         else:

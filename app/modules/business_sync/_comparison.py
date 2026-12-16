@@ -13,6 +13,7 @@ from app.modules.materials.domain import material_grade_for_code
 from app.modules.materials.weights import validated_net_weight
 from app.modules.products.brand_normalization import canonicalize_brands
 from app.modules.products.catalog_language import catalog_values
+from app.modules.products.option_transfer import export_option_rows
 from app.platform.sync_identity import material_match_key, quote_match_key
 from app.product_media import product_image_deletion_paths
 
@@ -190,6 +191,9 @@ def state_token(connection: sqlite3.Connection, package_path: Path, datasets: tu
         state["stamping_source_ids"] = sorted(material_sources)
         state["cost_weight_references"] = sorted(current_stamping_source_ids(connection))
     for key in datasets:
+        if key == "product_options":
+            state[key] = export_option_rows(connection)
+            continue
         if key == "costing":
             state[key] = costing_state(connection)
             continue

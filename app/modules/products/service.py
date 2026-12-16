@@ -257,7 +257,7 @@ class ProductService:
                 raise ProductNotFoundError(source_product_id)
             if unit_of_work.repository.get_by_bld(target_bld_no) is not None:
                 raise ValueError("BLD NO. 已存在，请填写新的产品型号。")
-            product = unit_of_work.repository.upsert(data, actor=actor)
+            product = unit_of_work.repository.upsert(data, actor=actor, copy_source=source)
             product = unit_of_work.repository.copy_media_from(
                 source.id,
                 product.id,
@@ -380,6 +380,27 @@ class ProductService:
         self.bootstrap_port()
         with self.unit_of_work_factory() as unit_of_work:
             return unit_of_work.repository.option_values()
+
+    def option_data(self, *, managing: bool = False) -> dict:
+        self.bootstrap_port()
+        with self.unit_of_work_factory() as uow:
+            return uow.repository.option_data(managing=managing)
+
+    def save_bilingual_options(
+        self, kind: str, revision: str, rows: list[dict], deleted_ids: list[int], *, actor: str,
+    ) -> dict:
+        with self.unit_of_work_factory() as uow:
+            data = uow.repository.save_bilingual_options(kind, revision, rows, deleted_ids, actor=actor)
+            uow.commit()
+        self.invalidate_catalog()
+        return data
+
+    def quick_option(self, kind: str, revision: str, en: str, zh: str, *, actor: str) -> tuple[dict, int]:
+        with self.unit_of_work_factory() as uow:
+            data = uow.repository.quick_option(kind, revision, en, zh, actor=actor)
+            uow.commit()
+        self.invalidate_catalog()
+        return data
 
     def save_option_value(self, kind: str, value: object, *, option_id: int | None = None, actor: str) -> None:
         label = PRODUCT_OPTION_KIND_LABELS.get(kind)

@@ -1,13 +1,7 @@
 import { moveActiveIndex } from "../components/combobox.js?v=20260728-1";
 
 const PICKER_PAGE_IDS = new Set(["products.list", "products.edit"]);
-const OPTIONS_ENDPOINT = "/products/options";
-const FIELD_SOURCE_KEYS = {
-  brand: "brands",
-  item: "items",
-  product_status: "statuses",
-};
-
+const OPTIONS_ENDPOINT = "/products/options?bilingual=1";
 export function parsePickerMultiValue(text) {
   const values = [];
   const seen = new Set();
@@ -82,290 +76,374 @@ export function createOptionPickerState(mode, raw = "") {
   return state;
 }
 
-let cachedOptions = null;
-let optionsPromise = null;
-
-const fetchPickerOptions = () => {
-  if (cachedOptions) return Promise.resolve(cachedOptions);
-  if (!optionsPromise) {
-    optionsPromise = fetch(OPTIONS_ENDPOINT, {
-      cache: "no-store",
-      credentials: "same-origin",
-      headers: { Accept: "application/json" },
-    })
-      .then((response) => {
-        if (!response.ok) throw new Error("options unavailable");
-        return response.json();
-      })
-      .then((payload) => {
-        cachedOptions = {
-          brands: Array.isArray(payload?.brands) ? payload.brands : [],
-          items: Array.isArray(payload?.items) ? payload.items : [],
-          itemTranslations: payload?.item_translations || {},
-          statuses: Array.isArray(payload?.statuses) ? payload.statuses : [],
-        };
-        return cachedOptions;
-      })
-      .catch((error) => {
-        optionsPromise = null;
-        throw error;
-      });
+export function optionKey(kind, raw) {
+  const value = String(raw || "").trim().replace(/\s+/g, " ");
+  if (kind === "product_status") {
+    return value.replace(/\s/g, "").replace(/(\d+)个?(衬套|球头|橡胶垫)/g, (_, count, term) =>
+      count.replace(/^0+(?=\d)/, "") + term);
   }
-  return optionsPromise;
-};
-
-const clearProductOptionCache = () => {
-  cachedOptions = null;
-  optionsPromise = null;
-};
-
-export function invalidateProductOptionCache() {
-  clearProductOptionCache();
-  if (typeof document !== "undefined") {
-    document.dispatchEvent(new CustomEvent("bld:product-options-refresh"));
-  }
+  return kind === "brand" ? value.toUpperCase() : value;
 }
 
-export function setupProductOptionPicker(container) {
-  if (!(container instanceof HTMLElement)) return null;
-  if (container.dataset.pickerReady === "1") return container._optionPicker || null;
-  container.dataset.pickerReady = "1";
+export function findOption(rows, kind, raw) {
+  const key = optionKey(kind, raw);
+  const original = rows.find((row) => row.kind === kind && row.value === key);
+  if (!original?.merged_into) return original;
+  return rows.find((row) => row.kind === kind && row.id === original.merged_into);
+}
 
-  const mode = container.dataset.pickerMode === "multi" ? "multi" : "single";
-  const field = container.dataset.pickerField || "";
-  const input = container.querySelector("[data-picker-input]");
-  const dropdown = container.querySelector("[data-picker-dropdown]");
-  const chipsHost = container.querySelector("[data-picker-chips]");
-  const combobox = container.querySelector("[data-picker-combobox]");
-  const valueField = container.querySelector("[data-picker-value]") || input;
-  if (!(input instanceof HTMLInputElement) || !(dropdown instanceof HTMLElement) || !valueField) return null;
+export function bilingualChoices(rows, kind, selected, query) {
+  const picked = new Set(selected.map((key) => findOption(rows, kind, key)?.id));
+  const term = (text) => optionKey(kind, text).toLowerCase();
+  const search = term(query);
+  return rows.filter((row) => row.kind === kind && row.active && !row.merged_into && !picked.has(row.id)
+    && (!search || [row.en, row.zh].some((text) => term(text).includes(search))));
+}
 
-  const state = createOptionPickerState(mode, valueField.value);
+export function exactLabel(row, query) {
+  const key = optionKey(row.kind, query).toLowerCase();
+  return Boolean(key) && [row.en, row.zh].some((text) => optionKey(row.kind, text).toLowerCase() === key);
+}
 
-  const chineseName = container.closest("form")?.querySelector("[data-item-zh]");
-  let automaticName = "";
-  const syncChineseName = () => {
-    if (field !== "item" || !chineseName) return;
-    const translated = cachedOptions?.itemTranslations?.[input.value.trim()] || "";
-    if (!chineseName.value || chineseName.value === automaticName) {
-      chineseName.value = translated;
-      automaticName = translated;
+const labels = { brand: "品牌", item: "产品名称", product_status: "产品状态" };
+
+export function optionText(row, priorValue, priorZh) {
+  // A copy or unchanged product keeps its own translation until the conflict is settled.
+  const preserve = row.kind === "item" && !row.confirmed && row.value === optionKey("item", priorValue);
+  const zh = preserve ? priorZh : row.zh;
+  return (row.en || "英文待补") + " / " + (zh || "中文待补") + (row.active ? "" : "（已停用）");
+}
+
+// A form keeps one snapshot from opening through submit. Only a successful
+// quick-create may advance the revision, after the server has checked it.
+const editors = new WeakMap();
+
+function setupEditor(form) {
+  const revision = form.elements.namedItem("option_revision");
+  const dialog = document.querySelector("[data-picker-dialog]");
+  const editor = { rows: [], dialog, pickers: [] };
+  const feedback = document.createElement("p");
+  feedback.className = "message error full";
+  feedback.setAttribute("role", "alert");
+  feedback.hidden = true;
+  form.prepend(feedback);
+  const apply = (snapshot) => {
+    if (!snapshot?.revision || !Array.isArray(snapshot.rows)) throw new Error("Invalid product options");
+    revision.value = snapshot.revision;
+    editor.rows = snapshot.rows;
+    for (const picker of editor.pickers) picker.refresh();
+    feedback.hidden = true;
+  };
+  const loadError = () => {
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.className = "linear-button subtle";
+    retry.textContent = "重试";
+    retry.addEventListener("click", editor.load);
+    feedback.replaceChildren("未能载入双语选项，请重新加载。", retry);
+    feedback.hidden = false;
+  };
+  let request;
+  editor.load = async () => {
+    request?.abort();
+    const controller = new AbortController();
+    request = controller;
+    revision.value = "";
+    feedback.hidden = true;
+    for (const picker of editor.pickers) picker.pending();
+    try {
+      const response = await fetch(OPTIONS_ENDPOINT, {
+        cache: "no-store", mode: "same-origin", headers: { Accept: "application/json" }, signal: controller.signal,
+      });
+      if (!response.ok) throw new Error("Options unavailable");
+      const result = await response.json();
+      if (!controller.signal.aborted) apply(result.option_data);
+    } catch {
+      if (!controller.signal.aborted) loadError();
     }
   };
-  input.addEventListener("change", syncChineseName);
-  const syncValueField = () => {
-    if (valueField !== input) valueField.value = state.serialized();
+  form.addEventListener("reset", () => {
+    request?.abort();
+    editor.rows = [];
+    for (const picker of editor.pickers) picker.reset();
+  });
+  form.addEventListener("submit", (event) => {
+    if (revision.value || event.submitter?.hasAttribute("formaction")) return;
+    event.preventDefault();
+    loadError();
+    feedback.scrollIntoView({ block: "nearest" });
+  }, true);
+  if (dialog) {
+    const quick = dialog.querySelector("form");
+    const error = quick.querySelector("[role=alert]");
+    let commit;
+    let saving = false;
+    editor.add = (kind, value, select) => {
+      commit = select;
+      editor.kind = kind;
+      quick.reset();
+      error.hidden = true;
+      dialog.querySelector("[data-quick-title]").textContent = "新增" + labels[kind];
+      for (const field of ["en", "zh"]) {
+        const input = quick.elements.namedItem(field);
+        input.required = field === (kind === "product_status" ? "zh" : "en");
+        input.placeholder = input.required ? "必填" : "可稍后补充";
+      }
+      quick.elements.namedItem(/[\u3400-\u9fff]/.test(value) ? "zh" : "en").value = value;
+      dialog.showModal();
+      (quick.querySelector("input:required:placeholder-shown") || quick.querySelector("[name=en]")).focus();
+    };
+    dialog.addEventListener("cancel", (event) => { if (saving) event.preventDefault(); });
+    dialog.querySelectorAll("[data-quick-close]").forEach((button) => {
+      button.addEventListener("click", () => { if (!saving) dialog.close(); });
+    });
+    quick.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (saving) return;
+      const payload = new FormData(quick);
+      payload.set("kind", editor.kind);
+      payload.set("revision", revision.value);
+      error.hidden = true;
+      saving = true;
+      quick.inert = true;
+      try {
+        const response = await fetch(quick.action, {
+          method: "POST", mode: "same-origin", body: payload, headers: { Accept: "application/json" },
+        });
+        const result = await response.json();
+        if (!response.ok || !result.ok) {
+          error.textContent = result.error || "新增失败，请核对后重试。";
+          error.hidden = false;
+          return;
+        }
+        apply(result.option_data);
+        const created = editor.rows.find((row) => row.id === result.created_id);
+        dialog.close();
+        commit(created.value);
+      } catch {
+        error.textContent = "无法确认新增结果。请在基础信息中核对，避免重复新增。";
+        error.hidden = false;
+      } finally {
+        quick.inert = false;
+        saving = false;
+      }
+    });
+  }
+  editor.pickers = Array.from(form.querySelectorAll("[data-option-picker]"), (host) => setupPicker(host, editor));
+  editors.set(form, editor);
+}
+
+function setupPicker(host, editor) {
+  const field = host.dataset.pickerField;
+  const multi = host.dataset.pickerMode === "multi";
+  const input = host.querySelector("[data-picker-input]");
+  const value = host.querySelector("[data-picker-value]");
+  const dropdown = host.querySelector("[data-picker-dropdown]");
+  const chips = host.querySelector("[data-picker-chips]");
+  const state = createOptionPickerState(host.dataset.pickerMode, value.value);
+  const original = value.value;
+  let priorValue = original;
+  let priorZh = host.dataset.priorZh;
+  const locate = (raw) => findOption(editor.rows, field, raw);
+  const hint = input.placeholder;
+  let cursor = -1;
+  let typing = false;
+  input.setAttribute("role", "combobox");
+  input.setAttribute("aria-autocomplete", "list");
+  input.setAttribute("aria-expanded", "false");
+  dropdown.id = "product-options-" + field;
+  dropdown.setAttribute("role", "listbox");
+  input.setAttribute("aria-controls", dropdown.id);
+  const close = () => {
+    dropdown.hidden = true;
+    input.setAttribute("aria-expanded", "false");
+    input.removeAttribute("aria-activedescendant");
+    cursor = -1;
   };
-  const renderChips = () => {
-    if (!(chipsHost instanceof HTMLElement)) return;
-    chipsHost.replaceChildren();
-    chipsHost.hidden = state.values.length === 0;
-    state.values.forEach((value) => {
+  const display = (raw) => {
+    const row = locate(raw);
+    if (!row) return raw ? raw + "（待核对）" : "";
+    return optionText(row, priorValue, priorZh);
+  };
+  const render = () => {
+    value.value = state.serialized();
+    typing = false;
+    input.setCustomValidity("");
+    input.value = multi ? "" : display(value.value);
+    input.title = input.value;
+    if (!chips) return;
+    chips.replaceChildren();
+    chips.hidden = state.values.length === 0;
+    const shown = new Set();
+    for (const raw of state.values) {
+      const key = locate(raw)?.value ?? raw;
+      if (shown.has(key)) continue;
+      shown.add(key);
       const chip = document.createElement("span");
       chip.className = "product-option-picker-chip";
-      chip.dataset.pickerChip = value;
-      const label = document.createElement("span");
-      label.textContent = value;
       const remove = document.createElement("button");
       remove.type = "button";
-      remove.dataset.pickerChipRemove = value;
-      remove.setAttribute("aria-label", `移除 ${value}`);
+      remove.setAttribute("aria-label", "移除 " + display(raw));
       remove.textContent = "×";
-      chip.append(label, remove);
-      chipsHost.appendChild(chip);
-    });
-  };
-  const closeDropdown = () => {
-    dropdown.hidden = true;
-    dropdown.replaceChildren();
-    activeIndex = -1;
-  };
-  let activeIndex = -1;
-  const pickerOptions = () => Array.from(dropdown.querySelectorAll("[data-picker-option], [data-picker-add]"));
-  const highlightOption = () => {
-    pickerOptions().forEach((element, index) => {
-      element.classList.toggle("active", index === activeIndex);
-      if (index === activeIndex) element.scrollIntoView({ block: "nearest" });
-    });
-  };
-  const commitOptionElement = (element) => {
-    if (element.dataset.pickerOption !== undefined) {
-      commitValue(element.dataset.pickerOption, { keepOpen: mode === "multi" });
-      return;
+      remove.addEventListener("click", () => {
+        state.values = state.values.filter((item) => (locate(item)?.value ?? item) !== key);
+        render();
+        input.focus();
+        open();
+      });
+      chip.append(display(raw), remove);
+      chips.append(chip);
     }
-    if (element.dataset.pickerAdd !== undefined) commitValue(element.dataset.pickerAdd, { keepOpen: mode === "multi" });
   };
-  const commitValue = (value, { keepOpen = false } = {}) => {
-    if (mode === "single") {
-      input.value = String(value || "");
-      state.set(input.value);
-      syncChineseName();
-      closeDropdown();
-      return;
-    }
-    if (!state.add(value)) return;
-    syncValueField();
-    renderChips();
-    input.value = "";
-    if (keepOpen) renderDropdown();
-    else closeDropdown();
+  const choose = (raw) => {
+    if (multi) state.add(raw);
+    else state.set(raw);
+    render();
+    if (multi) open();
+    else close();
   };
-  const renderDropdown = (filterText = input.value) => {
-    const source = (cachedOptions && cachedOptions[FIELD_SOURCE_KEYS[field]]) || [];
-    const selectedKeys = new Set(state.values.map((value) => value.toLowerCase()));
-    const available = mode === "multi" ? source.filter((option) => !selectedKeys.has(option.toLowerCase())) : source;
-    const matches = field === "item"
-      ? available.filter((value) => (value + " " + (cachedOptions?.itemTranslations?.[value] || ""))
-          .toLowerCase().includes(String(filterText || "").trim().toLowerCase()))
-      : filterPickerOptions(available, filterText);
-    const newValue = pickerNewValue(filterText, source);
+  const open = () => {
+    if (input.readOnly) return;
+    const query = typing ? input.value.trim() : "";
+    const rows = bilingualChoices(editor.rows, field, multi ? state.values : [], query);
     dropdown.replaceChildren();
-    matches.forEach((option) => {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "product-option-picker-option";
-      button.dataset.pickerOption = option;
-      button.textContent = field === "item"
-        ? option + " / " + (cachedOptions?.itemTranslations?.[option] || "中文待确认") : option;
-      dropdown.appendChild(button);
-    });
-    if (newValue && (mode === "single" || !selectedKeys.has(newValue.toLowerCase()))) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "product-option-picker-option product-option-picker-add";
-      button.dataset.pickerAdd = newValue;
-      button.textContent = `新增 "${newValue}"`;
-      dropdown.appendChild(button);
+    cursor = -1;
+    input.removeAttribute("aria-activedescendant");
+    const button = () => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.tabIndex = -1;
+      b.setAttribute("role", "option");
+      b.id = dropdown.id + "-" + dropdown.children.length;
+      b.className = "product-option-picker-option";
+      dropdown.append(b);
+      return b;
+    };
+    for (const row of rows) {
+      const b = button();
+      for (const text of [row.en || "英文待补", row.zh || "中文待补"]) {
+        const span = document.createElement("span");
+        span.textContent = text;
+        b.append(span);
+      }
+      b.addEventListener("click", () => choose(row.value));
+    }
+    if (editor.dialog && !editor.rows.some((row) => row.kind === field && exactLabel(row, query))) {
+      const b = button();
+      b.classList.add("product-option-picker-add");
+      b.textContent = "＋ 新增" + labels[field] + (query ? "「" + query + "」" : "");
+      b.addEventListener("click", () => {
+        close();
+        editor.add(field, query, choose);
+      });
     }
     if (!dropdown.children.length) {
       const empty = document.createElement("p");
       empty.className = "product-option-picker-empty";
-      empty.textContent = "没有匹配项。";
-      dropdown.appendChild(empty);
+      empty.textContent = "没有可选项，请联系基础信息管理员。";
+      dropdown.append(empty);
     }
-    activeIndex = -1;
     dropdown.hidden = false;
+    input.setAttribute("aria-expanded", "true");
   };
-  const openDropdown = (filterText) => {
-    if (cachedOptions) {
-      renderDropdown(filterText);
-      return;
-    }
-    dropdown.replaceChildren();
-    const loading = document.createElement("p");
-    loading.className = "product-option-picker-empty";
-    loading.textContent = "正在加载候选项…";
-    dropdown.appendChild(loading);
-    dropdown.hidden = false;
-    fetchPickerOptions()
-      .then(() => renderDropdown(filterText))
-      .catch(() => {
-        dropdown.replaceChildren();
-        const failure = document.createElement("p");
-        failure.className = "product-option-picker-empty";
-        failure.textContent = "候选项加载失败，可直接输入新值。";
-        dropdown.appendChild(failure);
-      });
-  };
-
-  input.addEventListener("focus", () => openDropdown(""));
+  input.addEventListener("focus", () => {
+    if (!multi && !typing) input.select();
+    open();
+  });
+  input.addEventListener("click", () => { if (dropdown.hidden) open(); });
   input.addEventListener("input", () => {
-    if (mode === "single") state.set(input.value);
-    openDropdown(input.value);
+    typing = Boolean(input.value);
+    if (!typing && !multi) state.set("");
+    value.value = state.serialized();
+    input.setCustomValidity(typing ? "请从下拉列表中选择，或清空输入。" : "");
+    open();
   });
+  const selectExact = () => {
+    if (!typing) return false;
+    const exact = bilingualChoices(editor.rows, field, multi ? state.values : [], input.value)
+      .filter((row) => exactLabel(row, input.value));
+    if (exact.length !== 1) return false;
+    choose(exact[0].value);
+    return true;
+  };
+  input.addEventListener("blur", () => {
+    selectExact();
+    close();
+  });
+  dropdown.addEventListener("mousedown", (event) => event.preventDefault());
   input.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") {
-      if (dropdown.hidden) return;
-      event.stopPropagation();
-      closeDropdown();
-      return;
-    }
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    if (event.isComposing || event.keyCode === 229) return;
+    if (event.key === "Escape" && (typing || !dropdown.hidden)) {
       event.preventDefault();
-      if (dropdown.hidden) {
-        openDropdown(input.value);
-        return;
+      event.stopPropagation();
+      render();
+      close();
+    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      if (dropdown.hidden) open();
+      const options = dropdown.querySelectorAll("button");
+      cursor = moveActiveIndex(cursor, event.key === "ArrowDown" ? 1 : -1, options.length);
+      options.forEach((entry, i) => {
+        entry.classList.toggle("active", i === cursor);
+        if (i === cursor) {
+          input.setAttribute("aria-activedescendant", entry.id);
+          entry.scrollIntoView({ block: "nearest" });
+        }
+      });
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      if (dropdown.hidden) open();
+      else if (cursor >= 0) dropdown.querySelectorAll("button")[cursor]?.click();
+      else if (typing && !selectExact()) {
+        const candidates = dropdown.querySelectorAll("button:not(.product-option-picker-add)");
+        if (candidates.length === 1) candidates[0].click();
       }
-      activeIndex = moveActiveIndex(activeIndex, event.key === "ArrowDown" ? 1 : -1, pickerOptions().length);
-      highlightOption();
-      return;
-    }
-    if (event.key === "Enter") {
-      if (!dropdown.hidden && activeIndex >= 0 && pickerOptions()[activeIndex]) {
-        event.preventDefault();
-        commitOptionElement(pickerOptions()[activeIndex]);
-        return;
-      }
-      if (mode === "multi") {
-        event.preventDefault();
-        commitValue(input.value, { keepOpen: true });
-      }
     }
   });
-  dropdown.addEventListener("click", (event) => {
-    const option = event.target.closest("[data-picker-option]");
-    if (option) {
-      commitValue(option.dataset.pickerOption, { keepOpen: mode === "multi" });
-      return;
-    }
-    const added = event.target.closest("[data-picker-add]");
-    if (added) commitValue(added.dataset.pickerAdd, { keepOpen: mode === "multi" });
-  });
-  chipsHost?.addEventListener("click", (event) => {
-    const remove = event.target.closest("[data-picker-chip-remove]");
-    if (!remove) return;
-    if (!state.remove(remove.dataset.pickerChipRemove)) return;
-    syncValueField();
-    renderChips();
-  });
-  combobox?.addEventListener("click", (event) => {
-    if (event.target === input) return;
-    input.focus();
-  });
-  document.addEventListener("click", (event) => {
-    if (!container.contains(event.target)) closeDropdown();
-  });
-  container.closest("form")?.addEventListener("reset", () => {
-    setTimeout(() => {
-      state.set(valueField.value);
-      if (mode === "single") input.value = state.serialized();
-      renderChips();
-      closeDropdown();
-    });
-  });
-
   const controller = {
-    state,
-    setValue(raw) {
-      state.set(raw);
-      syncValueField();
-      if (mode === "single") input.value = state.serialized();
-      renderChips();
+    setValue(raw, sourceZh) {
+      priorValue = raw;
+      priorZh = sourceZh;
+      state.set(raw || "");
+      render();
+    },
+    reset() {
+      priorValue = original;
+      priorZh = host.dataset.priorZh;
+      state.set(original);
+      close();
+      render();
+    },
+    pending() {
+      input.readOnly = true;
+      input.placeholder = "正在读取基础信息…";
+      close();
+    },
+    refresh() {
+      input.readOnly = false;
+      input.placeholder = hint;
+      if (!typing) render();
     },
   };
-  container._optionPicker = controller;
-
-  if (mode === "multi" && valueField instanceof HTMLTextAreaElement) valueField.hidden = true;
-  renderChips();
-  if (field === "item") fetchPickerOptions().then(syncChineseName).catch(() => {});
+  host._optionPicker = controller;
   return controller;
 }
 
-export function setProductOptionPickerValue(scope, field, value) {
-  const container = scope?.querySelector?.(`[data-option-picker][data-picker-field="${field}"]`);
-  const controller = container?._optionPicker;
+export function setProductOptionPickerValue(scope, field, value, sourceZh) {
+  const controller = scope?.querySelector('[data-picker-field="' + field + '"]')?._optionPicker;
   if (!controller) return false;
-  controller.setValue(value ?? "");
+  controller.setValue(value, sourceZh);
   return true;
 }
 
-const initProductOptionPickers = () => {
-  document.querySelectorAll("[data-option-picker]").forEach((container) => {
-    setupProductOptionPicker(container);
-  });
-};
+export function loadProductOptions(form) {
+  return editors.get(form)?.load();
+}
 
 if (typeof document !== "undefined" && PICKER_PAGE_IDS.has(document.body?.dataset.page || "")) {
-  initProductOptionPickers();
-  document.addEventListener("bld:product-options-refresh", clearProductOptionCache);
+  const form = document.querySelector("[data-option-picker]")?.closest("form");
+  if (form) {
+    setupEditor(form);
+    if (document.body.dataset.page === "products.edit") loadProductOptions(form);
+  }
 }

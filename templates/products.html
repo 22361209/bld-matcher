@@ -122,6 +122,7 @@
 {% endblock %}
 
 {% block page_modals %}
+  {% if can("edit_products") %}{{ product_option_fields.quick_add() }}{% endif %}
       <dialog class="product-detail-dialog" data-product-detail-dialog aria-labelledby="product-detail-title">
         <div class="product-detail-dialog-panel">
           <div class="modal-heading"><h2 id="product-detail-title">产品详细信息</h2><button class="image-modal-close" type="button" data-close-product-detail-dialog aria-label="关闭产品详细信息">×</button></div>
@@ -223,7 +224,6 @@
 {% endblock %}
 
 {% block page_scripts %}
-  <script type="module" src="{{ url_for('static', filename='pages/product_option_picker.js', v=static_version('pages/product_option_picker.js')) }}"></script>
   <script type="module" src="{{ url_for('static', filename='pages/product_media_uploader.js', v=static_version('pages/product_media_uploader.js')) }}"></script>
   <script type="module" src="{{ url_for('static', filename='pages/products.js', v=static_version('pages/products.js')) }}"></script>
 {% endblock %}

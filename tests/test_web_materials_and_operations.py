@@ -628,6 +628,7 @@ class TestWebMaterialsAndOperations(WebAppTestBase):
                 "064_costing_reference_prices",
                 "065_costing_structured_ledger",
                 "066_costing_detail_cost",
+                "067_bilingual_product_options",
             ],
         )
 

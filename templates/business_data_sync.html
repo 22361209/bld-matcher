@@ -19,7 +19,7 @@
     <div class="sync-option-group">
       <h3>导出内容</h3>
       <div class="sync-option-grid sync-option-grid-unified">
-        {% for key, value in datasets.items() if key not in ('bom_parts','bom_links','bom_source_aliases','bom_removed_links','bom_removed_sources') %}
+        {% for key, value in datasets.items() if key not in ('bom_parts','bom_links','bom_source_aliases','bom_removed_links','bom_removed_sources','product_options') %}
           <label class="sync-option"><input type="checkbox" name="dataset" value="{{ key }}" checked><span><strong>{{ value[2] }}</strong><small>{{ '明细金额、修改记录及参考资料' if key == 'costing' else ('物料档案、装配关系和历史来源' if key == 'materials' else value[0]) }}</small></span></label>
         {% endfor %}
         {% if 'products' in datasets and can("view_product_drawings") %}<label class="sync-option"><input type="checkbox" name="include_drawings" value="1"><span><strong>产品图纸</strong><small>仅打包启用产品的当前 PDF，跳过归档和无归属文件</small></span></label>{% endif %}
@@ -27,7 +27,7 @@
         {% if 'materials' in datasets and can("view_material_drawings") %}<label class="sync-option"><input type="checkbox" name="include_material_drawings" value="1"><span><strong>物料图纸</strong><small>随材料明细打包 data/material_drawings</small></span></label>{% endif %}
       </div>
     </div>
-    <div class="sync-panel-foot"><p>开发单连同图纸与工艺文件的全部不可变修订一起打包；产品目录只同步启用型号；产品媒体随“产品目录”同步，物料图纸随“材料明细”同步；账号、权限、API Key 和操作日志不会导出。</p><button class="linear-button primary" type="submit"{% if not datasets %} disabled{% endif %}>导出数据包</button></div>
+    <div class="sync-panel-foot"><p>开发单连同图纸与工艺文件的全部不可变修订一起打包。产品目录只同步启用型号，同时携带整套双语基础信息。产品媒体随“产品目录”同步，物料图纸随“材料明细”同步。账号、权限、API Key 和操作日志不会导出。</p><button class="linear-button primary" type="submit"{% if not datasets %} disabled{% endif %}>导出数据包</button></div>
   </form>
   <form action="{{ url_for('preview_business_data_sync') }}" method="post" enctype="multipart/form-data" class="sync-panel">
     {{ csrf_field() }}
@@ -51,11 +51,12 @@
     {% endfor %}
     {% if 'products' in datasets %}<label class="sync-option"><input type="checkbox" name="include_images" value="1"><span>附带包内启用产品图片</span></label>{% endif %}
   </div>
-  <div class="sync-panel-foot"><p>材料、BOM、成本、开发单和图纸可通过上方完整数据包导出。</p><button class="linear-button primary" type="submit">导出日期变更包</button></div>
+  <div class="sync-panel-foot"><p>勾选产品目录将同时携带整套双语基础信息，不限变更日期。材料、BOM、成本、开发单和图纸可通过上方完整数据包导出。</p><button class="linear-button primary" type="submit">导出日期变更包</button></div>
 </form>
 {% endif %}
 {% if preview %}
-{% set can_import = not import_denied_labels|default([]) %}
+{% set option_problem = preview.summary.product_options and preview.summary.product_options.blocked %}
+{% set can_import = not import_denied_labels|default([]) and not option_problem %}
 {% if preview.summary.products and preview.summary.products.counts.ignored_inactive %}<section class="workspace-command"><div><h2>已忽略禁用型号</h2><p class="note">数据包内有 {{ preview.summary.products.counts.ignored_inactive }} 个已禁用产品型号，不会导入当前系统。</p></div></section>{% endif %}
 <section class="metric-strip">{% for key, info in preview.summary.items() %}<div><span>{{ info.label }}新增</span><strong>{{ info.counts.new }}</strong></div><div><span>{{ info.label }}更新</span><strong>{{ info.counts.updated }}</strong></div><div><span>{{ info.label }}冲突</span><strong>{{ info.counts.conflict }}</strong></div>{% endfor %}</section>
 {% if preview.media.drawings or preview.media.product_images or preview.media.material_drawings %}<section class="workspace-command"><div><h2>包内媒体</h2><p class="note">产品图纸 {{ preview.media.files.drawings or 0 }} 个，产品图片 {{ preview.media.files.product_images or 0 }} 个，物料图纸 {{ preview.media.files.material_drawings or 0 }} 个；确认后可选择导入。</p></div></section>{% endif %}
@@ -96,7 +97,11 @@
       {% if preview.summary.quotes and preview.summary.quotes.legacy_date_warning %}
         <p><strong>旧版日期包缺少同批报价明细摘要。</strong>同一张报价分多次导出且明细没有重叠时，可能被拆成多张。建议改用完整报价包，或升级发送端后重新导出。</p>
       {% endif %}
-      {% if can_import %}<p>确认后导入标为“新增”和“更新”的记录。{% if preview.summary.development %}开发单差异按整单确认，仅导入所选开发单的文件，保留已有历史修订。{% endif %}</p>
+      {% if preview.summary.product_options and preview.summary.product_options.required_for_products %}
+        <p><strong>{{ preview.summary.product_options.required_for_products }}</strong> <a href="#import-preview-product_options">核对产品基础信息</a></p>
+      {% endif %}
+      {% if option_problem %}<p>整包暂不能导入。{{ option_problem }}</p>
+      {% elif can_import %}<p>确认后导入标为“新增”和“更新”的记录。{% if preview.summary.development %}开发单差异按整单确认，仅导入所选开发单的文件，保留已有历史修订。{% endif %}</p>
       {% else %}<p>本账号可比较此数据包。确认导入需要维护权限（{{ import_denied_labels|join('、') }}）。为避免只导入部分数据，整包暂不能导入。</p>{% endif %}
     </div>
     {% if can_import %}<div class="command-actions">
@@ -219,16 +224,44 @@
       </summary>
       {% if key == 'costing' %}
         <p class="note">包内含 {{ info.records }} 张成本单、{{ info["items"] }} 行明细、{{ info.revisions }} 条修改记录{% if info.has_references %}及参考资料（整套计为 1 项）{% endif %}。每张成本单独立同步，已有成本单仅追加同一修订历史中的新版。</p>
+      {% elif key == 'product_options' %}
+        <p class="note">品牌、产品名称和产品状态包含中英文、排序、启停和合并关系，按整套核对。采用后，已关联产品的显示和后续导出会随之改变。本机独有选项保留。</p>
+        {% if info.conflicts %}
+          {% set choice = info.conflicts[0] %}
+          {% if choice.reason %}<p>{{ choice.reason }}</p>
+          {% elif can_import %}
+            <label class="sync-compact-check">
+              <input type="checkbox" name="use_package" value="product_options:all" data-dataset="product_options" {% if info.required_for_products %}required{% endif %}>
+              <span>采用包内整套基础信息（{{ '本次导入必选' if info.required_for_products else '默认保留本机' }}）</span>
+            </label>
+          {% endif %}
+        {% endif %}
       {% endif %}
       <div class="import-preview-dataset-tools">
         <input data-search-shortcut aria-keyshortcuts="Shift+f" type="search" class="import-preview-search" data-dataset="{{ key }}" placeholder="搜索 {{ info.label }}...">
-        {% if can_import and info.conflicts|rejectattr('selectable', 'sameas', false)|first %}
+        {% if key != 'product_options' and can_import and info.conflicts|rejectattr('selectable', 'sameas', false)|first %}
           <button type="button" class="linear-button subtle" data-bulk-action="keep-current" data-dataset="{{ key }}">本类别冲突保留本机</button>
           <button type="button" class="linear-button subtle" data-bulk-action="use-package" data-dataset="{{ key }}">本类别冲突使用数据包</button>
         {% endif %}
       </div>
 
-      {% if info.rows %}
+      {% if key == 'product_options' and info.option_changes %}
+        <details class="import-preview-subsection" {% if info.conflicts %}open{% endif %}>
+          <summary>{{ info.rows[0].label }}</summary>
+          <div class="workspace-table-wrap">
+            <table class="workspace-table">
+              <thead><tr><th scope="col">选项</th><th scope="col">本机</th><th scope="col">数据包</th></tr></thead>
+              <tbody>
+                {% for field in info.option_changes %}
+                  <tr class="import-preview-row" data-search-text="{{ field.label }} {{ field.before }} {{ field.after }}">
+                    <td>{{ field.label }}</td><td>{{ field.before }}</td><td>{{ field.after }}</td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      {% elif info.rows %}
         <details class="import-preview-subsection" open>
           <summary>新增/更新明细（{{ info.rows|length }}）</summary>
           <div class="workspace-table-wrap">
@@ -254,7 +287,7 @@
         </details>
       {% endif %}
 
-      {% if info.conflicts %}
+      {% if info.conflicts and key != 'product_options' %}
         <div class="import-preview-conflicts">
           <h3>冲突处理（{{ info.conflicts|length }}）</h3>
           {% if key == 'costing' %}
@@ -287,7 +320,7 @@
                         </label>
                       {% endif %}
                     </td>
-                    <td>{{ conflict.label }}</td>
+                    <td>{{ conflict.label }}{% if conflict.option_requirement %}<br><a href="#import-preview-product_options">{{ conflict.option_requirement }}</a>{% endif %}</td>
                     <td>
                       {% if conflict.reason %}
                         {{ conflict.reason }}

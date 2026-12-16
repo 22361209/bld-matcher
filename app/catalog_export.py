@@ -17,7 +17,7 @@ from app.config import BASE_DIR, PRODUCT_IMAGE_DATA_PREFIX, PRODUCT_IMAGE_DIR
 from app.product_media import resolve_product_image_thumb_path
 from app.product_status import format_product_status
 from app.modules.products.catalog_language import CATALOG_IMPORT_HEADERS
-from app.modules.products.catalog_brands import format_catalog_brands
+from app.modules.products.option_labels import OptionLabels, load_option_labels
 from app.modules.products.domain import catalog_price_text
 
 
@@ -54,6 +54,8 @@ def _finish_sheet(sheet, widths: list[int], image_rows: set[int] | None = None) 
             cell.font = _font_for(cell.value)
             cell.alignment = Alignment(vertical="top", wrap_text=True)
             if isinstance(cell.value, str):
+                # Editable labels are text even when they begin with "=" or look like errors.
+                cell.data_type = "s"
                 max_lines = max(max_lines, cell.value.count("\n") + 1)
         row_height = max(24, max_lines * 15)
         if row[0].row in image_rows:
@@ -176,9 +178,12 @@ def export_products_xlsx(
     include_price: bool = True,
     language: str | None = None,
     include_source_fields: bool = False,
+    labels: OptionLabels | None = None,
 ) -> Path:
     if language is not None and language not in {"en", "zh"}:
         raise ValueError("导出语言无效。")
+    if not include_source_fields and language is not None and labels is None:
+        labels = load_option_labels(conn)
     workbook = Workbook()
     sheet = workbook.active
     assert sheet is not None
@@ -222,8 +227,15 @@ def export_products_xlsx(
 
     missing_chinese_models = missing_chinese_names = 0
     for number, row in enumerate(product_rows, start=1):
-        series = format_catalog_brands(row["series"], language or "en")
-        item = row["item_zh"] if language == "zh" else row["item"]
+        series, item = row["series"], row["item"]
+        status = row["product_status"] if "product_status" in row.keys() else ""
+        if labels and not include_source_fields:
+            series = labels.brands(series, language or "en")
+            item = labels.item(item, row["item_zh"], language or "en")
+            status = labels.status(status, language or "zh")
+        else:
+            # Restore workbooks carry stored keys, never localized display labels.
+            status = format_product_status(status, language or "zh")
         models = row["models_zh"] if language == "zh" else row["models"]
         missing_chinese_models += int(language == "zh" and not str(models or "").strip())
         missing_chinese_names += int(language == "zh" and not str(item or "").strip())
@@ -247,10 +259,7 @@ def export_products_xlsx(
                     models,
                     "",
                     *price_values,
-                    format_product_status(
-                        row["product_status"] if "product_status" in row.keys() else "",
-                        language or "zh",
-                    ),
+                    status,
                     ("Active" if row["active"] else "Inactive") if language == "en" else ("启用" if row["active"] else "停用"),
                     row["updated_at"],
                 ]
@@ -266,10 +275,7 @@ def export_products_xlsx(
                     models,
                     "",
                     *price_values,
-                    format_product_status(
-                        row["product_status"] if "product_status" in row.keys() else "",
-                        language or "zh",
-                    ),
+                    status,
                     ("Active" if row["active"] else "Inactive") if language == "en" else ("启用" if row["active"] else "停用"),
                     row["updated_at"],
                 ]

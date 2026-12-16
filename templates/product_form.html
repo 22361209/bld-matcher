@@ -22,6 +22,7 @@
           {% if edit_conflict %}
             <div class="message error full" role="alert">
               {{ edit_conflict }} 当前输入已保留，核对后请在最新页面修改。
+              {% if product.item_zh %}<p>原中文名称 · {{ product.item_zh }}</p>{% endif %}
               {% if pending_files %}图片或图纸未上传，请在最新页面重新选择。{% endif %}
               {% if can("view_products") %}
                 <a target="_blank" rel="noopener" href="{{ url_for('edit_product', product_id=latest_id) if latest_id else url_for('products', bld=product.bld_no) }}">在新窗口核对</a>
@@ -84,6 +85,8 @@
         </form>
       </section>
 {% endblock %}
+
+{% block page_modals %}{% if not edit_conflict %}{{ product_option_fields.quick_add() }}{% endif %}{% endblock %}
 
 {% block page_scripts %}
   <script type="module" src="{{ url_for('static', filename='components/versioned_form.js', v=static_version('components/versioned_form.js')) }}"></script>

@@ -443,8 +443,8 @@
 }
 
 .product-option-picker-combobox input {
-  flex: 1 1 10ch;
-  min-width: 10ch;
+  flex: 1 1 13em;
+  min-width: min(13em, 100%);
   width: auto;
   padding: 4px 2px;
   border: 0;
@@ -543,4 +543,42 @@
   padding: 7px 9px;
   color: var(--linear-muted);
   font-size: 12px;
+}
+
+.product-option-picker,
+.product-option-picker-dropdown,
+.product-option-picker-option {
+  min-width: 0;
+}
+
+.product-option-picker-chip,
+.product-option-picker-option {
+  overflow-wrap: anywhere;
+}
+
+.product-option-picker-option:not(.product-option-picker-add),
+.product-option-create form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.product-option-picker-option > span + span {
+  color: var(--linear-muted);
+}
+
+.product-option-create :is(label, input) {
+  width: 100%;
+  min-width: 0;
+}
+
+.product-option-create [role="alert"],
+.product-option-create .confirm-dialog-actions {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 520px) {
+  .product-option-create form {
+    grid-template-columns: 1fr;
+  }
 }

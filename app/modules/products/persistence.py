@@ -17,6 +17,7 @@ from app.product_media import PRODUCT_IMAGE_DATA_PREFIX, image_slot_field, produ
 from .brand_normalization import canonicalize_brands
 from .catalog_language import CATALOG_IMPORT_HEADERS, catalog_values
 from .domain import ProductFilters, validated_price_value
+from .option_labels import load_option_labels
 from .option_values import register_product_option_values
 
 _BOOTSTRAP_LOCK = threading.Lock()
@@ -355,7 +356,7 @@ def _append_column_filters(
 ) -> None:
     if brands or brand_blank:
         brand_checks: list[str] = []
-        normalized_series = "REPLACE(COALESCE(series, ''), CHAR(13), CHAR(10))"
+        normalized_series = "PRODUCT_BRAND_KEYS(series)"
         for brand in brands:
             brand_checks.append(
                 f"INSTR(CHAR(10) || UPPER({normalized_series}) || CHAR(10), "
@@ -363,12 +364,12 @@ def _append_column_filters(
             )
             params.append(brand)
         if brand_blank:
-            brand_checks.append("TRIM(COALESCE(series, '')) = ''")
+            brand_checks.append(f"{normalized_series} = ''")
         clauses.append("(" + " OR ".join(brand_checks) + ")")
 
     if items or item_blank:
-        item_column = "item_zh" if language == "zh" else "item"
-        item_value = f"TRIM(COALESCE({item_column}, ''))"
+        lang = "zh" if language == "zh" else "en"
+        item_value = f"TRIM(PRODUCT_ITEM_LABEL(item, item_zh, '{lang}'))"
         item_checks: list[str] = []
         for item in items:
             item_checks.append(f"{item_value} COLLATE NOCASE = ?")
@@ -419,9 +420,16 @@ def _product_filter_clauses(
         bld_query = query
     if bld_query.strip():
         key = f"%{bld_query.strip().upper()}%"
-        clauses.append("(UPPER(bld_no) LIKE ? OR UPPER(series) LIKE ? OR UPPER(models) LIKE ? "
-                       "OR item LIKE ? OR item_zh LIKE ? OR models_zh LIKE ?)")
-        params.extend((key, key, key, key, key, key))
+        # Keep old keys searchable as well as both editable names. Matching and
+        # the PSA queries below intentionally continue to use the original keys.
+        columns = (
+            "bld_no", "series", "models", "item", "item_zh", "models_zh",
+            "PRODUCT_BRANDS(series, 'en')", "PRODUCT_BRANDS(series, 'zh')",
+            "PRODUCT_ITEM_LABEL(item, item_zh, 'en')", "PRODUCT_ITEM_LABEL(item, item_zh, 'zh')",
+            "PRODUCT_STATUS_LABEL(product_status, 'en')", "PRODUCT_STATUS_LABEL(product_status, 'zh')",
+        )
+        clauses.append("(" + " OR ".join(f"UPPER({column}) LIKE ?" for column in columns) + ")")
+        params.extend([key] * len(columns))
     if oe_query.strip():
         psa_probe = psa_352x_key(oe_query)
         key = f"%{psa_probe[0] if psa_probe else normalize_code(oe_query)}%"
@@ -434,8 +442,9 @@ def _product_filter_clauses(
             clauses.append(oe_clause)
             params.extend((key, key))
     if series_query.strip():
-        clauses.append("UPPER(series) LIKE ?")
-        params.append(f"%{series_query.strip().upper()}%")
+        clauses.append("(UPPER(series) LIKE ? OR UPPER(PRODUCT_BRANDS(series, 'en')) LIKE ? "
+                       "OR UPPER(PRODUCT_BRANDS(series, 'zh')) LIKE ?)")
+        params.extend([f"%{series_query.strip().upper()}%"] * 3)
     if model_query.strip():
         clauses.append("UPPER(models) LIKE ?")
         params.append(f"%{model_query.strip().upper()}%")
@@ -647,9 +656,12 @@ def product_stats(connection: sqlite3.Connection) -> dict[str, int]:
 
 
 def rows_for_catalog(connection: sqlite3.Connection) -> list[dict]:
+    labels = load_option_labels(connection)
     products = []
     for row in connection.execute("SELECT * FROM products WHERE active = 1 ORDER BY bld_no COLLATE BLD_NATURAL"):
         keys = set(row.keys())
+        item_zh = row["item_zh"] if "item_zh" in keys else ""
+        status = row["product_status"] if "product_status" in keys else ""
         products.append(
             {
                 "BLD NO.": row["bld_no"],
@@ -659,7 +671,12 @@ def rows_for_catalog(connection: sqlite3.Connection) -> list[dict]:
                 "OE NO.2": row["oe_no_2"],
                 "Models": row["models"],
                 "price_cny": row["price_cny"],
-                "product_status": row["product_status"] if "product_status" in keys else "",
+                "product_status": status,
+                "display_series": labels.brands(row["series"], "en"),
+                "display_item": labels.item(row["item"], item_zh, "en"),
+                "display_item_zh": labels.item(row["item"], item_zh, "zh"),
+                "display_status_zh": labels.status(status, "zh"),
+                "display_status_en": labels.status(status, "en"),
                 **{
                     field: row[field] if field in keys else ""
                     for field in ("image_path", "image_path_2", "image_path_3", "image_path_4", "image_path_5")

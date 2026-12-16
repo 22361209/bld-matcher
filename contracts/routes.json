@@ -1086,6 +1086,13 @@
       "rule": "/product-options"
     },
     {
+      "endpoint": "save_product_options_batch",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/product-options/batch"
+    },
+    {
       "endpoint": "delete_product_option_value_route",
       "methods": [
         "POST"
@@ -1098,6 +1105,13 @@
         "POST"
       ],
       "rule": "/product-options/move"
+    },
+    {
+      "endpoint": "quick_product_option",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/product-options/quick"
     },
     {
       "endpoint": "save_product_option_value_route",

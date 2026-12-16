@@ -18,6 +18,9 @@ BOM_PARENT_PACKAGE_VERSION = 18
 BOM_PLATE_CODE_PACKAGE_VERSION = 19
 DATE_PACKAGE_VERSION = 20
 STRUCTURED_COSTING_VERSION = 24
+PRODUCT_OPTIONS_VERSION = 25
+DATED_PRODUCT_OPTIONS_VERSION = 26
+DATE_VERSIONS = (DATE_PACKAGE_VERSION, DATED_PRODUCT_OPTIONS_VERSION)
 DATE_DATASETS = ("customers", "products", "quotes", "tubes")
 DELETION_PERMISSIONS = {"products": "edit_products", "quotes": "delete_customer_prices"}
 BOM_DATASETS = ("bom_parts", "bom_links", "bom_source_aliases", "bom_removed_links", "bom_removed_sources")
@@ -26,7 +29,8 @@ SUPPORTED_PACKAGE_VERSIONS = frozenset({1, 2, 3, 4, 5, COSTING_PACKAGE_VERSION,
                                         PRICE_CONDITIONS_VERSION, CUSTOM_WORKSHEET_MATERIAL_VERSION, COMPLETED_WORKSHEET_VERSION,
                                         TUBE_WEIGHT_PACKAGE_VERSION, WORKSHEET_ROW_NOTE_PACKAGE_VERSION, BOM_PACKAGE_VERSION,
                                         BOM_REMOVAL_PACKAGE_VERSION, BOM_PARENT_PACKAGE_VERSION, BOM_PLATE_CODE_PACKAGE_VERSION,
-                                        DATE_PACKAGE_VERSION, STRUCTURED_COSTING_VERSION})
+                                        DATE_PACKAGE_VERSION, STRUCTURED_COSTING_VERSION,
+                                        PRODUCT_OPTIONS_VERSION, DATED_PRODUCT_OPTIONS_VERSION})
 
 MAX_MEDIA_FILE_SIZE = 512 * 1024 * 1024
 MAX_PACKAGE_METADATA_SIZE = 64 * 1024 * 1024
@@ -47,6 +51,7 @@ DATASETS = {
     "development": ("development_projects", "id", "新产品开发"),
     "customers": ("customers", "sync_id", "客户"),
     "products": ("products", "bld_no", "产品目录"),
+    "product_options": ("product_option_values", "value", "产品基础信息"),
     "costing": ("costing_records", "id", "成本核算"),
     "quotes": ("quote_records", "sync_id", "报价记录"),
     "tubes": ("tube_items", "code", "管件资料"),

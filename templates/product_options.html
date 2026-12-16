@@ -1,102 +1,132 @@
 {% extends "base.html" %}
 {% set active_page = "product_option_values" %}
+{% set kinds = {"brand": "品牌", "item": "产品名称", "product_status": "产品状态"} %}
+{% set label = kinds[active_view] %}
 {% block page_title %}产品基础信息{% endblock %}
 {% block page_id %}admin.product_options{% endblock %}
 {% block page_type %}system-admin{% endblock %}
 {% block page_class %}shell wide app-surface{% endblock %}
-
 {% block page_head %}
-    <link rel="stylesheet" href="{{ url_for('static', filename='pages/product_options.css', v=static_version('pages/product_options.css')) }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='pages/product_options.css', v=static_version('pages/product_options.css')) }}">
 {% endblock %}
 
+{% macro option_row(row={}, position=0) %}
+  <tr data-option-row>
+    <td>
+      <div class="option-order">
+        <button type="button" class="option-grip" data-grip aria-label="拖动排序，或用方向键移动" title="拖动排序，方向键逐行移动">⠿</button>
+        <button type="button" class="link-button" data-position title="移到指定位置">{{ position }}</button>
+      </div>
+    </td>
+    <td>
+      <input data-field="en" maxlength="256" aria-label="英文{{ label }}" lang="en" value="{{ row.en|default('') }}" placeholder="待补英文" autocomplete="off">
+    </td>
+    <td>
+      <input data-field="zh" maxlength="256" aria-label="中文{{ label }}" value="{{ row.zh|default('') }}" placeholder="待补中文" autocomplete="off">
+      <div class="option-conflicts" data-conflicts hidden>
+        <span data-conflict-list></span>
+        <label class="check"><input type="checkbox" data-confirm-translation>将以上产品统一为本行中文名</label>
+      </div>
+    </td>
+    <td class="option-count"><span data-usage>{{ row.usage_count|default(0) }}</span></td>
+    <td>
+      <button type="button" class="link-button" data-more>更多 ···</button>
+      <span class="linear-status inactive" data-inactive hidden>已停用</span>
+    </td>
+  </tr>
+{% endmacro %}
+
 {% block page_content %}
-      {% set view_meta = {
-        "brand": ("品牌", brands, "保存产品时自动登记；多个品牌可用“/”分隔一次新增。"),
-        "item": ("产品名称", items, "保存产品时自动登记；默认按使用次数排序。"),
-        "product_status": ("产品状态", statuses, "保存产品时自动登记；手工改名保留中文写法，按规范形式检查重复。"),
-      } %}
-      {% set label, rows, hint = view_meta[active_view] %}
-      {% set kind = active_view %}
-      <nav class="option-kind-tabs" aria-label="候选值类别">
-        {% for view_key in ("brand", "item", "product_status") %}
-          <a class="{% if view_key == active_view %}active{% endif %}" href="{{ url_for('product_option_values', view=view_key) }}" {% if view_key == active_view %}aria-current="page"{% endif %}>{{ view_meta[view_key][0] }}（{{ view_meta[view_key][1]|length }}）</a>
-        {% endfor %}
-      </nav>
-      <section class="data-section">
-        <div class="data-section-header">
-          <div>
-            <h2>{{ label }}</h2>
-            <p>{{ hint }}删除或改名只影响未来可选，已有产品数据保持不变；上下移动的顺序即新建/编辑产品弹窗中的候选顺序。</p>
-          </div>
-          <span>{{ rows|length }} 个</span>
-        </div>
-        <form action="{{ url_for('save_product_option_value_route') }}" method="post" class="search-form inline-search-command product-option-add-form">
-          {{ csrf_field() }}
-          <input type="hidden" name="kind" value="{{ kind }}">
-          <input name="value" placeholder="新增{{ label }}" required>
-          <button class="linear-button primary" type="submit">新增</button>
-        </form>
-        <div class="data-table-scroll">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>顺序</th>
-              <th>值</th>
-              {% if kind == "item" %}<th>使用次数</th>{% endif %}
-              <th>更新时间</th>
-              <th>改名</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody>
-            {% for option in rows %}
-              <tr>
-                <td class="product-option-move-cell">
-                  {% if not loop.first %}
-                  <form action="{{ url_for('move_product_option_value_route') }}" method="post">
-                    {{ csrf_field() }}
-                    <input type="hidden" name="id" value="{{ option.id }}">
-                    <input type="hidden" name="direction" value="up">
-                    <input type="hidden" name="view" value="{{ kind }}">
-                    <button class="linear-button subtle compact" type="submit" aria-label="上移 {{ option.value }}">上移</button>
-                  </form>
-                  {% endif %}
-                  {% if not loop.last %}
-                  <form action="{{ url_for('move_product_option_value_route') }}" method="post">
-                    {{ csrf_field() }}
-                    <input type="hidden" name="id" value="{{ option.id }}">
-                    <input type="hidden" name="direction" value="down">
-                    <input type="hidden" name="view" value="{{ kind }}">
-                    <button class="linear-button subtle compact" type="submit" aria-label="下移 {{ option.value }}">下移</button>
-                  </form>
-                  {% endif %}
-                </td>
-                <td><strong>{% if kind == "product_status" %}{{ format_product_status(option.value, "zh", multiline=False) }}{% else %}{{ option.value }}{% endif %}</strong></td>
-                {% if kind == "item" %}<td>{{ option.usage_count if option.usage_count else "—" }}</td>{% endif %}
-                <td>{{ option.updated_at }}</td>
-                <td>
-                  <form action="{{ url_for('save_product_option_value_route') }}" method="post" class="product-option-edit-form">
-                    {{ csrf_field() }}
-                    <input type="hidden" name="kind" value="{{ kind }}">
-                    <input type="hidden" name="id" value="{{ option.id }}">
-                    <input name="value" value="{{ option.value }}" required>
-                    <button class="linear-button subtle compact" type="submit">保存</button>
-                  </form>
-                </td>
-                <td>
-                  <form action="{{ url_for('delete_product_option_value_route') }}" method="post">
-                    {{ csrf_field() }}
-                    <input type="hidden" name="id" value="{{ option.id }}">
-                    <input type="hidden" name="view" value="{{ kind }}">
-                    <button class="linear-button danger compact" type="submit" data-confirm="确认删除{{ label }}“{{ option.value }}”？删除后只影响未来可选，已有产品数据保持不变。">删除</button>
-                  </form>
-                </td>
-              </tr>
-            {% else %}
-              <tr><td colspan="{{ 6 if kind == "item" else 5 }}">暂无{{ label }}候选值。</td></tr>
-            {% endfor %}
-          </tbody>
-        </table>
-        </div>
-      </section>
+  {% set available = option_data.rows|rejectattr('merged_into')|list %}
+  <section class="data-section option-editor" data-option-editor data-kind="{{ active_view }}" data-options='{{ option_data|tojson }}'>
+    <nav class="option-kind-tabs" aria-label="基础信息类别">
+      {% for kind, title in kinds.items() %}
+        <a href="{{ url_for('product_option_values', view=kind) }}" {% if kind == active_view %}aria-current="page"{% endif %}>{{ title }} <span data-total="{{ kind }}">{{ available|selectattr('kind', 'equalto', kind)|list|length }}</span></a>
+      {% endfor %}
+    </nav>
+    <div class="option-tools">
+      <form class="search-form inline-search-command product-option-add-form" data-locate>
+        <input type="search" placeholder="查找英文或中文{{ label }}" aria-label="查找{{ label }}" data-search-shortcut aria-keyshortcuts="Shift+f">
+        <button class="linear-button subtle" type="submit">查找下一项</button>
+      </form>
+      <div class="command-actions">
+        <button type="button" class="linear-button primary" data-add>＋ 新增{{ label }}</button>
+      </div>
+    </div>
+    <div class="option-instructions">
+      <h2>{{ label }}</h2>
+      <span>点文字改名，拖动 ⠿ 或点序号调整顺序。{% if active_view == 'product_status' %}中文必填。{% else %}英文必填。{% endif %}</span>
+    </div>
+    <div class="data-table-scroll" data-scroll>
+      <table class="data-table sheet-cells option-sheet">
+        <thead>
+          <tr>
+            <th scope="col">顺序</th>
+            <th scope="col">英文{{ label }}</th>
+            <th scope="col">中文{{ label }}</th>
+            <th scope="col">{% if active_view == 'item' %}使用次数{% else %}关联产品{% endif %}</th>
+            <th scope="col">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in available if row.kind == active_view %}{{ option_row(row, loop.index) }}{% endfor %}
+        </tbody>
+      </table>
+      <p class="empty-state" data-empty hidden>暂无{{ label }}，可以新增第一项。</p>
+    </div>
+    <template data-row-template>{{ option_row() }}</template>
+    <noscript>启用 JavaScript 后可编辑双语资料和排序。</noscript>
+    <form class="option-save command-controls" action="{{ url_for('save_product_options_batch') }}" method="post" data-save>
+      {{ csrf_field() }}
+      <input type="hidden" name="view" value="{{ active_view }}">
+      <div class="command-actions">
+        <button type="button" class="linear-button subtle" data-undo disabled>撤销</button>
+        <button type="button" class="linear-button subtle" data-redo disabled>重做</button>
+      </div>
+      <span class="note" role="status" data-feedback>改名会更新关联产品的显示和后续导出。</span>
+      <button type="submit" class="linear-button primary" disabled>保存更改</button>
+    </form>
+  </section>
+{% endblock %}
+
+{% block page_modals %}
+  <dialog class="dialog-panel confirm-dialog option-actions" data-row-dialog aria-labelledby="option-actions-title">
+    <div class="dialog-header confirm-dialog-header">
+      <h2 id="option-actions-title">调整{{ label }}</h2>
+      <button class="dialog-close confirm-dialog-close" type="button" data-close aria-label="关闭">×</button>
+    </div>
+    <p class="confirm-dialog-message" data-subject></p>
+    <form data-move>
+      <label>移到第 <input type="number" aria-label="目标序号" min="1" required> 位</label>
+      <button type="submit" class="linear-button primary">移动</button>
+      <button type="button" class="linear-button subtle" data-top>置顶</button>
+      <button type="button" class="linear-button subtle" data-bottom>置底</button>
+    </form>
+    <form data-merge>
+      <label>合并到 <select required></select></label>
+      <button type="submit" class="linear-button subtle">合并</button>
+    </form>
+    <div class="form-actions">
+      <button type="button" class="linear-button subtle" data-toggle>停用</button>
+      <button type="button" class="linear-button danger" data-remove>删除</button>
+      <span class="note" data-used>已关联的选项不能删除。</span>
+    </div>
+    <p class="note">操作先记入本页，保存前可撤销。</p>
+  </dialog>
+  <dialog class="dialog-panel confirm-dialog option-review" data-review aria-labelledby="option-review-title">
+    <div class="dialog-header confirm-dialog-header">
+      <h2 id="option-review-title">确认更改{{ label }}</h2>
+      <button class="dialog-close confirm-dialog-close" type="button" data-close aria-label="关闭">×</button>
+    </div>
+    <p>关联产品将按新名称显示和导出，已有文件保持原样。保存后无法撤销删除和合并。</p>
+    <ul data-impact></ul>
+    <div class="confirm-dialog-actions">
+      <button type="button" class="linear-button subtle" data-close autofocus>返回编辑</button>
+      <button type="button" class="linear-button primary" data-commit>确认保存</button>
+    </div>
+  </dialog>
+{% endblock %}
+
+{% block page_scripts %}
+  <script type="module" src="{{ url_for('static', filename='pages/product_options.js', v=static_version('pages/product_options.js')) }}"></script>
 {% endblock %}
