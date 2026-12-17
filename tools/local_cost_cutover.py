@@ -38,7 +38,7 @@ def check_target(target: str) -> None:
     require(not command("git", "status", "--porcelain", "--untracked-files=all"))
 
 
-def check_container(*, stopped: bool) -> str:
+def desktop_identity(*, stopped: bool) -> tuple[str, str, str]:
     require(command(*DOCKER, "context", "inspect", "desktop-linux",
                     "--format", "{{.Endpoints.docker.Host}}").startswith("unix://"))
     # Never collect container environment or log the full inspect payload.
@@ -60,6 +60,11 @@ def check_container(*, stopped: bool) -> str:
         mount, = [entry for entry in mounts if entry["Destination"] == "/app/" + name]
         require(mount["Type"] == "bind" and mount["RW"] is True and
                 Path(mount["Source"]).resolve(strict=True) == PROJECT_DIR / name)
+    return identity, image, env
+
+
+def check_container(*, stopped: bool) -> str:
+    identity, image, env = desktop_identity(stopped=stopped)
     if not stopped:
         version = command(
             *DOCKER, "exec", CONTAINER, "sh", "-ec",

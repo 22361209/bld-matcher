@@ -62,7 +62,7 @@ bash tools/docker_local.sh start
 bash tools/docker_local.sh status
 ```
 
-本机服务首次接入快速更新时，用 `bash tools/docker_local.sh update` 部署支持快速更新的镜像。以后改页面、样式或普通 Python 业务代码，用 `bash tools/docker_local.sh quick-update` 验证并发布当前工作树。改依赖、容器配置或涉及数据迁移时继续用完整更新 `update`，它包含镜像构建、停机一致性备份、迁移与健康检查。备份默认位于 `~/Library/Application Support/BLD/backups/`。可在本机服务运行期间用 `uv run python tools/rehearse_local_restore.py` 在私有临时目录校验整套备份、迁移、业务探针和文件关联。详见[本机 Docker 运维](docs/operations/local-docker.md)。
+本机服务首次接入快速更新时，用 `bash tools/docker_local.sh update` 部署支持快速更新的镜像。以后改页面、样式或普通 Python 业务代码，用 `bash tools/docker_local.sh quick-update` 验证并发布当前工作树。改依赖、容器配置或涉及数据迁移时继续用完整更新 `update`，它保留构建、停机和健康检查。只有同版或纯样式重建且确认无需写入、可精确回退时跳过成套备份和迁移步骤；其他情况先做停机一致性备份。备份默认位于 `~/Library/Application Support/BLD/backups/`。可在本机服务运行期间用 `uv run python tools/rehearse_local_restore.py` 在私有临时目录校验整套备份、迁移、业务探针和文件关联。详见[本机 Docker 运维](docs/operations/local-docker.md)。
 
 本机配置为显式指定的 `compose.local.yml`；NAS 继续使用原 `docker-compose.yml` 和 Git 部署流程。两端运行数据不自动同步。本机若明确需要原生模式，先停止 Docker 容器，再使用 `bash tools/restart_local_5055.sh` 或 `/Applications/BLD.app`；原生启动日志仍在 `logs/bld-local-5055.log`。
 

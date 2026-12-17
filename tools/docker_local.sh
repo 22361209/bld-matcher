@@ -25,7 +25,7 @@ usage() {
     '用法：bash tools/docker_local.sh {start|stop|status|logs|quick-update|update}' \
     'quick-update：验证后让正在运行的 5055 加载代码快照，需先用完整更新启用。' \
     'start：启动已经部署的本机容器；不构建镜像。' \
-    'update：完整检查、构建、停止本机服务、备份、迁移并启动新版。' \
+    'update：完整检查、构建、停止本机服务、核验备份门槛、按需备份迁移并启动新版。' \
     'Docker Desktop 中也可直接启动、停止或重启 bld-matcher-local。'
 }
 
@@ -46,7 +46,13 @@ local_env_digest() {
   shasum -a 256 < "$PROJECT_DIR/.env" | cut -d ' ' -f 1
 }
 
+pinned=''
 compose_local() {
+  if [[ -n "$pinned" ]]; then
+    docker_local compose --project-name bld-local --project-directory "$PROJECT_DIR" \
+      -f "$PROJECT_DIR/compose.local.yml" -f "$pinned" "$@"
+    return
+  fi
   docker_local compose --project-name bld-local \
     --project-directory "$PROJECT_DIR" -f "$PROJECT_DIR/compose.local.yml" "$@"
 }
@@ -64,6 +70,15 @@ case "$endpoint" in
 esac
 [[ "$(docker_local info --format '{{.OSType}}')" == linux ]] || \
   die '本机 Linux Docker 引擎不可用，请先打开 Docker Desktop。'
+
+cd "$PROJECT_DIR"
+if [[ "$ACTION" == update || "$ACTION" == quick-update || "$ACTION" == start || "$ACTION" == stop ]]; then
+  mkdir -p logs
+  mkdir logs/local-release.lock || die '已有本机发布或遗留锁，请核对发布状态。'
+  trap 'rmdir logs/local-release.lock' EXIT
+  release_temp="$(mktemp -d)"
+  trap 'rm -rf "$release_temp"; rmdir logs/local-release.lock' EXIT
+fi
 
 if metadata="$(docker_local inspect --type container \
   --format '{{index .Config.Labels "com.docker.compose.project.working_dir"}}|{{index .Config.Labels "com.docker.compose.project"}}|{{.State.Running}}' \
@@ -88,11 +103,34 @@ check_port() {
 
 probe() {
   compose_local exec -T bld-matcher python -m scripts.runtime_probe \
-    --base-url http://127.0.0.1:8000
+    --base-url http://127.0.0.1:8000 || return 1
   printf '%s\n' '本机服务已就绪：http://127.0.0.1:5055/'
 }
 
-cd "$PROJECT_DIR"
+prepare_code_only() {
+  [[ "$MANAGED_CONTAINER_RUNNING" == true ]] &&
+    compose_local exec -T bld-matcher python -m tools.local_release_gate running > "$release_temp/running.log" &&
+    uv run python -m tools.local_release_gate prepare "$release_temp" &&
+    [[ -s "$release_temp/previous.json" && -s "$release_temp/candidate.json" && -s "$release_temp/check.json" ]]
+}
+
+recreate_and_probe() {
+  compose_local up -d --no-build --force-recreate --wait --wait-timeout 180 bld-matcher &&
+    uv run python -m tools.local_release_gate verify "$pinned" &&
+    probe
+}
+
+publish_code_only() {
+  printf '%s\n' '仅样式或同版重建，数据库与图片无需变更。跳过备份和迁移，按镜像 ID 发布。'
+  pinned="$release_temp/candidate.json"
+  if ! recreate_and_probe; then
+    printf '%s\n' '新版启动或探针失败，正在恢复原镜像，保留当前业务数据。' >&2
+    pinned="$release_temp/previous.json"
+    recreate_and_probe || die '原镜像恢复或探针失败，请核对容器状态；未恢复或覆盖数据。'
+    die '本次发布失败，已恢复原镜像且探针通过。'
+  fi
+}
+
 case "$ACTION" in
   start)
     [[ "$MANAGED_CONTAINER_EXISTS" == true ]] || \
@@ -115,8 +153,6 @@ case "$ACTION" in
     compose_local exec -T bld-matcher test -f /app/.quick-baseline.json || \
       die '此镜像尚未启用快速更新，请先运行 bash tools/docker_local.sh update。'
     command -v uv >/dev/null || die '未找到 uv，无法运行项目检查。'
-    release_temp="$(mktemp -d)"
-    trap 'rm -rf "$release_temp"' EXIT
     # Hashes only: the build label covers additions, removals, and edits to .env.
     deployed_env="$(docker_local inspect --format '{{index .Config.Labels "bld.local.env-sha256"}}' "$CONTAINER_NAME")"
     [[ "$deployed_env" == "$(local_env_digest)" ]] || die '本机 .env 与部署时不同，请使用完整更新。'
@@ -145,6 +181,7 @@ case "$ACTION" in
     uv run python tools/quick_release.py pack --source "$PROJECT_DIR" --output "$release_temp/after.tar"
     [[ "$(git rev-parse HEAD)" == "$head_before" ]] && cmp -s "$release_temp/source.tar" "$release_temp/after.tar" || \
       die '验证期间代码发生变化，请重新运行快速更新。'
+    printf '%s\n' '快速更新不执行迁移或成套备份，沿用原版本切换与失败回退。'
     hash="$(shasum -a 256 < "$release_temp/source.tar")"
     revision="$head_before-${hash:0:12}"
     compose_local exec -T bld-matcher python /app/tools/quick_runtime.py apply "$revision" --expected-current "$active" < "$release_temp/source.tar"
@@ -164,11 +201,20 @@ case "$ACTION" in
     uv run python scripts/verify.py
     BLD_LOCAL_ENV_DIGEST="$(local_env_digest)"
     export BLD_LOCAL_ENV_DIGEST
+    retained=false
+    if [[ -z "$baseline" && "$MANAGED_CONTAINER_RUNNING" == true ]] &&
+       uv run python -m tools.local_release_gate retain "$release_temp"; then
+      retained=true
+    fi
     compose_local build bld-matcher
     if [[ -n "$baseline" ]]; then
       cutover_host recheck "$target" "$baseline"
     fi
-    printf '%s\n' '停止本机服务并备份运行数据；备份或迁移失败时保持停止。'
+    code_only=false
+    if [[ "$retained" == true ]] && prepare_code_only; then
+      code_only=true
+    fi
+    printf '%s\n' '停止本机服务并核对备份条件；备份或迁移失败时保持停止。'
     compose_local stop bld-matcher
     permit=''
     if [[ -n "$baseline" ]]; then
@@ -176,6 +222,20 @@ case "$ACTION" in
       [[ "$permit" =~ ^[A-Za-z0-9_-]+={0,2}$ ]] || die '本机成本切换授权无效，保持停机。'
       printf '%s\n' '本机成套备份与隔离还原演练通过，私有回执已保存。'
     else
+      if [[ "$code_only" == true ]]; then
+        uv run python -m tools.local_release_gate before "$release_temp" || die '停机环境无法确认，保持停止，请核对后重新更新。'
+        pinned="$release_temp/check.json"
+        if ! compose_local run --rm --no-deps --entrypoint python bld-matcher -m tools.local_release_gate actions; then
+          code_only=false
+        fi
+        uv run python -m tools.local_release_gate after "$release_temp" || die '停机状态变化，拒绝沿用预检结果，请核对后重新更新。'
+        if [[ "$code_only" == true ]]; then
+          publish_code_only
+          exit 0
+        fi
+      fi
+      pinned=''
+      printf '%s\n' '不能确认无数据变更或精确回退，创建本次全量备份。'
       uv run python tools/backup_local_runtime.py
     fi
     compose_local run --rm --no-deps --name bld-matcher-local-image-migrate \
