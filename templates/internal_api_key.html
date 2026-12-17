@@ -25,7 +25,7 @@
       <section class="workbench-split">
         <article class="workbench-section">
           <h2>生成 API Key</h2>
-          <p class="note">新 Key 默认仅可查看 API 基本信息与接口文档。请按需勾选业务权限，已有 Key 的授权保持不变。</p>
+          <p class="note">新 Key 默认仅可查看 API 基本信息与接口文档。请按需勾选业务权限，已有 Key 的授权保持不变。标注“需”的范围请同时勾选。下载询价或合同文件需同一 Key 持有 artifacts:read。</p>
           <p class="note">调用时使用 <code>Authorization: Bearer &lt;key&gt;</code>。</p>
           <form action="{{ url_for('generate_internal_api_key_route') }}" method="post" class="workbench-form">
             {{ csrf_field() }}
@@ -163,6 +163,11 @@
 - 新 Key 默认只有 api:read。查询产品、运行询价、读写报价和下载结果文件等业务操作需要单独授权，按 OpenAPI 逐项核对。
 - 除非用户明确授权且 Key 已具备写 Scope，否则不得调用任何创建、修改、取消或导出类操作。
 - 写入或导出接口若要求 Idempotency-Key，必须为同一业务请求复用同一键；不要把同一键用于不同请求体。
+
+## 目录、成本和合同
+- 先读取对应版本再修改，遇到冲突须重新核对。包装只提交变动字段，双语选项按类别提交完整列表。目录号码只允许单个追加。
+- 成本来源更新、管件批量调价、材料单价先预览，再以同一范围和返回的凭据确认。合同仅支持手工录入，不接受伪造的报价来源。
+- 文件询价使用 /api/v1/inquiries/workbook，发送工作簿内容。业务接入文档见 /api/v1/docs/business-v1.md。
 
 ## 结果与文件边界
 - 新集成不得调用 /api/internal/inquiry/*；它们只为兼容旧消费者保留。

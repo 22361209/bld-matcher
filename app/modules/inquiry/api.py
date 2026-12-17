@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import base64
+import binascii
 import logging
+from tempfile import TemporaryDirectory
 from functools import wraps
 from pathlib import Path
 
@@ -22,7 +25,7 @@ from app.platform.openapi import OpenApiOperation, register_openapi_operation
 from .domain import CatalogUnavailableError, InquiryValidationError, parse_bool, payload_value
 from .factory import get_inquiry_service
 from .infrastructure import ALLOWED_WORKBOOK_SUFFIXES
-from .schemas import InquiryAnalyzeRequest, InquiryData, InquiryEnvelope, InquiryExportRequest
+from .schemas import InquiryAnalyzeRequest, InquiryData, InquiryEnvelope, InquiryExportRequest, InquiryWorkbookRequest
 from .service import InquiryWorkbookError
 
 
@@ -76,18 +79,48 @@ def analyze_inquiry_v1(*, payload: InquiryAnalyzeRequest):
 
 @inquiry_v1_api.post("/api/v1/inquiries/export")
 @api_scope_required("inquiries:run")
-@idempotency_required
+@idempotency_required(atomic=True, with_files=True, defer_write=True)
 @api_schema(InquiryExportRequest)
 @_inquiry_api_errors
-def export_inquiry_v1(*, payload: InquiryExportRequest):
+def export_inquiry_v1(*, payload: InquiryExportRequest, transaction, on_rollback, on_commit):
     execution = get_inquiry_service().run_numbers(
         payload.model_dump(mode="python"),
         export=True,
         actor=api_actor_name(),
-        artifact_owner=_principal_subject(),
+        artifact_owner=_principal_subject(), transaction=transaction, on_rollback=on_rollback,
     )
     data = InquiryData.model_validate(execution.api_payload())
     return success_response(data.model_dump(mode="json"), status=201)
+
+
+@inquiry_v1_api.post("/api/v1/inquiries/workbook")
+@api_scope_required("inquiries:run")
+@idempotency_required(atomic=True, with_files=True, defer_write=True)
+@api_schema(InquiryWorkbookRequest)
+@_inquiry_api_errors
+def inquiry_workbook(*, payload: InquiryWorkbookRequest, transaction, on_rollback, on_commit):
+    try:
+        content = base64.b64decode(payload.content_base64, validate=True)
+    except (ValueError, binascii.Error) as exc:
+        raise ApiError("inquiry.invalid_workbook", "请提交有效的 Base64 工作簿。", 422) from exc
+    options = payload.model_dump(exclude={"content_base64", "filename", "export"}, exclude_none=True)
+    options["source_name"] = payload.source_name or payload.filename
+    with TemporaryDirectory(prefix="bld-inquiry-") as root:
+        path = Path(root) / ("source" + Path(payload.filename).suffix.lower())
+        path.write_bytes(content)
+        result = get_inquiry_service().run_file(
+            path, payload.filename, options, export=payload.export,
+            actor=api_actor_name(), artifact_owner=_principal_subject(), transaction=transaction, on_rollback=on_rollback,
+        )
+        data = InquiryData.model_validate(result.api_payload())
+    return success_response(data.model_dump(mode="json"))
+
+
+register_openapi_operation(OpenApiOperation(
+    path="/api/v1/inquiries/workbook", method="POST", operation_id="inquiryWorkbook",
+    summary="上传工作簿内容进行分析或导出，最大 12 MiB",
+    scopes=("inquiries:run",), request_model=InquiryWorkbookRequest, response_model=InquiryEnvelope,
+))
 
 
 def _legacy_payload() -> dict:

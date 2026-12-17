@@ -43,9 +43,9 @@ class MaterialPriceService:
             assert work.connection is not None
             return self._plan(work.connection, change)
 
-    def apply(self, change, digest, *, actor):
+    def apply(self, change, digest, *, actor, transaction=None):
         actor = self.costing._actor(actor)
-        with SQLiteCostingUnitOfWork(self.costing.db_path, write=True) as work:
+        with SQLiteCostingUnitOfWork(self.costing.db_path, write=True, transaction=transaction) as work:
             assert work.connection is not None
             result = self._plan(work.connection, change)
             if digest != result["digest"] or not result["changed"]:

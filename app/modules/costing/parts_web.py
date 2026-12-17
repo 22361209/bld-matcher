@@ -38,7 +38,7 @@ def index():
 
 
 @parts.post("/categories")
-@permission_required("manage_costs")
+@permission_required("manage_cost_parts")
 def create_category():
     data = request.get_json(silent=True)
     try:
@@ -51,21 +51,27 @@ def create_category():
 
 
 @parts.post("/categories/delete")
-@permission_required("manage_costs")
+@permission_required("manage_cost_parts")
 def delete_category():
     category = _catalog().delete_category(request.get_json(silent=True), actor=actor_name())
     flash(f"已删除零件类别「{category}」。", "success")
     return jsonify(ok=True, category=category)
 
 
+@parts.get("/supplier-choices")
+@permission_required("manage_cost_parts")
+def supplier_choices():
+    return jsonify(ok=True, suppliers=[{"id": s["id"], "name": s["name"]} for s in _catalog().suppliers()])
+
+
 @parts.get("/suppliers")
-@permission_required("manage_costs")
+@permission_required("manage_cost_suppliers")
 def suppliers():
     return jsonify(ok=True, suppliers=_catalog().suppliers())
 
 
 @parts.post("/suppliers")
-@permission_required("manage_costs")
+@permission_required("manage_cost_suppliers")
 def save_supplier():
     try:
         supplier = _catalog().save_supplier(request.get_json(silent=True), actor=actor_name())
@@ -75,7 +81,7 @@ def save_supplier():
 
 
 @parts.post("/suppliers/delete")
-@permission_required("manage_costs")
+@permission_required("manage_cost_suppliers")
 def delete_supplier():
     supplier = _catalog().delete_supplier(request.get_json(silent=True), actor=actor_name())
     return jsonify(ok=True, supplier=supplier)
@@ -94,7 +100,7 @@ def detail(part_id: int):
 
 
 @parts.post("")
-@permission_required("manage_costs")
+@permission_required("manage_cost_parts")
 def save():
     part = _catalog().save(money_json(request), actor=actor_name())
     flash(f"零件 {part['code']} 已保存。", "success")

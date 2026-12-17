@@ -64,7 +64,7 @@ class TubeCostWebTest(WebAppTestBase):
             for path in (self.path, PAGE + "/preview", PAGE + "/apply"):
                 self.assertEqual(client.post(path, data=self.data, headers=JSON).status_code, status)
         self.assertEqual(self.costs.get(self.item_id)["processing_fee"], "20.12345")
-        editor = self.user("view_costs", "view_cost_list_full", "view_cost_details", "manage_costs")
+        editor = self.user("view_costs", "view_cost_list_full", "view_cost_details", "manage_tube_costs")
         self.assertEqual(editor.get("/tubes", headers=JSON).status_code, 403)
         self.assertEqual(editor.get(self.path).status_code, 200)
         self.assertEqual(editor.post(self.path, data={**self.data, "revision": self.edit_revision(self.path)}).status_code, 303)

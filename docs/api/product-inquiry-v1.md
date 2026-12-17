@@ -147,3 +147,11 @@ Scope：`artifacts:read`。必须使用创建 artifact 的同一 Principal；其
 ## Compatibility
 
 旧 `/api/internal/inquiry/*` 继续使用原请求和响应，包括只供兼容消费者使用的绝对 `output_path`。新集成不得依赖该字段，应迁移到 v1 artifact。旧接口与 v1 的 BLD/OE/品牌号匹配结果由消费者合同测试保持一致。
+
+## 工作簿内容和目录维护
+
+`POST /api/v1/inquiries/workbook` 使用 inquiries:run 和 Idempotency-Key。传 filename（不含目录）、content_base64（标准 Base64，原始 .xls/.xlsx 文件不超过 12 MiB）、可选 match_column（例如 A）以及价格和行数选项。export 默认为 false，设为 true 可指定 source_name。与号码询价共用响应结构，下载使用同一密钥的 artifacts:read。服务不接收本机文件路径。
+
+重量包装、号码追加、双语选项、成本和合同的独立权限与版本字段见 [业务接口](business-v1.md)。
+
+号码和工作簿导出在登记下载、写入审计或保存幂等结果失败时回滚，调用方可使用相同请求和幂等键重试。

@@ -1519,6 +1519,22 @@ def _add_product_packaging(conn: sqlite3.Connection) -> None:
             conn.execute(f"ALTER TABLE products ADD COLUMN {field} TEXT NOT NULL DEFAULT ''")
 
 
+def _split_cost_permissions(conn: sqlite3.Connection) -> None:
+    if not _columns(conn, "roles"):
+        return
+    for permission in ("manage_cost_parts", "manage_cost_suppliers", "manage_tube_costs"):
+        conn.execute("""
+            INSERT OR IGNORE INTO role_permissions (role_key, permission, created_at)
+            SELECT role_key, ?, created_at
+            FROM role_permissions WHERE permission = 'manage_costs'
+        """, (permission,))
+        conn.execute("""
+            INSERT OR IGNORE INTO user_permission_overrides (user_id, permission, effect, updated_at)
+            SELECT user_id, ?, effect, updated_at
+            FROM user_permission_overrides WHERE permission = 'manage_costs'
+        """, (permission,))
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     ("001_audit_log_actor", _add_audit_actor),
     ("002_product_price_and_image", _add_product_price_and_image),
@@ -1588,6 +1604,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     ("066_costing_detail_cost", _cost_from_details),
     ("067_bilingual_product_options", _bilingual_product_options),
     ("068_product_packaging", _add_product_packaging),
+    ("069_split_cost_permissions", _split_cost_permissions),
 )
 
 

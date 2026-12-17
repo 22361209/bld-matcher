@@ -157,6 +157,9 @@ class RuntimeRetentionService:
             path = self._allowed_file(Path(str(row["storage_path"])), (self.output_root,))
             if path is None or path in outputs or path in protected:
                 continue
+            # A contract download expires independently of the original's retention policy.
+            if self._is_contract_output(path):
+                continue
             snapshot = _stamp(path)
             try:
                 if snapshot and snapshot.size == row["size_bytes"] and artifact_sha256(path) == row["sha256"]:
@@ -269,8 +272,11 @@ class RuntimeRetentionService:
             return self.settings.material_upload_retention_days
         return self.settings.upload_retention_days
 
+    def _is_contract_output(self, path: Path) -> bool:
+        return bool({"采购合同", "销售合同"}.intersection(path.relative_to(self.output_root).parts))
+
     def _output_retention_days(self, path: Path) -> int:
-        if {"采购合同", "销售合同"}.intersection(path.relative_to(self.output_root).parts):
+        if self._is_contract_output(path):
             return self.settings.contract_output_retention_days
         if self._is_inquiry_output(path):
             return self.settings.inquiry_output_retention_days

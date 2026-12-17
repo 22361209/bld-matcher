@@ -639,8 +639,33 @@ class AdminPermissionTest(unittest.TestCase):
         self.assertIn("generate_match=allow", details)
         self.assertNotIn("user-password", details)
 
+    def test_cost_069_migrates_role_and_both_personal_effects(self):
+        from app.migrations import MIGRATIONS
+
+        levels = ["view_costs", "view_cost_list_full", "view_cost_details"]
+        role = self.service.save_role({"name": "旧成本编辑"}, levels + ["manage_costs"], actor="root-admin")
+        reader = self.service.save_role({"name": "旧成本查看"}, levels, actor="root-admin")
+        old = self._save_user("cost-old", role)
+        denied = self._save_user("cost-denied", role, overrides={"manage_costs": "deny"})
+        extra = self._save_user("cost-extra", reader, overrides={"manage_costs": "allow"})
+        rights = {"manage_cost_parts", "manage_cost_suppliers", "manage_tube_costs"}
+        with connect(self.database_path) as connection:
+            migrate = dict(MIGRATIONS)["069_split_cost_permissions"]
+            migrate(connection)
+            migrate(connection)
+            for user_id in [old, extra]:
+                self.assertTrue(rights.issubset(get_user(connection, user_id)["permissions"]))
+            self.assertFalse(rights.intersection(get_user(connection, denied)["permissions"]))
+
+    def test_append_requires_lookup_and_match_without_granting_them(self):
+        keys = {"manage_aliases", "generate_match", "view_products"}
+        for prerequisite in ("view_products", "generate_match"):
+            self.assertNotIn("manage_aliases", effective_permissions("custom", keys - {prerequisite}))
+            self.assertNotIn("manage_aliases", effective_permissions("custom", keys, {prerequisite: "deny"}))
+        self.assertEqual(effective_permissions("custom", keys), keys)
+
     def test_effective_permission_precedence_truth_table(self) -> None:
-        role_permissions = {"generate_match", "manage_aliases"}
+        role_permissions = {"generate_match", "manage_aliases", "view_products"}
         self.assertEqual(
             effective_permissions("custom", role_permissions),
             frozenset(role_permissions),
@@ -651,7 +676,7 @@ class AdminPermissionTest(unittest.TestCase):
                 role_permissions,
                 {"generate_match": "deny", "view_logs": "allow"},
             ),
-            frozenset({"manage_aliases", "view_logs"}),
+            frozenset({"view_products", "view_logs"}),
         )
 
     def test_new_account_never_defaults_to_admin_without_non_system_roles(self) -> None:

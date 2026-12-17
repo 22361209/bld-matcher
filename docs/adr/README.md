@@ -75,3 +75,4 @@ ADR 用于记录难以撤销或会影响多个领域的决定。新增框架、�
 - [ADR 0074 询价号码只来自产品目录](0074-inquiry-catalog-codes.md)
 - [ADR 0075 单张更新引用已保存的组件制造成本](0075-costing-saved-components.md)
 - [ADR 0076 产品基础信息的双语名称和关联](0076-bilingual-product-options.md)
+- [ADR 0079 业务授权与机器接口](0079-business-api-and-permissions.md)

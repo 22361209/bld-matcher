@@ -64,6 +64,153 @@
       "rule": "/api/v1/artifacts/<string:artifact_id>"
     },
     {
+      "endpoint": "business_api.generate_contract",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/v1/contracts/generate"
+    },
+    {
+      "endpoint": "costs_api.list_costs",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/v1/costs"
+    },
+    {
+      "endpoint": "costs_api.create_cost",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/v1/costs"
+    },
+    {
+      "endpoint": "costs_api.get_cost",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/v1/costs/<string:record_id>"
+    },
+    {
+      "endpoint": "costs_api.update_cost",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/v1/costs/<string:record_id>"
+    },
+    {
+      "endpoint": "costs_api.cost_categories",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/v1/costs/categories"
+    },
+    {
+      "endpoint": "pricing_api.material_prices",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/v1/costs/material-prices"
+    },
+    {
+      "endpoint": "pricing_api.confirm_grade",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/v1/costs/material-prices/confirm"
+    },
+    {
+      "endpoint": "pricing_api.preview_grade",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/v1/costs/material-prices/preview"
+    },
+    {
+      "endpoint": "costs_api.list_parts",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/v1/costs/parts"
+    },
+    {
+      "endpoint": "purchasing_api.save_part",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/v1/costs/parts"
+    },
+    {
+      "endpoint": "costs_api.part_by_id",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/v1/costs/parts/<int:part_id>"
+    },
+    {
+      "endpoint": "purchasing_api.save_category",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/v1/costs/parts/categories"
+    },
+    {
+      "endpoint": "costs_api.supplier_choices",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/v1/costs/parts/supplier-choices"
+    },
+    {
+      "endpoint": "costs_api.preview_cost",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/v1/costs/preview"
+    },
+    {
+      "endpoint": "pricing_api.references",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/v1/costs/references"
+    },
+    {
+      "endpoint": "costs_api.confirm_refresh",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/v1/costs/refresh/confirm"
+    },
+    {
+      "endpoint": "costs_api.preview_refresh",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/v1/costs/refresh/preview"
+    },
+    {
+      "endpoint": "costs_api.list_suppliers",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/v1/costs/suppliers"
+    },
+    {
+      "endpoint": "purchasing_api.save_supplier",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/v1/costs/suppliers"
+    },
+    {
+      "endpoint": "pricing_api.weights",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/v1/costs/weights"
+    },
+    {
       "endpoint": "customer_v1_api.list_customers_v1",
       "methods": [
         "GET"
@@ -99,11 +246,32 @@
       "rule": "/api/v1/inquiries/export"
     },
     {
+      "endpoint": "inquiry_v1_api.inquiry_workbook",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/v1/inquiries/workbook"
+    },
+    {
       "endpoint": "api_v1.openapi_document",
       "methods": [
         "GET"
       ],
       "rule": "/api/v1/openapi.json"
+    },
+    {
+      "endpoint": "business_api.read_options",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/v1/product-options"
+    },
+    {
+      "endpoint": "business_api.save_options",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/v1/product-options"
     },
     {
       "endpoint": "product_v1_api.rename_product_bld_no_v1",
@@ -113,11 +281,39 @@
       "rule": "/api/v1/products/<bld:bld_no>/rename"
     },
     {
+      "endpoint": "business_api.read_codes",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/v1/products/<int:product_id>/codes"
+    },
+    {
+      "endpoint": "business_api.read_packaging",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/v1/products/<int:product_id>/packaging"
+    },
+    {
+      "endpoint": "business_api.write_packaging",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/v1/products/<int:product_id>/packaging"
+    },
+    {
       "endpoint": "product_v1_api.update_product_price_v1",
       "methods": [
         "POST"
       ],
       "rule": "/api/v1/products/<int:product_id>/price"
+    },
+    {
+      "endpoint": "business_api.append_code",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/v1/products/codes"
     },
     {
       "endpoint": "product_v1_api.search_products_v1",
@@ -160,6 +356,41 @@
         "GET"
       ],
       "rule": "/api/v1/quotes/latest"
+    },
+    {
+      "endpoint": "purchasing_api.list_tube_costs",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/v1/tube-costs"
+    },
+    {
+      "endpoint": "purchasing_api.get_tube_cost",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/api/v1/tube-costs/<int:item_id>"
+    },
+    {
+      "endpoint": "purchasing_api.update_tube_cost",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/v1/tube-costs/<int:item_id>"
+    },
+    {
+      "endpoint": "pricing_api.confirm_tubes",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/v1/tube-costs/confirm"
+    },
+    {
+      "endpoint": "pricing_api.preview_tubes",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/api/v1/tube-costs/preview"
     },
     {
       "endpoint": "business_data_sync",
@@ -328,6 +559,13 @@
         "GET"
       ],
       "rule": "/costs/parts/lookup"
+    },
+    {
+      "endpoint": "costing_parts.supplier_choices",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/costs/parts/supplier-choices"
     },
     {
       "endpoint": "costing_parts.suppliers",

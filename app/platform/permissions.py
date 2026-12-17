@@ -35,10 +35,11 @@ PERMISSION_DEFINITIONS: tuple[PermissionDefinition, ...] = (
     PermissionDefinition("view_product_drawings", "查看产品图纸", "查看、预览和下载产品 PDF 图纸。", "产品目录"),
     PermissionDefinition("import_catalog", "规范产品品牌", "检查品牌规范并确认批量规范产品品牌。", "产品目录"),
     PermissionDefinition("export_catalog", "导出产品目录", "按当前筛选条件导出完整产品目录。", "产品目录"),
-    PermissionDefinition("edit_products", "维护产品资料", "新增、编辑、停用产品及维护图片和图纸。", "产品目录"),
+    PermissionDefinition("edit_products", "维护产品资料", "新增、编辑、停用产品及维护包装、图片和图纸。", "产品目录"),
     PermissionDefinition("rename_products", "迁移 BLD NO.", "迁移产品 BLD NO. 及其关联业务记录。", "产品目录"),
-    PermissionDefinition("manage_product_options", "维护基础选项", "维护品牌、产品名称和产品状态候选值。", "产品目录"),
-    PermissionDefinition("manage_aliases", "添加目录号码", "从询价结果把未命中号码追加到产品目录 OE 号或品牌号。", "产品目录"),
+    PermissionDefinition("manage_product_options", "维护基础选项", "新增、翻译、合并、排序和停启用品牌、品名与状态。", "产品目录"),
+    PermissionDefinition("manage_aliases", "添加目录号码", "需处理询价和查看目录，可将未命中号码追加为 OE 号或品牌号。", "产品目录",
+                         requires=("generate_match", "view_products")),
     PermissionDefinition("generate_match", "处理询价", "运行号码或 Excel 匹配并下载匹配结果。", "询价、客户与报价"),
     PermissionDefinition(
         "view_customers",
@@ -114,13 +115,19 @@ PERMISSION_DEFINITIONS: tuple[PermissionDefinition, ...] = (
         requires=("view_costs",),
     ),
     PermissionDefinition(
-        "view_cost_details", "查看成本明细", "需有完整成本列表权限，可查看成本明细和修改记录。", "成本核算",
+        "view_cost_details", "查看成本明细", "需有完整成本列表权限，可查看成本明细、修改记录、零件采购报价和管件成本。", "成本核算",
         requires=("view_costs", "view_cost_list_full"),
     ),
     PermissionDefinition(
-        "manage_costs", "修改成本核算", "需有查看成本明细权限，可新建、修改、复制成本单及导入成本资料。", "成本核算",
+        "manage_costs", "修改成本核算", "需有查看成本明细权限，可新建、修改、复制、更新成本单和维护冲压材料单价。成本类别管理和整账接入限管理员。", "成本核算",
         requires=("view_costs", "view_cost_list_full", "view_cost_details"),
     ),
+    PermissionDefinition("manage_cost_parts", "维护零件与采购价", "需有查看成本明细权限。维护零件、零件类别和采购报价，选择已登记的供应商。", "成本核算",
+                         requires=("view_costs", "view_cost_list_full", "view_cost_details")),
+    PermissionDefinition("manage_cost_suppliers", "维护成本供应商", "需有查看成本明细权限。查看联系方式，新增、修改和删除成本供应商。", "成本核算",
+                         requires=("view_costs", "view_cost_list_full", "view_cost_details")),
+    PermissionDefinition("manage_tube_costs", "维护管件成本", "需有查看成本明细权限。修改单件成本和批量调整管材单价。", "成本核算",
+                         requires=("view_costs", "view_cost_list_full", "view_cost_details")),
     PermissionDefinition(
         "sync_product_data",
         "业务数据同步",
@@ -145,7 +152,7 @@ LEGACY_ROLE_LABELS = {
 
 LEGACY_ROLE_DESCRIPTIONS = {
     ADMIN_ROLE_KEY: "系统固定角色，始终拥有全部权限。",
-    "editor": "维护产品和号码映射，并处理询价与生产料单。",
+    "editor": "维护产品和目录号码，并处理询价与生产料单。",
     "user": "处理询价并生成生产料单。",
     "viewer": "仅查看无需额外授权的业务资料。",
 }

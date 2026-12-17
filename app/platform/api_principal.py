@@ -13,12 +13,28 @@ API_SCOPE_LABELS = {
     "artifacts:read": "下载本密钥生成的结果文件",
     "quotes:read": "读取报价及查询客户名称",
     "quotes:write": "新增或修订报价、新增客户",
-    "contracts:generate": "生成合同（预留）",
+    "contracts:generate": "生成手工合同（同时需 contracts:issue）",
 }
+LEGACY_COMPATIBILITY_SCOPES = frozenset(API_SCOPE_LABELS)
+API_SCOPE_LABELS.update({
+    "packaging:read": "查看产品重量和包装",
+    "packaging:write": "修改产品重量和包装（需 packaging:read）",
+    "codes:append": "追加目录 OE 号或品牌号（需 products:read）",
+    "options:read": "读取双语基础选项及引用情况",
+    "options:write": "批量维护双语选项和合并关系（需 options:read）",
+    "materials:prices": "预览和确认冲压材料单价（需 costs:read）",
+    "costs:read": "查看完整成本单和明细",
+    "costs:write": "试算、修改、按来源更新成本（需 costs:read）",
+    "parts:read": "查看零件、供应商抬头和采购报价",
+    "parts:write": "维护零件、零件类别及采购报价（需 parts:read）",
+    "suppliers:read": "查看成本供应商和联系方式",
+    "suppliers:write": "新增和修改成本供应商（需 suppliers:read）",
+    "tubes:read": "查看管件成本",
+    "tubes:write": "修改管件成本及批量调价（需 tubes:read）",
+    "contracts:issue": "确认开放手工合同生成（同时需 contracts:generate）",
+})
 ALL_API_SCOPES = frozenset(API_SCOPE_LABELS)
 DEFAULT_API_SCOPES = frozenset({"api:read"})
-# Keys created before scopes existed retain their historical capabilities.
-LEGACY_COMPATIBILITY_SCOPES = ALL_API_SCOPES
 
 
 @dataclass(frozen=True, slots=True)

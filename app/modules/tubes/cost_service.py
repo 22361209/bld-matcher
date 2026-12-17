@@ -96,30 +96,44 @@ class TubeCostService:
         with self._work() as work:
             return _editable(work.connection, item_id)
 
-    def save(self, item_id: int, form: Mapping, *, actor: str) -> dict:
+    def save(self, item_id: int, form: Mapping, *, actor: str, transaction=None) -> dict:
+        if transaction is not None:
+            return self._save(transaction, item_id, form, actor)
         with self._work() as work:
             work.connection.execute("BEGIN IMMEDIATE")
-            row = _editable(work.connection, item_id)
-            if form.get("revision") != row["revision"]:
-                raise EditConflict("管件资料或成本已变化，请重新打开核对。")
-            revised = _pricing(row, form)
-            _persist(work.connection, revised, actor, "修改管件成本")
-            saved = _editable(work.connection, item_id)
+            saved = self._save(work.connection, item_id, form, actor)
             work.commit()
             return saved
+
+    @staticmethod
+    def _save(connection, item_id, form, actor):
+        row = _editable(connection, item_id)
+        if form.get("revision") != row["revision"]:
+            raise EditConflict("管件资料或成本已变化，请重新打开核对。")
+        revised = _pricing(row, form)
+        _persist(connection, revised, actor, "修改管件成本")
+        saved = _editable(connection, item_id)
+        return saved
 
     def preview(self, query: str, price: str) -> dict:
         with self._work() as work:
             work.connection.execute("BEGIN")
             return _batch(work.connection, query, price)
 
-    def apply(self, query: str, price: str, digest: str, *, actor: str) -> int:
+    def apply(self, query: str, price: str, digest: str, *, actor: str, transaction=None) -> int:
+        if transaction is not None:
+            return self._apply(transaction, query, price, digest, actor)
         with self._work() as work:
             work.connection.execute("BEGIN IMMEDIATE")
-            plan = _batch(work.connection, query, price)
-            if not plan["rows"] or digest != plan["digest"]:
-                raise EditConflict("管件、单价或调价范围已变化，请重新预览。")
-            for row in plan["rows"]:
-                _persist(work.connection, row, actor, "批量调整管材单价")
+            count = self._apply(work.connection, query, price, digest, actor)
             work.commit()
-            return len(plan["rows"])
+            return count
+
+    @staticmethod
+    def _apply(connection, query, price, digest, actor):
+        plan = _batch(connection, query, price)
+        if not plan["rows"] or digest != plan["digest"]:
+            raise EditConflict("管件、单价或调价范围已变化，请重新预览。")
+        for row in plan["rows"]:
+            _persist(connection, row, actor, "批量调整管材单价")
+        return len(plan["rows"])

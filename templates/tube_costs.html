@@ -20,7 +20,7 @@
       <a class="linear-button subtle" href="{{ url_for('costing.index') }}">成本核算</a>
     </div>
   </div>
-  {% if can("manage_costs") %}
+  {% if can("manage_tube_costs") %}
   <details class="tube-cost-batch">
     <summary>批量调整管材单价</summary>
     {% include "_tube_cost_batch_form.html" %}
@@ -36,7 +36,7 @@
         <tbody>
         {% for row in rows %}
           <tr>
-            <td data-col="code">{% if can('manage_costs') %}<a href="{{ url_for('tube_costs.edit', item_id=row.id, q=query, page=pagination.page) }}" aria-label="编辑 {{ row.code }} 单件成本">{{ row.code }}</a>{% else %}{{ row.code }}{% endif %}</td>
+            <td data-col="code">{% if can('manage_tube_costs') %}<a href="{{ url_for('tube_costs.edit', item_id=row.id, q=query, page=pagination.page) }}" aria-label="编辑 {{ row.code }} 单件成本">{{ row.code }}</a>{% else %}{{ row.code }}{% endif %}</td>
             <td data-col="name">{{ row.name }}</td><td data-col="spec">{{ row.spec }}</td>
             <td data-col="method">{{ row.material_attribute if row.version else '未设置' }}</td>
             <td data-col="unit"><strong>{{ row.unit_price or ('待核对' if row.version else '—') }}</strong></td>
@@ -51,7 +51,7 @@
       </table>
     </div>
     {% set data_grid_label = "管件成本" %}{% set data_grid_total = total %}
-    {% set data_grid_footer_context = "点击编号维护单件成本，借用编号沿用来源管件的价格。" if can("manage_costs") else "借用编号沿用来源管件的价格。" %}
+    {% set data_grid_footer_context = "点击编号维护单件成本，借用编号沿用来源管件的价格。" if can("manage_tube_costs") else "借用编号沿用来源管件的价格。" %}
     {% include "_data_grid_footer.html" %}
   </div>
 </section>

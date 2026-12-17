@@ -136,7 +136,8 @@ def _check_version(data: dict, record: dict | None, label: str) -> dict:
 
 
 class PartsService:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, *, transaction=None):
+        self.transaction = transaction
         self.path = path
 
     def listing(self, q: str, sort: str, page: str, filters: dict[str, tuple[str, ...]], *, options: bool) -> dict:
@@ -185,7 +186,7 @@ class PartsService:
 
     def save_category(self, data: object, *, actor: str) -> str:
         fields = _directory_input(data, actor, "零件类别")
-        with part_store(self.path, write=True) as repository:
+        with part_store(self.path, write=True, transaction=self.transaction) as repository:
             categories = repository.categories()
             current = None
             if "id" in fields:
@@ -198,7 +199,7 @@ class PartsService:
 
     def delete_category(self, data: object, *, actor: str) -> str:
         fields = _directory_input(data, actor, "零件类别", deleting=True)
-        with part_store(self.path, write=True) as repository:
+        with part_store(self.path, write=True, transaction=self.transaction) as repository:
             row = next((r for r in repository.categories(counts=True) if r["id"] == fields["id"]), None)
             current = _check_version(fields, row, "零件类别")
             if current["part_count"]:
@@ -212,7 +213,7 @@ class PartsService:
 
     def save_supplier(self, data: object, *, actor: str) -> dict:
         fields = _directory_input(data, actor, "供应商")
-        with part_store(self.path, write=True) as repository:
+        with part_store(self.path, write=True, transaction=self.transaction) as repository:
             current = None
             if "id" in fields:
                 current = _check_version(fields, repository.supplier(fields["id"]), "供应商")
@@ -229,7 +230,7 @@ class PartsService:
 
     def delete_supplier(self, data: object, *, actor: str) -> dict:
         fields = _directory_input(data, actor, "供应商", deleting=True)
-        with part_store(self.path, write=True) as repository:
+        with part_store(self.path, write=True, transaction=self.transaction) as repository:
             current = _check_version(fields, repository.supplier(fields["id"]), "供应商")
             if current["part_count"] or current["price_count"]:
                 raise CostingConflict(f"该供应商已关联 {current['part_count']} 个零件、"
@@ -241,7 +242,7 @@ class PartsService:
         if not isinstance(data, dict) or not actor:
             raise CostingValidationError("请提交有效的零件资料。")
         part_id = data.get("id")
-        with part_store(self.path, write=True) as repository:
+        with part_store(self.path, write=True, transaction=self.transaction) as repository:
             prior: dict = {}
             if part_id is not None:
                 if type(part_id) is not int or type(data.get("version")) is not int:

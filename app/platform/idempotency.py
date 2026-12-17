@@ -35,6 +35,7 @@ class IdempotencyClaim:
     body: str = ""
     content_type: str = "application/json"
     headers: tuple[tuple[str, str], ...] = ()
+    row_id: int | None = None
 
 
 LegacyReplayCheck = Callable[[IdempotencyClaim], bool]
@@ -110,7 +111,7 @@ def _claim(
             return replay
         return IdempotencyClaim("in_progress")
     timestamp = _timestamp(now)
-    conn.execute(
+    inserted = conn.execute(
         """
         INSERT INTO api_idempotency_keys
           (principal_id, method, endpoint, idempotency_key, request_hash, state,
@@ -130,24 +131,13 @@ def _claim(
     )
     if not atomic:
         conn.commit()
-    return IdempotencyClaim("claimed")
+    return IdempotencyClaim("claimed", row_id=inserted.lastrowid)
 
 
-def _release(
-    conn: sqlite3.Connection,
-    *,
-    principal_id: str,
-    endpoint: str,
-    method: str,
-    key: str,
-) -> None:
-    conn.execute(
-        """
-        DELETE FROM api_idempotency_keys
-        WHERE principal_id = ? AND method = ? AND endpoint = ? AND idempotency_key = ? AND state = 'pending'
-        """,
-        (principal_id, method, endpoint, key),
-    )
+def _release_claim(conn: sqlite3.Connection, row_id: int) -> None:
+    # A slow export may outlive its lease. Never release its successor's claim.
+    conn.rollback()
+    conn.execute("DELETE FROM api_idempotency_keys WHERE id = ? AND state = 'pending'", (row_id,))
     conn.commit()
 
 
@@ -159,6 +149,7 @@ def _complete(
     method: str,
     key: str,
     response: Response,
+    claim_id: int,
 ) -> None:
     if not conn.in_transaction:
         conn.execute("BEGIN IMMEDIATE")
@@ -168,6 +159,7 @@ def _complete(
         SET state = 'completed', response_status = ?, response_body = ?, response_content_type = ?,
             response_headers = ?, updated_at = ?, expires_at = ?
         WHERE principal_id = ? AND method = ? AND endpoint = ? AND idempotency_key = ? AND state = 'pending'
+          AND id = ?
         """,
         (
             response.status_code,
@@ -187,6 +179,7 @@ def _complete(
             method,
             endpoint,
             key,
+            claim_id,
         ),
     )
     if result.rowcount != 1:
@@ -221,25 +214,29 @@ def _completion_persisted(
 
 @overload
 def idempotency_required(fn: Callable, *, atomic: bool = False,
-                         with_files: bool = False,
+                         with_files: bool = False, defer_write: bool = False,
                          legacy_replay: LegacyReplayCheck | None = None) -> Callable[..., Response]: ...
 
 
 @overload
 def idempotency_required(*, atomic: bool,
-                         with_files: bool = False,
+                         with_files: bool = False, defer_write: bool = False,
                          legacy_replay: LegacyReplayCheck | None = None) -> Callable[[Callable], Callable[..., Response]]: ...
 
 
 def idempotency_required(
-    fn: Callable | None = None, *, atomic: bool = False, with_files: bool = False,
+    fn: Callable | None = None, *, atomic: bool = False, with_files: bool = False, defer_write: bool = False,
     legacy_replay: LegacyReplayCheck | None = None,
 ) -> Callable[..., Response] | Callable[[Callable], Callable[..., Response]]:
     """Atomic handlers must join the supplied transaction and leave commit to this guard."""
+    if defer_write and not with_files:
+        raise ValueError("Deferred writes require file compensation.")
     if with_files and not atomic:
         raise ValueError("File compensation requires an atomic API write.")
     if fn is None:
-        return lambda handler: idempotency_required(handler, atomic=atomic, with_files=with_files, legacy_replay=legacy_replay)
+        return lambda handler: idempotency_required(
+            handler, atomic=atomic, with_files=with_files, defer_write=defer_write, legacy_replay=legacy_replay,
+        )
 
     @wraps(fn)
     def wrapper(*args, **kwargs):
@@ -265,9 +262,15 @@ def idempotency_required(
             legacy = (_request_hash(), legacy_replay) if legacy_replay else None
             claim = _claim(conn, **identity, request_hash=fingerprint, atomic=atomic, legacy=legacy)
             if atomic and claim.state == "claimed":
-                # Keep file compensation inside the writer lock even if serialization,
-                # audit, response storage or the final database commit itself fails.
+                assert claim.row_id is not None
+                # Compensate on serialization, audit, response storage and commit failures.
                 with ExitStack() as on_rollback:
+                    if defer_write:
+                        # Reserve the key, then let Excel processing run without a SQLite writer lock.
+                        # The first write starts the critical section shared with completion.
+                        on_rollback.callback(_release_claim, conn, claim.row_id)
+                        conn.commit()
+                        conn.execute("BEGIN DEFERRED")
                     on_commit = ExitStack()
                     if with_files:
                         kwargs.update(on_rollback=on_rollback, on_commit=on_commit)
@@ -277,7 +280,7 @@ def idempotency_required(
                         conn.rollback()
                         return response
                     try:
-                        _complete(conn, **identity, response=response)
+                        _complete(conn, **identity, response=response, claim_id=claim.row_id)
                     except Exception:
                         if not with_files or not _completion_persisted(**identity, request_hash=fingerprint, response=response):
                             raise
@@ -309,17 +312,18 @@ def idempotency_required(
                 response.headers[name] = value
             return response
 
+        assert claim.row_id is not None
         try:
             response = make_response(fn(*args, **kwargs))
         except Exception:
             with connect(DB_PATH) as conn:
-                _release(conn, **identity)
+                _release_claim(conn, claim.row_id)
             raise
         with connect(DB_PATH) as conn:
             if response.status_code >= 500:
-                _release(conn, **identity)
+                _release_claim(conn, claim.row_id)
             else:
-                _complete(conn, **identity, response=response)
+                _complete(conn, **identity, response=response, claim_id=claim.row_id)
         return response
 
     setattr(wrapper, "__idempotency_required__", True)

@@ -165,6 +165,19 @@ class ProductWriteRepositoryMixin(ProductRepositoryContext):
         self._log_event(self.connection, "删除产品", "product", product.bld_no, detail, actor=actor)
         return product
 
+    def update_packaging(self, product: ProductRecord, values: dict[str, str], *, actor: str) -> None:
+        from .packaging import PACKAGING_FIELDS, PACKAGING_LABELS
+
+        changed = [key for key in PACKAGING_FIELDS if values[key] != getattr(product, key)]
+        if not changed:
+            return
+        self.connection.execute(
+            "UPDATE products SET " + ", ".join(f"{key}=?" for key in changed) + ", updated_at=? WHERE id=?",
+            (*[values[key] for key in changed], revision_time(product.updated_at), product.id),
+        )
+        self._log_event(self.connection, "修改包装资料", "product", product.bld_no,
+                        "、".join(PACKAGING_LABELS[key] for key in changed), actor=actor)
+
     def append_catalog_code(self, product: ProductRecord, code: str, kind: str, *, actor: str) -> bool:
         field, existing, label = (
             ("oe_no_1", product.oe_no_1, "OE 号") if kind == "oe"

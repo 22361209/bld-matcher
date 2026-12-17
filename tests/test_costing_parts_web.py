@@ -296,6 +296,34 @@ class CostingPartsWebTest(WebAppTestBase):
         saved = self.client.get(f"{PARTS}/{part['id']}", headers=JSON).get_json()["part"]
         self.assertEqual((saved["finish"], saved["prices"]), ("磷化", part["prices"]))
 
+    def test_independent_catalogue_and_supplier_grants(self):
+        from app.modules.admin.factory import get_admin_service
+
+        with self.client.session_transaction() as session:
+            admin_id = session["user_id"]
+        for grant in ["manage_cost_parts", "manage_cost_suppliers", "manage_costs"]:
+            allowed = dict.fromkeys(["view_costs", "view_cost_list_full", "view_cost_details", grant], "allow")
+            get_admin_service().save_user(
+                {"username": grant, "display_name": grant, "password": "test-079-password",
+                 "role": "viewer", "active": "1", "permission_overrides": allowed},
+                actor="007", actor_user_id=admin_id,
+            )
+            client = self.web.app.test_client()
+            client.post("/login", data={"username": grant, "password": "test-079-password"})
+            page = client.get(PARTS).get_data(as_text=True)
+            parts = grant == "manage_cost_parts"
+            suppliers = grant == "manage_cost_suppliers"
+            self.assertEqual("data-supplier-dialog" in page, suppliers)
+            self.assertEqual("data-part-save" in page, parts)
+            self.assertEqual(client.get(SUPPLIERS, headers=JSON).status_code, 200 if suppliers else 403)
+            choices = client.get(PARTS + "/supplier-choices", headers=JSON)
+            self.assertEqual(choices.status_code, 200 if parts else 403)
+            if parts:
+                self.assertEqual(set(choices.get_json()["suppliers"][0]), {"id", "name"})
+            self.assertEqual(client.post(PARTS, json=self.part, headers=JSON).status_code, 201 if parts else 403)
+            self.assertEqual(client.post(SUPPLIERS, json={"name": "单独授权零件厂"}, headers=JSON).status_code,
+                             201 if suppliers else 403)
+
     def test_part_prices_require_details_and_writes_require_management(self):
         from app.modules.admin.factory import get_admin_service
 

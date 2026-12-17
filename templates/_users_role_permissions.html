@@ -117,6 +117,8 @@
                           <td class="permission-status-note">
                             {% if not permission.assignable %}
                               仅系统管理员拥有，不可加入自定义角色。
+                            {% elif permission.requires and permission.key != "edit_catalog_prices" %}
+                              需同时具备{% for group, items in permission_groups %}{% for item in items if item.key in permission.requires %}「{{ item.label }}」{% endfor %}{% endfor %}
                             {% elif permission.active %}
                               当前功能入口可用
                             {% else %}

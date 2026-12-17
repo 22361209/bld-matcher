@@ -17,7 +17,8 @@ class NasBackupWrapperTest(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
+        # macOS exposes the temporary root through /var -> /private/var.
+        self.root = Path(temporary.name).resolve()
         self.checkout = self.root / "checkout"
         self.checkout.mkdir()
         for name in ("data", "uploads", "outputs"):

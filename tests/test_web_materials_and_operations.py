@@ -630,6 +630,7 @@ class TestWebMaterialsAndOperations(WebAppTestBase):
                 "066_costing_detail_cost",
                 "067_bilingual_product_options",
                 "068_product_packaging",
+                "069_split_cost_permissions",
             ],
         )
 

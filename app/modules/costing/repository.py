@@ -245,12 +245,19 @@ class SQLiteCostingRepository:
 
 
 class SQLiteCostingUnitOfWork:
-    def __init__(self, path: Path, *, write: bool = False) -> None:
+    def __init__(self, path: Path, *, write: bool = False, transaction: object | None = None) -> None:
+        self.transaction = transaction
         self.path = Path(path)
         self.write = write
         self.connection: sqlite3.Connection | None = None
 
     def __enter__(self):
+        if self.transaction is not None:
+            if not isinstance(self.transaction, sqlite3.Connection) or not self.transaction.in_transaction:
+                raise RuntimeError("Expected active costing transaction")
+            self.connection = self.transaction
+            self.repository = SQLiteCostingRepository(self.connection)
+            return self
         # mode=rw prevents service reads or startup from silently creating a database.
         self.connection = sqlite3.connect(self.path.resolve().as_uri() + "?mode=rw", uri=True, timeout=10)
         self.connection.execute("PRAGMA foreign_keys=ON")
@@ -260,10 +267,13 @@ class SQLiteCostingUnitOfWork:
 
     def commit(self) -> None:
         assert self.connection is not None
-        self.connection.commit()
+        if self.transaction is None:
+            self.connection.commit()
 
     def __exit__(self, exc_type, exc, traceback) -> None:
         assert self.connection is not None
+        if self.transaction is not None:
+            return
         try:
             self.connection.rollback()
         finally:

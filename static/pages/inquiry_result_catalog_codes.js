@@ -96,12 +96,26 @@ export const setupInquiryCatalogCodes = (root) => {
       const response = await fetch(url, {
         headers: { Accept: "application/json", "X-Requested-With": "fetch" },
       });
-      const products = response.ok ? await response.json() : [];
       if (!requestGate.isCurrent(sequence)) return;
-      renderResults(Array.isArray(products) ? products : []);
+      if (!response.ok) {
+        hideResults();
+        showError(response.status === 403 ? "当前账号缺少查看产品目录权限，请刷新页面核对权限。" :
+          response.status === 401 ? "登录已失效，请重新登录。" : "产品查询失败，请重试。");
+        return;
+      }
+      const products = await response.json();
+      if (!requestGate.isCurrent(sequence)) return;
+      if (!Array.isArray(products) || products.some(product => !product.revision)) {
+        hideResults();
+        showError("添加目录号码权限或页面版本已变化，请刷新后重试。");
+        return;
+      }
+      showError("");
+      renderResults(products);
     } catch (_error) {
       if (!requestGate.isCurrent(sequence)) return;
       hideResults();
+      showError("产品查询失败，请检查网络后重试。");
     }
   };
 

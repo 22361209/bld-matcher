@@ -30,6 +30,16 @@ def api_index():
                 "inquiries",
                 "artifacts",
                 "quotes",
+                "customers",
+                "product-packaging",
+                "product-options",
+                "catalog-codes",
+                "costs",
+                "parts",
+                "suppliers",
+                "tube-costs",
+                "contracts",
+                "inquiry-files",
             ],
         }
     )
@@ -66,7 +76,15 @@ register_openapi_operation(
 def register(app) -> None:
     from .artifacts import register as register_artifacts
     from .docs import register as register_docs
+    from .business import business_api
+    from .costs import business_api as costs_api
+    from .pricing import pricing_api
+    from .purchasing import business_api as purchasing_api
 
     app.register_blueprint(api_v1)
     register_artifacts(app)
     register_docs(app)
+    app.register_blueprint(business_api)
+    app.register_blueprint(costs_api)
+    app.register_blueprint(purchasing_api)
+    app.register_blueprint(pricing_api)

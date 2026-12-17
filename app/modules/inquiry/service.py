@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Mapping
@@ -134,6 +135,8 @@ class InquiryService:
         export: bool,
         actor: str,
         artifact_owner: str | None = None,
+        transaction=None,
+        on_rollback: ExitStack | None = None,
     ) -> InquiryExecution:
         catalog = self._catalog()
         options = parse_price_options(payload)
@@ -161,12 +164,16 @@ class InquiryService:
         source_path = (
             self.engine.internal_upload_path("numbers.xlsx", prefix="numbers") if export else None
         )
+        if source_path is not None and on_rollback is not None:
+            on_rollback.callback(source_path.unlink, missing_ok=True)
         with staged_workbook(output_path) as staging:
             summary, source_path = self.engine.analyze_numbers(
                 numbers, catalog, options, persistent_source_path=source_path, output_path=staging,
             )
             if staging and output_path:
                 output_path = publish_workbook(staging, output_path)
+                if on_rollback is not None:
+                    on_rollback.callback(output_path.unlink, missing_ok=True)
         artifact = None
         if output_path is not None:
             detail = (
@@ -178,10 +185,10 @@ class InquiryService:
                 "internal_api",
                 output_path.name,
                 detail,
-                actor=actor,
+                actor=actor, transaction=transaction,
             )
             if artifact_owner:
-                artifact = self.artifact_store.register(output_path, owner_id=artifact_owner)
+                artifact = self.artifact_store.register(output_path, owner_id=artifact_owner, transaction=transaction)
         return InquiryExecution(
             mode="new-workbook",
             summary=summary,
@@ -202,6 +209,8 @@ class InquiryService:
         export: bool,
         actor: str,
         artifact_owner: str | None = None,
+        transaction=None,
+        on_rollback: ExitStack | None = None,
     ) -> InquiryExecution:
         catalog = self._catalog()
         options = parse_price_options(payload)
@@ -222,6 +231,8 @@ class InquiryService:
             )
         cleanup = self.engine.sanitize(source_path)
         processing_source = cleanup.path
+        if cleanup.cleaned and on_rollback is not None and processing_source != source_path:
+            on_rollback.callback(processing_source.unlink, missing_ok=True)
         try:
             with staged_workbook(output_path) as staging:
                 summary = self.engine.analyze_workbook(
@@ -234,6 +245,8 @@ class InquiryService:
                 )
                 if staging and output_path:
                     output_path = publish_workbook(staging, output_path)
+                    if on_rollback is not None:
+                        on_rollback.callback(output_path.unlink, missing_ok=True)
         except InquiryValidationError:
             raise
         except Exception as exc:
@@ -258,10 +271,10 @@ class InquiryService:
                 "internal_api",
                 output_path.name,
                 detail,
-                actor=actor,
+                actor=actor, transaction=transaction,
             )
             if artifact_owner:
-                artifact = self.artifact_store.register(output_path, owner_id=artifact_owner)
+                artifact = self.artifact_store.register(output_path, owner_id=artifact_owner, transaction=transaction)
         return InquiryExecution(
             mode="augment-source-workbook",
             summary=summary,
@@ -415,8 +428,10 @@ class InquiryService:
         detail: str,
         *,
         actor: str,
+        transaction=None,
     ) -> None:
-        with self.unit_of_work_factory() as unit_of_work:
+        unit = self.unit_of_work_factory()
+        with (unit if transaction is None else nullcontext(unit.join(transaction))) as unit_of_work:
             unit_of_work.repository.audit(
                 action,
                 target_type,
@@ -424,4 +439,5 @@ class InquiryService:
                 detail,
                 actor=actor,
             )
-            unit_of_work.commit()
+            if transaction is None:
+                unit_of_work.commit()

@@ -123,6 +123,10 @@ class ProductService:
         with self.unit_of_work_factory() as unit_of_work:
             return unit_of_work.repository.filter_options(normalized)
 
+    def find_in_transaction(self, code: str, transaction: object) -> ProductRecord | None:
+        product = self.unit_of_work_factory().join(transaction).get_by_bld(code)
+        return product if product and product.active else None
+
     def find_by_bld(self, bld_no: str, *, active_only: bool = True) -> ProductRecord | None:
         self.bootstrap_port()
         with self.unit_of_work_factory() as unit_of_work:
@@ -142,7 +146,26 @@ class ProductService:
         with self.unit_of_work_factory() as unit_of_work:
             return unit_of_work.repository.stats()
 
-    def append_catalog_code(self, bld_no: str, code: str, kind: str, revision: str, *, actor: str) -> bool:
+    def packaging(self, product_id: int, *, transaction=None, revision="", changes=None, actor="") -> dict:
+        from .packaging import PACKAGING_FIELDS, packaging_values
+
+        if changes is None:
+            product = self.get(product_id)
+        else:
+            if not changes or transaction is None:
+                raise ValueError("请提供要修改的包装字段。")
+            repo = self.unit_of_work_factory().join(transaction)
+            previous = repo.get(product_id)
+            if not previous or record_revision(previous.web_payload()) != revision:
+                raise EditConflict("产品版本已变化，请重新读取。")
+            repo.update_packaging(previous, packaging_values(changes, previous.web_payload()), actor=actor)
+            product = repo.get(product_id)
+            assert product is not None
+        return dict(bld_no=product.bld_no, revision=record_revision(product.web_payload()),
+                    fields={key: getattr(product, key) for key in PACKAGING_FIELDS})
+
+    def append_catalog_code(self, bld_no: str, code: str, kind: str, revision: str, *, actor: str,
+                            transaction: object | None = None) -> bool:
         bld_no = compact_text(bld_no)
         value = code.strip()
         # This action appends exactly one number. Reject list separators rather
@@ -151,16 +174,15 @@ class ProductService:
             raise ValueError("请选择产品，并输入一个有效的客户号码。")
         if kind not in {"oe", "brand_code"}:
             raise ValueError("请选择加入 OE 号或品牌号。")
-        with self.unit_of_work_factory() as unit_of_work:
-            repository = unit_of_work.repository
-            repository.begin_media_write()
+        with self._write_repository(transaction) as repository:
+            if transaction is None:
+                repository.begin_media_write()
             product = repository.get_by_bld(bld_no)
             if (not product or not product.active or product.bld_no != bld_no
                     or not revision or record_revision(product.web_payload()) != revision):
                 raise EditConflict("所选产品已变更、停用或页面已过期，请重新选择产品。")
             appended = repository.append_catalog_code(product, value, kind, actor=actor)
-            unit_of_work.commit()
-        if appended:
+        if appended and transaction is None:
             self.invalidate_catalog()
         return appended
 
@@ -387,12 +409,12 @@ class ProductService:
             return uow.repository.option_data(managing=managing)
 
     def save_bilingual_options(
-        self, kind: str, revision: str, rows: list[dict], deleted_ids: list[int], *, actor: str,
+        self, kind: str, revision: str, rows: list[dict], deleted_ids: list[int], *, actor: str, transaction=None,
     ) -> dict:
-        with self.unit_of_work_factory() as uow:
-            data = uow.repository.save_bilingual_options(kind, revision, rows, deleted_ids, actor=actor)
-            uow.commit()
-        self.invalidate_catalog()
+        with self._write_repository(transaction) as repo:
+            data = repo.save_bilingual_options(kind, revision, rows, deleted_ids, actor=actor)
+        if transaction is None:
+            self.invalidate_catalog()
         return data
 
     def quick_option(self, kind: str, revision: str, en: str, zh: str, *, actor: str) -> tuple[dict, int]:
@@ -571,7 +593,7 @@ class ProductService:
         return models
 
     @contextmanager
-    def _price_repository(self, transaction: object | None) -> Iterator[ProductRepository]:
+    def _write_repository(self, transaction: object | None) -> Iterator[ProductRepository]:
         if transaction is not None:
             # API writes already have a writer lock. Bootstrapping here could need another one.
             yield self.unit_of_work_factory().join(transaction)
@@ -590,7 +612,7 @@ class ProductService:
         actor: str,
         transaction: object | None = None,
     ) -> ProductRecord:
-        with self._price_repository(transaction) as repository:
+        with self._write_repository(transaction) as repository:
             product = repository.update_price(
                 product_id,
                 price_cny=price_cny,

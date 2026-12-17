@@ -170,7 +170,7 @@ function setupPartDialog(table) {
     dialog.showModal();
     try {
       const data = url ? (await requestData(url)).part : null;
-      const companies = directory ? await directory.read() : [];
+      const companies = directory ? await directory.read() : save ? (await requestData(form.dataset.choices)).suppliers : [];
       if (ticket !== revision || !dialog.open) return;
       part = data;
       populate(companies);

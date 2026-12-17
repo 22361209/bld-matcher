@@ -75,13 +75,13 @@ def _editor(item_id, *, error=None):
 
 
 @tube_costs.get("/<int:item_id>")
-@permission_required("manage_costs")
+@permission_required("manage_tube_costs")
 def edit(item_id):
     return _editor(item_id)
 
 
 @tube_costs.post("/<int:item_id>")
-@permission_required("manage_costs")
+@permission_required("manage_tube_costs")
 def save(item_id):
     try:
         saved = get_tube_cost_service().save(item_id, request.form, actor=actor_name())
@@ -92,7 +92,7 @@ def save(item_id):
 
 
 @tube_costs.post("/preview")
-@permission_required("manage_costs")
+@permission_required("manage_tube_costs")
 def preview():
     price = request.form.get("raw_price", "")
     try:
@@ -103,7 +103,7 @@ def preview():
 
 
 @tube_costs.post("/apply")
-@permission_required("manage_costs")
+@permission_required("manage_tube_costs")
 def apply():
     price = request.form.get("raw_price", "")
     try:

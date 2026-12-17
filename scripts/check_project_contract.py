@@ -30,6 +30,22 @@ APPROVED_API_SCOPES = {
     "quotes:read",
     "quotes:write",
     "contracts:generate",
+    "packaging:read",
+    "packaging:write",
+    "codes:append",
+    "options:read",
+    "options:write",
+    "materials:prices",
+    "costs:read",
+    "costs:write",
+    "parts:read",
+    "parts:write",
+    "suppliers:read",
+    "suppliers:write",
+    "tubes:read",
+    "tubes:write",
+    "contracts:issue",
+
 }
 UI_WRITE_GUARDS = {"login_required", "permission_required"}
 LEGACY_API_GUARDS = {"internal_api_required", "api_scope_required"}

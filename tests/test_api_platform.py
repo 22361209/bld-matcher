@@ -22,7 +22,7 @@ from app.platform.api_keys import (
     list_internal_api_keys,
     verify_internal_api_token,
 )
-from app.platform.api_principal import ALL_API_SCOPES
+from app.platform.api_principal import LEGACY_COMPATIBILITY_SCOPES
 from app.platform.api_schemas import StrictApiModel, api_schema
 from app.platform.idempotency import _claim, idempotency_required
 from app.platform.request_context import register_request_context
@@ -280,7 +280,7 @@ class ApiPlatformTest(unittest.TestCase):
             principal = api_auth.authenticate_api_request()
         self.assertIsNotNone(principal)
         self.assertEqual(principal.integration_name, "environment-fallback")
-        self.assertEqual(principal.scopes, ALL_API_SCOPES)
+        self.assertEqual(principal.scopes, LEGACY_COMPATIBILITY_SCOPES)
 
 
 if __name__ == "__main__":

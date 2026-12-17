@@ -1,7 +1,8 @@
 {% extends "base.html" %}
 {% from "_table_filter_macros.html" import choice_heading %}
 {% set active_page = 'costs' %}
-{% set editable = can('manage_costs') %}
+{% set editable = can('manage_cost_parts') %}
+{% set suppliers_editable = can('manage_cost_suppliers') %}
 {% set columns = [
   ('code', '零件编码'), ('category', '零件类别'), ('name', '零件名称'), ('spec', '规格型号'),
   ('material', '材质/等级'), ('finish', '表面处理'), ('weight_g', '单重 (g)'),
@@ -14,7 +15,7 @@
   <div class="combobox sheet-fields costing-part-supplier">
     <label>{{ label }}
       <input name="{{ key }}" maxlength="200" autocomplete="off" role="combobox" aria-autocomplete="list"
-             aria-controls="part-{{ key }}-choices" aria-expanded="false" placeholder="输入单位抬头或联系人" required>
+             aria-controls="part-{{ key }}-choices" aria-expanded="false" placeholder="{{ '输入单位抬头或联系人' if suppliers_editable else '输入单位抬头' }}" required>
     </label>
     <div class="combobox-dropdown" id="part-{{ key }}-choices" role="listbox" aria-label="{{ label }}候选" hidden></div>
   </div>
@@ -44,8 +45,10 @@
       <button class="linear-button subtle" type="button" data-reset-list-for="costing-parts" title="清除列头筛选并恢复默认排序、列序和列宽">重置列表</button>
       <a class="linear-button subtle" href="{{ url_for('costing_parts.index') }}">清除筛选</a>
       <a class="linear-button subtle" href="{{ url_for('costing.index') }}">返回成本列表</a>
-      {% if editable %}
+      {% if suppliers_editable %}
         <button class="linear-button subtle" type="button" data-supplier-manage aria-haspopup="dialog">供应商管理</button>
+      {% endif %}
+      {% if editable %}
         <button class="linear-button subtle" type="button" data-category-manage aria-haspopup="dialog">类别管理</button>
         <button class="linear-button subtle" type="button" data-part-new>新增零件</button>
       {% endif %}
@@ -109,7 +112,7 @@
     <button type="button" class="dialog-close" data-part-close aria-label="关闭零件资料">×</button>
   </div>
   <p class="muted-text" data-part-loading role="status" hidden>正在读取零件资料…</p>
-  <form method="post" action="{{ url_for('costing_parts.save') }}" autocomplete="off" hidden>
+  <form method="post" action="{{ url_for('costing_parts.save') }}" data-choices="{{ url_for('costing_parts.supplier_choices') }}" autocomplete="off" hidden>
     {% if editable %}{{ csrf_field() }}{% endif %}
     <fieldset class="sheet-fields costing-parts-fields" aria-label="零件信息"{% if not editable %} disabled{% endif %}>
       {% for key, label in columns[:6] %}
@@ -143,7 +146,7 @@
       <fieldset id="costing-part-price" class="sheet-fields costing-parts-fields costing-parts-price" aria-label="新增报价" data-price-fields disabled hidden>
         <div class="costing-parts-quote-company">
           {{ supplier_field('price_supplier', '报价供应商 *') }}
-          <button type="button" class="link-button" data-supplier-quick-new aria-haspopup="dialog">新增供应商</button>
+          {% if suppliers_editable %}<button type="button" class="link-button" data-supplier-quick-new aria-haspopup="dialog">新增供应商</button>{% endif %}
         </div>
         <label>单价 (元) *<input name="unit_price" type="number" inputmode="decimal" min="0" max="10000000" step="0.0001" required></label>
         <label>生效日期 *<input name="effective_date" type="date" required></label>
@@ -170,7 +173,7 @@
   </form>
   <p class="message error" data-part-error role="alert" hidden></p>
 </dialog>
-{% if editable %}
+{% if suppliers_editable %}
 <dialog class="dialog-panel app-surface costing-parts-dialog costing-parts-suppliers" data-supplier-dialog
         data-suppliers-url="{{ url_for('costing_parts.suppliers') }}" aria-labelledby="costing-suppliers-title">
   <div class="dialog-header">
@@ -212,6 +215,8 @@
     </div>
   </form>
 </dialog>
+{% endif %}
+{% if editable %}
 <dialog class="dialog-panel app-surface costing-parts-dialog costing-parts-categories" data-category-dialog aria-labelledby="costing-category-title">
   <div class="dialog-header">
     <h2 id="costing-category-title" data-category-title>类别管理</h2>

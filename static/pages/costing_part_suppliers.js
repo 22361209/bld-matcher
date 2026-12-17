@@ -42,7 +42,7 @@ export function setupSupplierFields(form, directory) {
 
   const preferred = picker("supplier", () => quoted, "请从该零件已有报价的单位中选择首选供应商。");
   const price = picker("price_supplier", () => companies, "没有匹配的供应商，请换个关键词或新增供应商。");
-  form.querySelector("[data-supplier-quick-new]").addEventListener("click", () => {
+  form.querySelector("[data-supplier-quick-new]")?.addEventListener("click", () => {
     directory.create(company => {
       // If the old company was renamed in another tab, this newly registered
       // title supersedes its cached title for new quotes only.

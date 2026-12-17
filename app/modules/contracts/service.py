@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from contextlib import nullcontext
 from datetime import date, datetime
 from pathlib import Path
 from typing import cast
@@ -175,6 +176,8 @@ class ContractService:
         *,
         output_root: Path,
         actor: str,
+        transaction=None,
+        on_rollback=None,
     ) -> Path:
         source_snapshot_json = ""
         source_snapshot_sha256 = ""
@@ -216,8 +219,9 @@ class ContractService:
             fallback = "purchase-contract"
         party_folder = safe_filename_part(party, "customer" if kind == "sales" else "supplier")
         filename_stem = safe_filename_part(f"{contract['contract_no']}{party}", fallback)
-        with self.unit_of_work_factory() as unit_of_work:
-            self._apply_catalog_values(contract, source_controlled=source_controlled)
+        unit = self.unit_of_work_factory()
+        with (unit if transaction is None else nullcontext(unit.join(transaction))) as unit_of_work:
+            self._apply_catalog_values(contract, source_controlled=source_controlled, transaction=transaction)
 
             def is_registered(path: Path) -> bool:
                 relative = self.document_registry.relative_path(path, output_root=output_root)
@@ -261,7 +265,17 @@ class ContractService:
                     ),
                     actor=actor,
                 )
-                unit_of_work.commit()
+                if transaction is None:
+                    unit_of_work.commit()
+                else:
+                    assert on_rollback is not None
+                    identity = output_path.stat()
+
+                    def remove_uncommitted():
+                        if output_path.exists() and output_path.stat().st_ino == identity.st_ino:
+                            output_path.unlink(missing_ok=True)
+
+                    on_rollback.callback(remove_uncommitted)
         return output_path
 
     def documents_for_quote(self, quote_no: object) -> list[dict[str, object]]:
@@ -296,11 +310,13 @@ class ContractService:
             reverse=True,
         )[:CONTRACT_HISTORY_LIMIT]
 
-    def _apply_catalog_values(self, contract: dict, *, source_controlled: bool = False) -> None:
+    def _apply_catalog_values(self, contract: dict, *, source_controlled: bool = False, transaction=None) -> None:
         if source_controlled:
             return
         for item in contract["items"]:
-            record = self.product_service.find_by_bld(str(item["product_code"]))
+            code = str(item["product_code"])
+            record = (self.product_service.find_by_bld(code) if transaction is None else
+                      self.product_service.find_in_transaction(code, transaction))
             if record is None:
                 continue
             product = record.web_payload()

@@ -9,9 +9,7 @@ from app.platform.api_schemas import ExactMoneyRequest, StrictApiModel
 from .domain import parse_exchange_rate
 
 
-class InquiryAnalyzeRequest(ExactMoneyRequest):
-    numbers: list[str] = Field(default_factory=list, max_length=1000)
-    text: str = Field(default="", max_length=5000)
+class InquiryOptions(ExactMoneyRequest):
     price_mode: Literal["none", "tax", "net", "usd"] = "tax"
     exchange_rate: Annotated[Decimal, WithJsonSchema({"type": "number", "exclusiveMinimum": 0})] | None = None
     rows_limit: int = Field(default=200, ge=0, le=1000)
@@ -23,12 +21,29 @@ class InquiryAnalyzeRequest(ExactMoneyRequest):
         return None if value is None else parse_exchange_rate(value)
 
     @model_validator(mode="after")
-    def validate_query(self) -> Self:
-        if not self.numbers and not self.text.strip():
-            raise ValueError("numbers 或 text 至少需要提供一项。")
+    def validate_mode(self) -> Self:
         if self.price_mode == "usd" and self.exchange_rate is None:
             raise ValueError("price_mode=usd 时必须提供 exchange_rate。")
         return self
+
+
+class InquiryAnalyzeRequest(InquiryOptions):
+    numbers: list[str] = Field(default_factory=list, max_length=1000)
+    text: str = Field(default="", max_length=5000)
+
+    @model_validator(mode="after")
+    def validate_query(self) -> Self:
+        if not self.numbers and not self.text.strip():
+            raise ValueError("numbers 或 text 至少需要提供一项。")
+        return self
+
+
+class InquiryWorkbookRequest(InquiryOptions):
+    filename: str = Field(min_length=1, max_length=160, pattern=r"^[^/\\]+\.[xX][lL][sS][xX]?$")
+    content_base64: str = Field(min_length=4, max_length=16 * 1024 * 1024)
+    match_column: str | int | None = None
+    source_name: str = Field(default="", max_length=160)
+    export: bool = Field(default=False, strict=True)
 
 
 class InquiryExportRequest(InquiryAnalyzeRequest):

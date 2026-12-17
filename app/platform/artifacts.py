@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import mimetypes
 import secrets
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -82,6 +83,7 @@ class SQLiteArtifactStore:
         filename: str | None = None,
         content_type: str | None = None,
         ttl: timedelta | None = None,
+        transaction=None,
     ) -> ArtifactRecord:
         resolved = self._checked_path(path)
         artifact_id = f"art_{secrets.token_urlsafe(18)}"
@@ -92,8 +94,9 @@ class SQLiteArtifactStore:
         snapshot = resolved.stat()
         size = snapshot.st_size
         checksum = artifact_sha256(resolved)
-        with connect(self.database_path) as conn:
-            conn.execute("BEGIN IMMEDIATE")
+        with (connect(self.database_path) if transaction is None else nullcontext(transaction)) as conn:
+            if transaction is None:
+                conn.execute("BEGIN IMMEDIATE")
             # Cleanup may have run while we hashed the file outside the write transaction.
             try:
                 current = resolved.stat()
@@ -120,7 +123,8 @@ class SQLiteArtifactStore:
                     _timestamp(expires),
                 ),
             )
-            conn.commit()
+            if transaction is None:
+                conn.commit()
         return ArtifactRecord(
             id=artifact_id,
             owner_id=owner_id,
@@ -177,3 +181,14 @@ class SQLiteArtifactStore:
             )
             conn.commit()
             return int(cursor.rowcount)
+
+
+def artifact_store() -> SQLiteArtifactStore:
+    from app.config import DB_PATH, OUTPUT_DIR
+    from app.platform.runtime_factory import get_runtime_settings
+
+    return SQLiteArtifactStore(
+        DB_PATH,
+        (OUTPUT_DIR,),
+        default_ttl=timedelta(hours=get_runtime_settings().artifact_retention_hours),
+    )

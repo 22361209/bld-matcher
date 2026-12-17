@@ -423,7 +423,12 @@ class CostingMigrationTest(unittest.TestCase):
 
     def test_cost_permissions_are_explicit_for_non_admin_and_support_cost_only_landing(self):
         levels = ("view_costs", "view_cost_list_full", "view_cost_details", "manage_costs")
-        self.assertEqual(tuple(item.key for item in dict(permission_groups())["成本核算"]), levels)
+        independent = ("manage_cost_parts", "manage_cost_suppliers", "manage_tube_costs")
+        self.assertEqual(tuple(item.key for item in dict(permission_groups())["成本核算"]), levels + independent)
+        for key in independent:
+            grants = {*levels[:3], key}
+            self.assertEqual(effective_permissions("custom", grants), grants)
+            self.assertNotIn(key, effective_permissions("custom", grants, {"view_cost_details": "deny"}))
         keys = set(levels)
         self.assertTrue(keys.issubset(effective_permissions("admin", set())))
         for role in ("editor", "user", "viewer"):

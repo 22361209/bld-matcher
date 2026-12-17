@@ -40,6 +40,12 @@ class SQLiteInquiryUnitOfWork:
         self.repository: SQLiteInquiryRepository
         self._committed = False
 
+    def join(self, transaction: sqlite3.Connection) -> SQLiteInquiryUnitOfWork:
+        if not transaction.in_transaction:
+            raise RuntimeError("Expected active inquiry transaction")
+        self.repository = SQLiteInquiryRepository(transaction)
+        return self
+
     def __enter__(self) -> SQLiteInquiryUnitOfWork:
         self.connection = self.connection_factory(self.database_path)
         self.repository = SQLiteInquiryRepository(self.connection)

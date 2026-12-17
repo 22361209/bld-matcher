@@ -1,4 +1,21 @@
-# OpenClaw Internal API
+# OpenClaw 询价接入
+
+## 当前客户端
+
+`tools/openclaw_inquiry_api.py` 默认调用本机 5055 的 v1。由受控环境注入 `BLD_API_KEY`，也兼容已有密钥文件。需要 api:read、inquiries:run，下载另需 artifacts:read。先确认服务已通过项目入口启动。工具不会自动启动服务或退回旧版。
+
+```sh
+uv run python tools/openclaw_inquiry_api.py analyze-text --number EXAMPLE-01
+uv run python tools/openclaw_inquiry_api.py export-file --file-path sample.xlsx --match-column A --price-mode usd --exchange-rate 7.2 --download-dir ./results --idempotency-key inquiry-example-001
+```
+
+- `analyze-text`、`export-text`、`analyze-file`、`export-file` 分别处理号码与文件。号码导出必填 `--source-name`。工作簿发送内容，原件最大 12 MiB。
+- 每次请求有独立幂等键，重试使用输出的 idempotency_key。自动任务宜预先提供唯一键，防止进程中断后重复导出。相同键只重试相同内容。
+- 结果读取 data.summary、data.rows 和 data.artifact。指定 `--download-dir` 时用同一 Key 下载并校验大小及 SHA-256，拒绝覆盖已有文件。失败退出码非零。
+- 旧自动化依赖 ok 或 output_path 时应显式传 `--legacy`。该模式仍使用服务端可见的路径。Docker 中的路径与 Mac 路径可能不同。
+- 其他能力参见[业务 API](docs/api/business-v1.md)。
+
+## 旧内部接口兼容说明
 
 供本机 OpenClaw 机器人调用。目标是让机器人直接走程序接口，不再模拟网页登录、抓 CSRF 或解析 HTML。
 

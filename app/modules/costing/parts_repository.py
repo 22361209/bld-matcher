@@ -37,8 +37,8 @@ _SUMMARY = """
 
 
 @contextmanager
-def part_store(path: Path, *, write: bool = False):
-    with SQLiteCostingUnitOfWork(path, write=write) as work:
+def part_store(path: Path, *, write: bool = False, transaction=None):
+    with SQLiteCostingUnitOfWork(path, write=write, transaction=transaction) as work:
         assert work.connection is not None
         work.connection.row_factory = sqlite3.Row
         yield PartsRepository(work.connection)

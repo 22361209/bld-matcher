@@ -10,7 +10,7 @@ from app.database import connect
 
 from .api_errors import ApiError
 from .api_keys import verify_internal_api_token
-from .api_principal import ALL_API_SCOPES, ApiPrincipal
+from .api_principal import ALL_API_SCOPES, LEGACY_COMPATIBILITY_SCOPES, ApiPrincipal
 
 
 def _request_token() -> str:
@@ -28,7 +28,7 @@ def authenticate_api_request() -> ApiPrincipal | None:
         return ApiPrincipal(
             key_id=None,
             integration_name="environment-fallback",
-            scopes=ALL_API_SCOPES,
+            scopes=LEGACY_COMPATIBILITY_SCOPES,
         )
     with connect(DB_PATH) as conn:
         return verify_internal_api_token(conn, token)

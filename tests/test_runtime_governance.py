@@ -196,6 +196,26 @@ class RuntimeGovernanceTest(unittest.TestCase):
         self.assertIn(old_non_scoped_upload.resolve(), plan.files["uploads"])
         self.assertIn(old_non_scoped_output.resolve(), plan.files["outputs"])
 
+    def test_contract_download_expires_before_configured_original_retention(self):
+        from app.platform.artifacts import SQLiteArtifactStore
+
+        outputs = self.root.resolve() / "outputs"
+        original = outputs / "采购合同" / "purchase.pdf"
+        original.parent.mkdir(parents=True)
+        original.write_bytes(b"original")
+        artifact = SQLiteArtifactStore(self.database_path, (outputs,)).register(original, owner_id="test")
+        service = RuntimeRetentionService(
+            self.database_path, upload_root=self.root / "uploads", output_root=outputs,
+            backup_roots=(), settings=RuntimeSettings(contract_output_retention_days=7),
+        )
+        plan = service.build_plan(now=datetime.now() + timedelta(days=2))
+        self.assertIn(artifact.id, plan.artifact_ids)
+        service.apply(plan)
+        self.assertEqual(original.read_bytes(), b"original")
+        with connect(self.database_path) as conn:
+            self.assertIsNone(conn.execute("SELECT 1 FROM api_artifacts WHERE id=?", (artifact.id,)).fetchone())
+        self.assertIn(original, service.build_plan(now=datetime.now() + timedelta(days=8)).files["outputs"])
+
     def test_replacement_during_plan_build_and_expired_artifact_reuse(self):
         from app.platform.artifacts import SQLiteArtifactStore
 

@@ -53,6 +53,75 @@
         "title": "ApiErrorEnvelope",
         "type": "object"
       },
+      "AppendCode": {
+        "additionalProperties": false,
+        "properties": {
+          "bld_no": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Bld No",
+            "type": "string"
+          },
+          "code": {
+            "maxLength": 240,
+            "minLength": 1,
+            "title": "Code",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "oe",
+              "brand_code"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "revision": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Revision",
+            "type": "string"
+          }
+        },
+        "required": [
+          "bld_no",
+          "revision",
+          "kind",
+          "code"
+        ],
+        "title": "AppendCode",
+        "type": "object"
+      },
+      "AppendResult": {
+        "additionalProperties": false,
+        "properties": {
+          "api_version": {
+            "default": "1",
+            "title": "Api Version",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/CodeChange"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "request_id",
+          "data"
+        ],
+        "title": "AppendResult",
+        "type": "object"
+      },
       "ArtifactResponse": {
         "additionalProperties": false,
         "properties": {
@@ -95,6 +164,898 @@
           "download_url"
         ],
         "title": "ArtifactResponse",
+        "type": "object"
+      },
+      "CatalogCodes": {
+        "additionalProperties": false,
+        "properties": {
+          "bld_no": {
+            "title": "Bld No",
+            "type": "string"
+          },
+          "brand_code": {
+            "title": "Brand Code",
+            "type": "string"
+          },
+          "oe": {
+            "title": "Oe",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          }
+        },
+        "required": [
+          "bld_no",
+          "revision",
+          "oe",
+          "brand_code"
+        ],
+        "title": "CatalogCodes",
+        "type": "object"
+      },
+      "CategoryData": {
+        "additionalProperties": false,
+        "properties": {
+          "categories": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Categories",
+            "type": "array"
+          }
+        },
+        "required": [
+          "categories"
+        ],
+        "title": "CategoryData",
+        "type": "object"
+      },
+      "CategoryResult": {
+        "additionalProperties": false,
+        "properties": {
+          "api_version": {
+            "default": "1",
+            "title": "Api Version",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/CategoryData"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "request_id",
+          "data"
+        ],
+        "title": "CategoryResult",
+        "type": "object"
+      },
+      "CategorySaveData": {
+        "additionalProperties": false,
+        "properties": {
+          "saved": {
+            "title": "Saved",
+            "type": "string"
+          }
+        },
+        "required": [
+          "saved"
+        ],
+        "title": "CategorySaveData",
+        "type": "object"
+      },
+      "CategorySaveResult": {
+        "additionalProperties": false,
+        "properties": {
+          "api_version": {
+            "default": "1",
+            "title": "Api Version",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/CategorySaveData"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "request_id",
+          "data"
+        ],
+        "title": "CategorySaveResult",
+        "type": "object"
+      },
+      "CodeChange": {
+        "additionalProperties": false,
+        "properties": {
+          "appended": {
+            "title": "Appended",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "appended"
+        ],
+        "title": "CodeChange",
+        "type": "object"
+      },
+      "CodesResult": {
+        "additionalProperties": false,
+        "properties": {
+          "api_version": {
+            "default": "1",
+            "title": "Api Version",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/CatalogCodes"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "request_id",
+          "data"
+        ],
+        "title": "CodesResult",
+        "type": "object"
+      },
+      "ContractData": {
+        "additionalProperties": false,
+        "properties": {
+          "artifact": {
+            "$ref": "#/components/schemas/ArtifactResponse"
+          }
+        },
+        "required": [
+          "artifact"
+        ],
+        "title": "ContractData",
+        "type": "object"
+      },
+      "ContractItem": {
+        "additionalProperties": false,
+        "properties": {
+          "customer_code": {
+            "default": "",
+            "title": "Customer Code",
+            "type": "string"
+          },
+          "delivery_date": {
+            "default": "",
+            "title": "Delivery Date",
+            "type": "string"
+          },
+          "item_note": {
+            "default": "",
+            "title": "Item Note",
+            "type": "string"
+          },
+          "models": {
+            "default": "",
+            "title": "Models",
+            "type": "string"
+          },
+          "oe_no": {
+            "default": "",
+            "title": "Oe No",
+            "type": "string"
+          },
+          "product_code": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Product Code",
+            "type": "string"
+          },
+          "product_name": {
+            "default": "",
+            "title": "Product Name",
+            "type": "string"
+          },
+          "quantity": {
+            "description": "十进制字符串，避免客户端浮点转换",
+            "maxLength": 80,
+            "title": "Quantity",
+            "type": "string"
+          },
+          "unit_price": {
+            "description": "十进制字符串，避免客户端浮点转换",
+            "maxLength": 80,
+            "title": "Unit Price",
+            "type": "string"
+          }
+        },
+        "required": [
+          "product_code",
+          "quantity",
+          "unit_price"
+        ],
+        "title": "ContractItem",
+        "type": "object"
+      },
+      "ContractResult": {
+        "additionalProperties": false,
+        "properties": {
+          "api_version": {
+            "default": "1",
+            "title": "Api Version",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/ContractData"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "request_id",
+          "data"
+        ],
+        "title": "ContractResult",
+        "type": "object"
+      },
+      "CostEdit": {
+        "additionalProperties": false,
+        "properties": {
+          "brand": {
+            "default": "",
+            "title": "Brand",
+            "type": "string"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "credit_required": {
+            "default": true,
+            "title": "Credit Required",
+            "type": "boolean"
+          },
+          "items": {
+            "description": "完整成本明细，类别、模式、来源和金额按成本单规则校验",
+            "items": {
+              "$ref": "#/components/schemas/CostLine"
+            },
+            "maxItems": 500,
+            "title": "Items",
+            "type": "array"
+          },
+          "kind": {
+            "default": "arm",
+            "enum": [
+              "arm",
+              "ball",
+              "bushing"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "models": {
+            "default": "",
+            "title": "Models",
+            "type": "string"
+          },
+          "name": {
+            "default": "",
+            "title": "Name",
+            "type": "string"
+          },
+          "remark": {
+            "default": "",
+            "title": "Remark",
+            "type": "string"
+          },
+          "scrap_credit_override": {
+            "anyOf": [
+              {
+                "description": "十进制字符串，避免客户端浮点转换",
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Scrap Credit Override"
+          },
+          "scrap_mode": {
+            "const": "auto",
+            "default": "auto",
+            "title": "Scrap Mode",
+            "type": "string"
+          },
+          "scrap_unit_price": {
+            "anyOf": [
+              {
+                "description": "十进制字符串，避免客户端浮点转换",
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Scrap Unit Price"
+          },
+          "suggested_tax_price_override": {
+            "anyOf": [
+              {
+                "description": "十进制字符串，避免客户端浮点转换",
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Suggested Tax Price Override"
+          },
+          "version": {
+            "exclusiveMaximum": 9223372036854775808,
+            "exclusiveMinimum": 0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "code",
+          "items",
+          "version"
+        ],
+        "title": "CostEdit",
+        "type": "object"
+      },
+      "CostLine": {
+        "additionalProperties": false,
+        "description": "Only editable inputs cross the boundary. Stored evidence is resolved by the service.",
+        "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "description": "十进制字符串，避免客户端浮点转换",
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Amount"
+          },
+          "auto_grade_price": {
+            "default": false,
+            "title": "Auto Grade Price",
+            "type": "boolean"
+          },
+          "category": {
+            "default": "",
+            "title": "Category",
+            "type": "string"
+          },
+          "category_key": {
+            "default": "",
+            "title": "Category Key",
+            "type": "string"
+          },
+          "category_version": {
+            "anyOf": [
+              {
+                "exclusiveMaximum": 9223372036854775808,
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Category Version"
+          },
+          "confirm_component_use": {
+            "default": false,
+            "title": "Confirm Component Use",
+            "type": "boolean"
+          },
+          "copy_price_from": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Copy Price From"
+          },
+          "cost_source": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cost Source"
+          },
+          "estimate_amount": {
+            "anyOf": [
+              {
+                "description": "十进制字符串，避免客户端浮点转换",
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Estimate Amount"
+          },
+          "estimate_mode": {
+            "default": "",
+            "title": "Estimate Mode",
+            "type": "string"
+          },
+          "estimate_scrap_expected": {
+            "default": false,
+            "title": "Estimate Scrap Expected",
+            "type": "boolean"
+          },
+          "grade_choice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Grade Choice"
+          },
+          "grade_price_action": {
+            "anyOf": [
+              {
+                "const": "selected",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Grade Price Action"
+          },
+          "height": {
+            "anyOf": [
+              {
+                "description": "十进制字符串，避免客户端浮点转换",
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Height"
+          },
+          "id": {
+            "default": "",
+            "title": "Id",
+            "type": "string"
+          },
+          "length": {
+            "anyOf": [
+              {
+                "description": "十进制字符串，避免客户端浮点转换",
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Length"
+          },
+          "material_attribute": {
+            "default": "",
+            "title": "Material Attribute",
+            "type": "string"
+          },
+          "mode": {
+            "default": "fixed",
+            "enum": [
+              "fixed",
+              "estimate",
+              "unit",
+              "weight",
+              "package",
+              "adjustment",
+              "freight"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "name": {
+            "default": "",
+            "title": "Name",
+            "type": "string"
+          },
+          "part_price_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "manual",
+                  "selected"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Part Price Mode"
+          },
+          "picked_price_fraction": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Picked Price Fraction"
+          },
+          "processing_fee": {
+            "anyOf": [
+              {
+                "description": "十进制字符串，避免客户端浮点转换",
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Processing Fee"
+          },
+          "product_code": {
+            "default": "",
+            "title": "Product Code",
+            "type": "string"
+          },
+          "quantity": {
+            "anyOf": [
+              {
+                "description": "十进制字符串，避免客户端浮点转换",
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Quantity"
+          },
+          "remark": {
+            "default": "",
+            "title": "Remark",
+            "type": "string"
+          },
+          "review_note": {
+            "default": "",
+            "title": "Review Note",
+            "type": "string"
+          },
+          "scrap_expected": {
+            "default": false,
+            "title": "Scrap Expected",
+            "type": "boolean"
+          },
+          "spec": {
+            "default": "",
+            "title": "Spec",
+            "type": "string"
+          },
+          "strap_rate": {
+            "anyOf": [
+              {
+                "description": "十进制字符串，避免客户端浮点转换",
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Strap Rate"
+          },
+          "supplier": {
+            "default": "",
+            "title": "Supplier",
+            "type": "string"
+          },
+          "unit_price": {
+            "anyOf": [
+              {
+                "description": "十进制字符串，避免客户端浮点转换",
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Unit Price"
+          },
+          "units_per_box": {
+            "anyOf": [
+              {
+                "description": "十进制字符串，避免客户端浮点转换",
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Units Per Box"
+          },
+          "weight": {
+            "anyOf": [
+              {
+                "description": "十进制字符串，避免客户端浮点转换",
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Weight"
+          },
+          "weight_choice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Weight Choice"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "description": "十进制字符串，避免客户端浮点转换",
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Width"
+          }
+        },
+        "title": "CostLine",
+        "type": "object"
+      },
+      "CostPlan": {
+        "additionalProperties": true,
+        "properties": {
+          "blocked": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Blocked",
+            "type": "array"
+          },
+          "details": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Details",
+            "type": "array"
+          },
+          "token": {
+            "title": "Token",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "updated_models": {
+            "title": "Updated Models",
+            "type": "integer"
+          },
+          "updated_rows": {
+            "title": "Updated Rows",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "token",
+          "total",
+          "updated_models",
+          "updated_rows",
+          "details",
+          "blocked"
+        ],
+        "title": "CostPlan",
+        "type": "object"
+      },
+      "CostSheet": {
+        "additionalProperties": false,
+        "properties": {
+          "brand": {
+            "default": "",
+            "title": "Brand",
+            "type": "string"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "credit_required": {
+            "default": true,
+            "title": "Credit Required",
+            "type": "boolean"
+          },
+          "items": {
+            "description": "完整成本明细，类别、模式、来源和金额按成本单规则校验",
+            "items": {
+              "$ref": "#/components/schemas/CostLine"
+            },
+            "maxItems": 500,
+            "title": "Items",
+            "type": "array"
+          },
+          "kind": {
+            "default": "arm",
+            "enum": [
+              "arm",
+              "ball",
+              "bushing"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "models": {
+            "default": "",
+            "title": "Models",
+            "type": "string"
+          },
+          "name": {
+            "default": "",
+            "title": "Name",
+            "type": "string"
+          },
+          "remark": {
+            "default": "",
+            "title": "Remark",
+            "type": "string"
+          },
+          "scrap_credit_override": {
+            "anyOf": [
+              {
+                "description": "十进制字符串，避免客户端浮点转换",
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Scrap Credit Override"
+          },
+          "scrap_mode": {
+            "const": "auto",
+            "default": "auto",
+            "title": "Scrap Mode",
+            "type": "string"
+          },
+          "scrap_unit_price": {
+            "anyOf": [
+              {
+                "description": "十进制字符串，避免客户端浮点转换",
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Scrap Unit Price"
+          },
+          "suggested_tax_price_override": {
+            "anyOf": [
+              {
+                "description": "十进制字符串，避免客户端浮点转换",
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Suggested Tax Price Override"
+          }
+        },
+        "required": [
+          "code",
+          "items"
+        ],
+        "title": "CostSheet",
         "type": "object"
       },
       "CustomerCreateRequest": {
@@ -260,6 +1221,173 @@
           "name"
         ],
         "title": "CustomerResponse",
+        "type": "object"
+      },
+      "DirectoryWrite": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmed_similar": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Confirmed Similar"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "exclusiveMaximum": 9223372036854775808,
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "exclusiveMaximum": 9223372036854775808,
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Version"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "DirectoryWrite",
+        "type": "object"
+      },
+      "GradeConfirm": {
+        "additionalProperties": false,
+        "properties": {
+          "digest": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Digest",
+            "type": "string"
+          },
+          "grade": {
+            "title": "Grade",
+            "type": "string"
+          },
+          "price": {
+            "description": "十进制字符串，避免客户端浮点转换",
+            "maxLength": 80,
+            "title": "Price",
+            "type": "string"
+          }
+        },
+        "required": [
+          "grade",
+          "price",
+          "digest"
+        ],
+        "title": "GradeConfirm",
+        "type": "object"
+      },
+      "GradePlan": {
+        "additionalProperties": true,
+        "properties": {
+          "changed": {
+            "title": "Changed",
+            "type": "boolean"
+          },
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "grade": {
+            "title": "Grade",
+            "type": "string"
+          },
+          "price": {
+            "title": "Price",
+            "type": "string"
+          }
+        },
+        "required": [
+          "grade",
+          "price",
+          "digest",
+          "changed"
+        ],
+        "title": "GradePlan",
+        "type": "object"
+      },
+      "GradePrice": {
+        "additionalProperties": false,
+        "properties": {
+          "grade": {
+            "title": "Grade",
+            "type": "string"
+          },
+          "price": {
+            "description": "十进制字符串，避免客户端浮点转换",
+            "maxLength": 80,
+            "title": "Price",
+            "type": "string"
+          }
+        },
+        "required": [
+          "grade",
+          "price"
+        ],
+        "title": "GradePrice",
+        "type": "object"
+      },
+      "GradeResult": {
+        "additionalProperties": false,
+        "properties": {
+          "api_version": {
+            "default": "1",
+            "title": "Api Version",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/GradePlan"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "request_id",
+          "data"
+        ],
+        "title": "GradeResult",
         "type": "object"
       },
       "InquiryAnalyzeRequest": {
@@ -728,9 +1856,728 @@
         "title": "InquirySummary",
         "type": "object"
       },
+      "InquiryWorkbookRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "content_base64": {
+            "maxLength": 16777216,
+            "minLength": 4,
+            "title": "Content Base64",
+            "type": "string"
+          },
+          "exchange_rate": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Exchange Rate"
+          },
+          "export": {
+            "default": false,
+            "title": "Export",
+            "type": "boolean"
+          },
+          "filename": {
+            "maxLength": 160,
+            "minLength": 1,
+            "pattern": "^[^/\\\\]+\\.[xX][lL][sS][xX]?$",
+            "title": "Filename",
+            "type": "string"
+          },
+          "match_column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Match Column"
+          },
+          "price_mode": {
+            "default": "tax",
+            "enum": [
+              "none",
+              "tax",
+              "net",
+              "usd"
+            ],
+            "title": "Price Mode",
+            "type": "string"
+          },
+          "rows_limit": {
+            "default": 200,
+            "maximum": 1000,
+            "minimum": 0,
+            "title": "Rows Limit",
+            "type": "integer"
+          },
+          "source_name": {
+            "default": "",
+            "maxLength": 160,
+            "title": "Source Name",
+            "type": "string"
+          },
+          "unmatched_limit": {
+            "default": 100,
+            "maximum": 1000,
+            "minimum": 0,
+            "title": "Unmatched Limit",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "filename",
+          "content_base64"
+        ],
+        "title": "InquiryWorkbookRequest",
+        "type": "object"
+      },
+      "ManualContract": {
+        "additionalProperties": false,
+        "properties": {
+          "contract_date": {
+            "default": "",
+            "title": "Contract Date",
+            "type": "string"
+          },
+          "contract_no": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Contract No",
+            "type": "string"
+          },
+          "currency": {
+            "default": "CNY",
+            "enum": [
+              "CNY",
+              "USD",
+              "EUR"
+            ],
+            "title": "Currency",
+            "type": "string"
+          },
+          "customer_name": {
+            "default": "",
+            "title": "Customer Name",
+            "type": "string"
+          },
+          "delivery_address": {
+            "default": "",
+            "title": "Delivery Address",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ContractItem"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Items",
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "sales",
+              "purchase"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "payment_terms": {
+            "default": "",
+            "title": "Payment Terms",
+            "type": "string"
+          },
+          "price_note": {
+            "default": "",
+            "title": "Price Note",
+            "type": "string"
+          },
+          "quality_terms": {
+            "default": "",
+            "title": "Quality Terms",
+            "type": "string"
+          },
+          "supplier_name": {
+            "default": "",
+            "title": "Supplier Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "contract_no",
+          "items"
+        ],
+        "title": "ManualContract",
+        "type": "object"
+      },
+      "MaterialDirectory": {
+        "additionalProperties": false,
+        "properties": {
+          "grades": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Grades",
+            "type": "array"
+          },
+          "history": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "History",
+            "type": "array"
+          },
+          "rates": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Rates",
+            "type": "object"
+          }
+        },
+        "required": [
+          "grades",
+          "rates",
+          "history"
+        ],
+        "title": "MaterialDirectory",
+        "type": "object"
+      },
       "OpenApiDocument": {
         "additionalProperties": true,
         "title": "OpenApiDocument",
+        "type": "object"
+      },
+      "OptionBatch": {
+        "additionalProperties": false,
+        "properties": {
+          "deleted_ids": {
+            "items": {
+              "exclusiveMaximum": 9223372036854775808,
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            "title": "Deleted Ids",
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "brand",
+              "item",
+              "product_status"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "revision": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Revision",
+            "type": "string"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/OptionEdit"
+            },
+            "title": "Rows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "revision",
+          "rows"
+        ],
+        "title": "OptionBatch",
+        "type": "object"
+      },
+      "OptionEdit": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "confirm_translation": {
+            "default": false,
+            "title": "Confirm Translation",
+            "type": "boolean"
+          },
+          "en": {
+            "title": "En",
+            "type": "string"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "exclusiveMaximum": 9223372036854775808,
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "merged_into": {
+            "anyOf": [
+              {
+                "exclusiveMaximum": 9223372036854775808,
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Merged Into"
+          },
+          "zh": {
+            "title": "Zh",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "en",
+          "zh",
+          "active"
+        ],
+        "title": "OptionEdit",
+        "type": "object"
+      },
+      "OptionList": {
+        "additionalProperties": false,
+        "properties": {
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
+          "rows": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Rows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "rows",
+          "revision"
+        ],
+        "title": "OptionList",
+        "type": "object"
+      },
+      "OptionsResult": {
+        "additionalProperties": false,
+        "properties": {
+          "api_version": {
+            "default": "1",
+            "title": "Api Version",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/OptionList"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "request_id",
+          "data"
+        ],
+        "title": "OptionsResult",
+        "type": "object"
+      },
+      "PackagingData": {
+        "additionalProperties": false,
+        "properties": {
+          "bld_no": {
+            "title": "Bld No",
+            "type": "string"
+          },
+          "fields": {
+            "$ref": "#/components/schemas/PackagingFields"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          }
+        },
+        "required": [
+          "bld_no",
+          "fields",
+          "revision"
+        ],
+        "title": "PackagingData",
+        "type": "object"
+      },
+      "PackagingFields": {
+        "additionalProperties": false,
+        "properties": {
+          "carton_dimensions": {
+            "default": "",
+            "title": "Carton Dimensions",
+            "type": "string"
+          },
+          "carton_gross_weight": {
+            "default": "",
+            "title": "Carton Gross Weight",
+            "type": "string"
+          },
+          "carton_quantity": {
+            "default": "",
+            "title": "Carton Quantity",
+            "type": "string"
+          },
+          "inner_bag_dimensions": {
+            "default": "",
+            "title": "Inner Bag Dimensions",
+            "type": "string"
+          },
+          "piece_volume": {
+            "default": "",
+            "title": "Piece Volume",
+            "type": "string"
+          },
+          "product_net_weight": {
+            "default": "",
+            "title": "Product Net Weight",
+            "type": "string"
+          }
+        },
+        "title": "PackagingFields",
+        "type": "object"
+      },
+      "PackagingResult": {
+        "additionalProperties": false,
+        "properties": {
+          "api_version": {
+            "default": "1",
+            "title": "Api Version",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PackagingData"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "request_id",
+          "data"
+        ],
+        "title": "PackagingResult",
+        "type": "object"
+      },
+      "PackagingWrite": {
+        "additionalProperties": false,
+        "properties": {
+          "fields": {
+            "$ref": "#/components/schemas/PackagingFields"
+          },
+          "revision": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Revision",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "fields"
+        ],
+        "title": "PackagingWrite",
+        "type": "object"
+      },
+      "PageResult": {
+        "additionalProperties": false,
+        "properties": {
+          "api_version": {
+            "default": "1",
+            "title": "Api Version",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/RecordPage"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "request_id",
+          "data"
+        ],
+        "title": "PageResult",
+        "type": "object"
+      },
+      "PartData": {
+        "additionalProperties": true,
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "prices": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Prices",
+            "type": "array"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "code",
+          "name",
+          "prices"
+        ],
+        "title": "PartData",
+        "type": "object"
+      },
+      "PartResult": {
+        "additionalProperties": false,
+        "properties": {
+          "api_version": {
+            "default": "1",
+            "title": "Api Version",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PartData"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "request_id",
+          "data"
+        ],
+        "title": "PartResult",
+        "type": "object"
+      },
+      "PartSaveData": {
+        "additionalProperties": false,
+        "properties": {
+          "saved": {
+            "$ref": "#/components/schemas/PartData"
+          }
+        },
+        "required": [
+          "saved"
+        ],
+        "title": "PartSaveData",
+        "type": "object"
+      },
+      "PartSaveResult": {
+        "additionalProperties": false,
+        "properties": {
+          "api_version": {
+            "default": "1",
+            "title": "Api Version",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PartSaveData"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "request_id",
+          "data"
+        ],
+        "title": "PartSaveResult",
+        "type": "object"
+      },
+      "PartWrite": {
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "default": "",
+            "title": "Category",
+            "type": "string"
+          },
+          "category_id": {
+            "anyOf": [
+              {
+                "exclusiveMaximum": 9223372036854775808,
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Category Id"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "finish": {
+            "default": "",
+            "title": "Finish",
+            "type": "string"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "exclusiveMaximum": 9223372036854775808,
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
+          },
+          "material": {
+            "default": "",
+            "title": "Material",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PurchasePrice"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "spec": {
+            "default": "",
+            "title": "Spec",
+            "type": "string"
+          },
+          "supplier_id": {
+            "anyOf": [
+              {
+                "exclusiveMaximum": 9223372036854775808,
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Supplier Id"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "exclusiveMaximum": 9223372036854775808,
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Version"
+          },
+          "weight_g": {
+            "default": "",
+            "description": "十进制字符串，避免客户端浮点转换",
+            "maxLength": 80,
+            "title": "Weight G",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "name"
+        ],
+        "title": "PartWrite",
         "type": "object"
       },
       "PlatformInfo": {
@@ -1066,6 +2913,34 @@
           "data"
         ],
         "title": "ProductSearchEnvelope",
+        "type": "object"
+      },
+      "PurchasePrice": {
+        "additionalProperties": false,
+        "properties": {
+          "effective_date": {
+            "default": "",
+            "title": "Effective Date",
+            "type": "string"
+          },
+          "supplier_id": {
+            "exclusiveMaximum": 9223372036854775808,
+            "exclusiveMinimum": 0,
+            "title": "Supplier Id",
+            "type": "integer"
+          },
+          "unit_price": {
+            "description": "十进制字符串，避免客户端浮点转换",
+            "maxLength": 80,
+            "title": "Unit Price",
+            "type": "string"
+          }
+        },
+        "required": [
+          "supplier_id",
+          "unit_price"
+        ],
+        "title": "PurchasePrice",
         "type": "object"
       },
       "QuoteCreateRequest": {
@@ -1669,6 +3544,884 @@
         ],
         "title": "QuoteResponse",
         "type": "object"
+      },
+      "RatesResult": {
+        "additionalProperties": false,
+        "properties": {
+          "api_version": {
+            "default": "1",
+            "title": "Api Version",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/MaterialDirectory"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "request_id",
+          "data"
+        ],
+        "title": "RatesResult",
+        "type": "object"
+      },
+      "RecordPage": {
+        "additionalProperties": true,
+        "properties": {
+          "page": {
+            "title": "Page",
+            "type": "integer"
+          },
+          "page_size": {
+            "title": "Page Size",
+            "type": "integer"
+          },
+          "records": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Records",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "records",
+          "page",
+          "page_size",
+          "total"
+        ],
+        "title": "RecordPage",
+        "type": "object"
+      },
+      "ReferenceData": {
+        "additionalProperties": false,
+        "properties": {
+          "candidates": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Candidates",
+            "type": "array"
+          }
+        },
+        "required": [
+          "candidates"
+        ],
+        "title": "ReferenceData",
+        "type": "object"
+      },
+      "ReferenceResult": {
+        "additionalProperties": false,
+        "properties": {
+          "api_version": {
+            "default": "1",
+            "title": "Api Version",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/ReferenceData"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "request_id",
+          "data"
+        ],
+        "title": "ReferenceResult",
+        "type": "object"
+      },
+      "RefreshConfirm": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
+          },
+          "scope": {
+            "enum": [
+              "all",
+              "sheet"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "token": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Token",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "exclusiveMaximum": 9223372036854775808,
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Version"
+          }
+        },
+        "required": [
+          "scope",
+          "token"
+        ],
+        "title": "RefreshConfirm",
+        "type": "object"
+      },
+      "RefreshPlan": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
+          },
+          "scope": {
+            "enum": [
+              "all",
+              "sheet"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "exclusiveMaximum": 9223372036854775808,
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Version"
+          }
+        },
+        "required": [
+          "scope"
+        ],
+        "title": "RefreshPlan",
+        "type": "object"
+      },
+      "RefreshResult": {
+        "additionalProperties": false,
+        "properties": {
+          "api_version": {
+            "default": "1",
+            "title": "Api Version",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/CostPlan"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "request_id",
+          "data"
+        ],
+        "title": "RefreshResult",
+        "type": "object"
+      },
+      "SavedSheet": {
+        "additionalProperties": true,
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "code",
+          "kind",
+          "items",
+          "id",
+          "version"
+        ],
+        "title": "SavedSheet",
+        "type": "object"
+      },
+      "SheetData": {
+        "additionalProperties": true,
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "kind",
+          "items"
+        ],
+        "title": "SheetData",
+        "type": "object"
+      },
+      "SheetPreview": {
+        "additionalProperties": false,
+        "properties": {
+          "brand": {
+            "default": "",
+            "title": "Brand",
+            "type": "string"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "credit_required": {
+            "default": true,
+            "title": "Credit Required",
+            "type": "boolean"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
+          },
+          "items": {
+            "description": "完整成本明细，类别、模式、来源和金额按成本单规则校验",
+            "items": {
+              "$ref": "#/components/schemas/CostLine"
+            },
+            "maxItems": 500,
+            "title": "Items",
+            "type": "array"
+          },
+          "kind": {
+            "default": "arm",
+            "enum": [
+              "arm",
+              "ball",
+              "bushing"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "models": {
+            "default": "",
+            "title": "Models",
+            "type": "string"
+          },
+          "name": {
+            "default": "",
+            "title": "Name",
+            "type": "string"
+          },
+          "remark": {
+            "default": "",
+            "title": "Remark",
+            "type": "string"
+          },
+          "scrap_credit_override": {
+            "anyOf": [
+              {
+                "description": "十进制字符串，避免客户端浮点转换",
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Scrap Credit Override"
+          },
+          "scrap_mode": {
+            "const": "auto",
+            "default": "auto",
+            "title": "Scrap Mode",
+            "type": "string"
+          },
+          "scrap_unit_price": {
+            "anyOf": [
+              {
+                "description": "十进制字符串，避免客户端浮点转换",
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Scrap Unit Price"
+          },
+          "suggested_tax_price_override": {
+            "anyOf": [
+              {
+                "description": "十进制字符串，避免客户端浮点转换",
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Suggested Tax Price Override"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "exclusiveMaximum": 9223372036854775808,
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Version"
+          }
+        },
+        "required": [
+          "code",
+          "items"
+        ],
+        "title": "SheetPreview",
+        "type": "object"
+      },
+      "SheetResult": {
+        "additionalProperties": false,
+        "properties": {
+          "api_version": {
+            "default": "1",
+            "title": "Api Version",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/SavedSheet"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "request_id",
+          "data"
+        ],
+        "title": "SheetResult",
+        "type": "object"
+      },
+      "SupplierSaveData": {
+        "additionalProperties": false,
+        "properties": {
+          "saved": {
+            "additionalProperties": true,
+            "title": "Saved",
+            "type": "object"
+          }
+        },
+        "required": [
+          "saved"
+        ],
+        "title": "SupplierSaveData",
+        "type": "object"
+      },
+      "SupplierSaveResult": {
+        "additionalProperties": false,
+        "properties": {
+          "api_version": {
+            "default": "1",
+            "title": "Api Version",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/SupplierSaveData"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "request_id",
+          "data"
+        ],
+        "title": "SupplierSaveResult",
+        "type": "object"
+      },
+      "SupplierWrite": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmed_similar": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Confirmed Similar"
+          },
+          "contact": {
+            "default": "",
+            "title": "Contact",
+            "type": "string"
+          },
+          "email": {
+            "default": "",
+            "title": "Email",
+            "type": "string"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "exclusiveMaximum": 9223372036854775808,
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "phone": {
+            "default": "",
+            "title": "Phone",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "exclusiveMaximum": 9223372036854775808,
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Version"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "SupplierWrite",
+        "type": "object"
+      },
+      "TrialResult": {
+        "additionalProperties": false,
+        "properties": {
+          "api_version": {
+            "default": "1",
+            "title": "Api Version",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/SheetData"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "request_id",
+          "data"
+        ],
+        "title": "TrialResult",
+        "type": "object"
+      },
+      "TubeChangeData": {
+        "additionalProperties": false,
+        "properties": {
+          "updated": {
+            "title": "Updated",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "updated"
+        ],
+        "title": "TubeChangeData",
+        "type": "object"
+      },
+      "TubeChangeResult": {
+        "additionalProperties": false,
+        "properties": {
+          "api_version": {
+            "default": "1",
+            "title": "Api Version",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/TubeChangeData"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "request_id",
+          "data"
+        ],
+        "title": "TubeChangeResult",
+        "type": "object"
+      },
+      "TubeConfirm": {
+        "additionalProperties": false,
+        "properties": {
+          "digest": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Digest",
+            "type": "string"
+          },
+          "q": {
+            "maxLength": 240,
+            "title": "Q",
+            "type": "string"
+          },
+          "raw_price": {
+            "description": "十进制字符串，避免客户端浮点转换",
+            "maxLength": 80,
+            "title": "Raw Price",
+            "type": "string"
+          }
+        },
+        "required": [
+          "q",
+          "raw_price",
+          "digest"
+        ],
+        "title": "TubeConfirm",
+        "type": "object"
+      },
+      "TubeData": {
+        "additionalProperties": true,
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
+          "unit_price": {
+            "title": "Unit Price",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "revision",
+          "unit_price"
+        ],
+        "title": "TubeData",
+        "type": "object"
+      },
+      "TubePlan": {
+        "additionalProperties": false,
+        "properties": {
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "raw_price": {
+            "title": "Raw Price",
+            "type": "string"
+          },
+          "rows": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Rows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "rows",
+          "raw_price",
+          "digest"
+        ],
+        "title": "TubePlan",
+        "type": "object"
+      },
+      "TubePreviewResult": {
+        "additionalProperties": false,
+        "properties": {
+          "api_version": {
+            "default": "1",
+            "title": "Api Version",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/TubePlan"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "request_id",
+          "data"
+        ],
+        "title": "TubePreviewResult",
+        "type": "object"
+      },
+      "TubeRepricing": {
+        "additionalProperties": false,
+        "properties": {
+          "q": {
+            "maxLength": 240,
+            "title": "Q",
+            "type": "string"
+          },
+          "raw_price": {
+            "description": "十进制字符串，避免客户端浮点转换",
+            "maxLength": 80,
+            "title": "Raw Price",
+            "type": "string"
+          }
+        },
+        "required": [
+          "q",
+          "raw_price"
+        ],
+        "title": "TubeRepricing",
+        "type": "object"
+      },
+      "TubeResult": {
+        "additionalProperties": false,
+        "properties": {
+          "api_version": {
+            "default": "1",
+            "title": "Api Version",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/TubeData"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "request_id",
+          "data"
+        ],
+        "title": "TubeResult",
+        "type": "object"
+      },
+      "TubeWrite": {
+        "additionalProperties": false,
+        "properties": {
+          "material_attribute": {
+            "enum": [
+              "外购",
+              "委外加工"
+            ],
+            "title": "Material Attribute",
+            "type": "string"
+          },
+          "processing_fee": {
+            "default": "",
+            "description": "十进制字符串，避免客户端浮点转换",
+            "maxLength": 80,
+            "title": "Processing Fee",
+            "type": "string"
+          },
+          "purchase_price": {
+            "default": "",
+            "description": "十进制字符串，避免客户端浮点转换",
+            "maxLength": 80,
+            "title": "Purchase Price",
+            "type": "string"
+          },
+          "raw_price": {
+            "default": "",
+            "description": "十进制字符串，避免客户端浮点转换",
+            "maxLength": 80,
+            "title": "Raw Price",
+            "type": "string"
+          },
+          "revision": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Revision",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "material_attribute"
+        ],
+        "title": "TubeWrite",
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -1783,6 +4536,1164 @@
         "summary": "Download an artifact owned by the API principal",
         "x-required-scopes": [
           "artifacts:read"
+        ]
+      }
+    },
+    "/api/v1/contracts/generate": {
+      "post": {
+        "operationId": "generate_contract",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 8,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManualContract"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContractResult"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "生成手工采购或销售合同 PDF",
+        "x-required-scopes": [
+          "contracts:generate",
+          "contracts:issue"
+        ]
+      }
+    },
+    "/api/v1/costs": {
+      "get": {
+        "operationId": "list_costs",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 240,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 1000000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageResult"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "查询完整成本列表",
+        "x-required-scopes": [
+          "costs:read"
+        ]
+      },
+      "post": {
+        "operationId": "create_cost",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 8,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CostSheet"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SheetResult"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "新建成本单",
+        "x-required-scopes": [
+          "costs:read",
+          "costs:write"
+        ]
+      }
+    },
+    "/api/v1/costs/categories": {
+      "get": {
+        "operationId": "cost_categories",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CategoryResult"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "读取可用成本类别",
+        "x-required-scopes": [
+          "costs:read"
+        ]
+      }
+    },
+    "/api/v1/costs/material-prices": {
+      "get": {
+        "operationId": "gradeRates",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RatesResult"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "查看冲压材料单价及历史",
+        "x-required-scopes": [
+          "costs:read",
+          "materials:prices"
+        ]
+      }
+    },
+    "/api/v1/costs/material-prices/confirm": {
+      "post": {
+        "operationId": "confirmGrade",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 8,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GradeConfirm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GradeResult"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "确认材料单价",
+        "x-required-scopes": [
+          "costs:read",
+          "materials:prices"
+        ]
+      }
+    },
+    "/api/v1/costs/material-prices/preview": {
+      "post": {
+        "operationId": "previewGrade",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 8,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GradePrice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GradeResult"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "预览材料单价",
+        "x-required-scopes": [
+          "costs:read",
+          "materials:prices"
+        ]
+      }
+    },
+    "/api/v1/costs/parts": {
+      "get": {
+        "operationId": "list_parts",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 240,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 1000000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageResult"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "查询零件与采购价",
+        "x-required-scopes": [
+          "parts:read"
+        ]
+      },
+      "post": {
+        "operationId": "save_part",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 8,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PartWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartSaveResult"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "新增或按版本维护零件和采购报价",
+        "x-required-scopes": [
+          "parts:read",
+          "parts:write"
+        ]
+      }
+    },
+    "/api/v1/costs/parts/categories": {
+      "post": {
+        "operationId": "save_category",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 8,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DirectoryWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CategorySaveResult"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "新增或按版本维护零件类别",
+        "x-required-scopes": [
+          "parts:read",
+          "parts:write"
+        ]
+      }
+    },
+    "/api/v1/costs/parts/supplier-choices": {
+      "get": {
+        "operationId": "supplier_choices",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 240,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 1000000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageResult"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "选择供应商抬头",
+        "x-required-scopes": [
+          "parts:read"
+        ]
+      }
+    },
+    "/api/v1/costs/parts/{part_id}": {
+      "get": {
+        "operationId": "part_by_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "part_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartResult"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "查看零件和历次报价",
+        "x-required-scopes": [
+          "parts:read"
+        ]
+      }
+    },
+    "/api/v1/costs/preview": {
+      "post": {
+        "operationId": "preview_cost",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 8,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SheetPreview"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrialResult"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "按成本规则试算",
+        "x-required-scopes": [
+          "costs:read",
+          "costs:write"
+        ]
+      }
+    },
+    "/api/v1/costs/references": {
+      "get": {
+        "operationId": "costReferences",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "maxLength": 120,
+              "minLength": 1,
+              "title": "Q",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReferenceResult"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "查找零件、管件和组件价格来源",
+        "x-required-scopes": [
+          "costs:read",
+          "costs:write"
+        ]
+      }
+    },
+    "/api/v1/costs/refresh/confirm": {
+      "post": {
+        "operationId": "confirm_refresh",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 8,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefreshConfirm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefreshResult"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "确认更新成本来源",
+        "x-required-scopes": [
+          "costs:read",
+          "costs:write"
+        ]
+      }
+    },
+    "/api/v1/costs/refresh/preview": {
+      "post": {
+        "operationId": "preview_refresh",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 8,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefreshPlan"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefreshResult"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "预览更新成本来源",
+        "x-required-scopes": [
+          "costs:read",
+          "costs:write"
+        ]
+      }
+    },
+    "/api/v1/costs/suppliers": {
+      "get": {
+        "operationId": "list_suppliers",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 240,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 1000000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageResult"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "查询成本供应商及联系方式",
+        "x-required-scopes": [
+          "suppliers:read"
+        ]
+      },
+      "post": {
+        "operationId": "save_supplier",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 8,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SupplierWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupplierSaveResult"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "新增或按版本维护成本供应商",
+        "x-required-scopes": [
+          "suppliers:read",
+          "suppliers:write"
+        ]
+      }
+    },
+    "/api/v1/costs/weights": {
+      "get": {
+        "operationId": "costWeights",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "maxLength": 120,
+              "minLength": 1,
+              "title": "Q",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReferenceResult"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "按编码取冲压件候选重量及凭据",
+        "x-required-scopes": [
+          "costs:read",
+          "costs:write"
+        ]
+      }
+    },
+    "/api/v1/costs/{record_id}": {
+      "get": {
+        "operationId": "get_cost",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "record_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SheetResult"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "读取成本单及明细",
+        "x-required-scopes": [
+          "costs:read"
+        ]
+      },
+      "post": {
+        "operationId": "update_cost",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "record_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 8,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CostEdit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SheetResult"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "按版本修订成本单",
+        "x-required-scopes": [
+          "costs:read",
+          "costs:write"
         ]
       }
     },
@@ -2066,6 +5977,64 @@
         ]
       }
     },
+    "/api/v1/inquiries/workbook": {
+      "post": {
+        "operationId": "inquiryWorkbook",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 8,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InquiryWorkbookRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InquiryEnvelope"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "上传工作簿内容进行分析或导出，最大 12 MiB",
+        "x-required-scopes": [
+          "inquiries:run"
+        ]
+      }
+    },
     "/api/v1/openapi.json": {
       "get": {
         "operationId": "getOpenApiDocument",
@@ -2099,6 +6068,158 @@
         "summary": "Read the OpenAPI document",
         "x-required-scopes": [
           "api:read"
+        ]
+      }
+    },
+    "/api/v1/product-options": {
+      "get": {
+        "operationId": "read_options",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OptionsResult"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "查看双语选项、引用和译名冲突",
+        "x-required-scopes": [
+          "options:read"
+        ]
+      },
+      "post": {
+        "operationId": "save_options",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 8,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OptionBatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OptionsResult"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "按类别提交完整未合并列表和删除清单",
+        "x-required-scopes": [
+          "options:read",
+          "options:write"
+        ]
+      }
+    },
+    "/api/v1/products/codes": {
+      "post": {
+        "operationId": "append_code",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 8,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppendCode"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppendResult"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "向启用产品追加一个号码",
+        "x-required-scopes": [
+          "products:read",
+          "codes:append"
         ]
       }
     },
@@ -2291,6 +6412,163 @@
         "summary": "Rename a product BLD NO. and cascade the change",
         "x-required-scopes": [
           "products:admin"
+        ]
+      }
+    },
+    "/api/v1/products/{product_id}/codes": {
+      "get": {
+        "operationId": "read_codes",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "product_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodesResult"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "读取原号及追加版本",
+        "x-required-scopes": [
+          "products:read"
+        ]
+      }
+    },
+    "/api/v1/products/{product_id}/packaging": {
+      "get": {
+        "operationId": "read_packaging",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "product_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PackagingResult"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "查看重量与包装",
+        "x-required-scopes": [
+          "packaging:read"
+        ]
+      },
+      "post": {
+        "operationId": "write_packaging",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "product_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 8,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PackagingWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PackagingResult"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "仅更新提交的包装字段，空字符串清除",
+        "x-required-scopes": [
+          "packaging:read",
+          "packaging:write"
         ]
       }
     },
@@ -2775,6 +7053,296 @@
         "summary": "Update a quote record with optimistic concurrency",
         "x-required-scopes": [
           "quotes:write"
+        ]
+      }
+    },
+    "/api/v1/tube-costs": {
+      "get": {
+        "operationId": "list_tube_costs",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 240,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 1000000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageResult"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "查询管件成本",
+        "x-required-scopes": [
+          "tubes:read"
+        ]
+      }
+    },
+    "/api/v1/tube-costs/confirm": {
+      "post": {
+        "operationId": "confirmTubePrices",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 8,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TubeConfirm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TubeChangeResult"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "确认管材批量调价",
+        "x-required-scopes": [
+          "tubes:read",
+          "tubes:write"
+        ]
+      }
+    },
+    "/api/v1/tube-costs/preview": {
+      "post": {
+        "operationId": "previewTubePrices",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 8,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TubeRepricing"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TubePreviewResult"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "预览管材批量调价",
+        "x-required-scopes": [
+          "tubes:read",
+          "tubes:write"
+        ]
+      }
+    },
+    "/api/v1/tube-costs/{item_id}": {
+      "get": {
+        "operationId": "get_tube_cost",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TubeResult"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "读取单个管件成本和版本",
+        "x-required-scopes": [
+          "tubes:read"
+        ]
+      },
+      "post": {
+        "operationId": "update_tube_cost",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 8,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TubeWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TubeResult"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorEnvelope"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "按版本维护管件成本",
+        "x-required-scopes": [
+          "tubes:read",
+          "tubes:write"
         ]
       }
     }

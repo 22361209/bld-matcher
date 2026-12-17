@@ -143,6 +143,12 @@ class SQLiteContractUnitOfWork:
         self.repository: SQLiteContractRepository
         self._committed = False
 
+    def join(self, transaction: sqlite3.Connection) -> SQLiteContractUnitOfWork:
+        if not transaction.in_transaction:
+            raise RuntimeError("Expected active contract transaction")
+        self.repository = SQLiteContractRepository(transaction)
+        return self
+
     def __enter__(self) -> SQLiteContractUnitOfWork:
         self.connection = self.connection_factory(self.database_path)
         self.repository = SQLiteContractRepository(self.connection)
