@@ -5,6 +5,7 @@ from pathlib import Path
 
 from openpyxl import load_workbook
 import xlrd
+import xlwt
 
 from app.matcher import ProductCatalog
 from app.product_status import product_status_header_for_price_mode, product_status_language_for_price_mode
@@ -17,7 +18,7 @@ from .headerless_export import (
     copy_xls_for_export, prepend_xlsx_header, source_column_titles, update_xlsx_header_references,
 )
 from .header_rows import xls_manual_headers
-from .output_style import match_column_fonts, write_result_row
+from .output_style import INQUIRY_WARNING_FILL, match_column_fonts, write_result_row
 from .output_columns import prepare_xls_output_columns, prepare_xlsx_output_columns, xls_source_columns, xlsx_source_cells
 from .pricing import match_export_price, match_export_status, price_export_header, xlsx_export_price
 from .source_columns import SourceSheetColumns, xls_source_values
@@ -29,7 +30,11 @@ from .reader import (
     header_signature,
     _xls_cell_value,
     _xls_match_values,
+    xls_input_issues,
 )
+
+
+_XLS_WARNING_STYLE = xlwt.easyxf("pattern: pattern solid, fore_colour yellow;")
 
 
 def generate_xls_with_bld(
@@ -45,27 +50,50 @@ def generate_xls_with_bld(
     include_source_columns: bool = False,
     header_rows: dict[int, int] | None = None,
 ) -> dict:
-    book = xlrd.open_workbook(
+    manual_match_columns = _manual_match_columns(match_column)
+    inspect_inputs = bool(manual_match_columns or write_output)
+    warning_rows_by_sheet = {}
+    automatic_headers = {}
+    with xlrd.open_workbook(
         str(inquiry_path),
         formatting_info=True,
         ragged_rows=True,
         ignore_workbook_corruption=True,
-    )
-    manual_match_columns = _manual_match_columns(match_column)
-    manual_headers = xls_manual_headers(book, manual_match_columns, header_rows)
-    writable = copy_xls_for_export(book, manual_headers) if write_output else None
+        on_demand=inspect_inputs,
+    ) as book:
+        sheets = book.sheets()
+        manual_headers = xls_manual_headers(book, manual_match_columns, header_rows)
+        if inspect_inputs:
+            for sheet in sheets:
+                if not sheet.nrows:
+                    continue
+                if manual_match_columns:
+                    selected = set(manual_match_columns)
+                else:
+                    automatic_headers[sheet.name] = _find_inquiry_columns(sheet)
+                    selected = {automatic_headers[sheet.name][1]["oe"]}
+                inputs = selected.copy()
+                if customer_code_column is not None:
+                    inputs.add(customer_code_column)
+                issues = xls_input_issues(sheet, inputs)
+                if write_output:
+                    warning_rows_by_sheet[sheet.name] = set(issues)
+                if manual_match_columns and any(
+                    col - 1 in selected for row in issues.values() for col in row
+                ):
+                    manual_headers.setdefault(sheet.name, None)
+        writable = copy_xls_for_export(book, manual_headers) if write_output else None
     summary = {"total": 0, "matched": 0, "unmatched": 0, "rows": []}
     if include_source_columns and not write_output:
         summary["source_sheets"] = []
     consumed_adjustment_keys: set[str] = set()
-    for sheet_index in range(book.nsheets):
-        source_sheet = book.sheet_by_index(sheet_index)
+    for sheet_index, source_sheet in enumerate(sheets):
         target_sheet = writable.get_sheet(sheet_index) if writable else None
         if source_sheet.nrows == 0 or (manual_match_columns and source_sheet.name not in manual_headers):
             continue
 
         if not manual_match_columns:
-            header_row, columns = _find_inquiry_columns(source_sheet)
+            header_row, columns = automatic_headers.get(source_sheet.name) or _find_inquiry_columns(source_sheet)
             selected_match_columns = [columns["oe"]]
         else:
             header_row = manual_headers[source_sheet.name]
@@ -99,6 +127,7 @@ def generate_xls_with_bld(
             target_sheet.write(output_header, note_col, "匹配说明")
 
         repeated_header = header_signature(source_sheet.row_values(source_header)) if header_row is not None else None
+        warning_rows = warning_rows_by_sheet.get(source_sheet.name, ())
         for row_index in range(source_header + 1, source_sheet.nrows):
             output_row = row_index + row_offset
             inquiry_name = _xls_cell_value(source_sheet, row_index, columns["name"], identifier=False) if "name" in columns else ""
@@ -118,7 +147,10 @@ def generate_xls_with_bld(
             inquiry_desc = (
                 _xls_cell_value(source_sheet, row_index, columns["description"], identifier=False) if "description" in columns else ""
             )
-            if not str(inquiry_name).strip() and not str(inquiry_oe).strip():
+            warning = row_index + 1 in warning_rows
+            if not inquiry_oe and not str(inquiry_name).strip():
+                if target_sheet and warning:
+                    target_sheet.write(output_row, output_col, "", _XLS_WARNING_STYLE)
                 continue
 
             adjustment_key = workbook_row_adjustment_key(sheet_index + 1, row_index + 1)
@@ -131,9 +163,11 @@ def generate_xls_with_bld(
             if adjustment is not None:
                 consumed_adjustment_keys.add(adjustment_key)
             summary["total"] += 1
+            if target_sheet:
+                style = _XLS_WARNING_STYLE if warning else xlwt.Style.default_style
+                target_sheet.write(output_row, output_col, match.bld_no if match else "", style)
             if match:
                 if target_sheet:
-                    target_sheet.write(output_row, output_col, match.bld_no)
                     if price_header:
                         price = match_export_price(match, price_mode, exchange_rate, tax_price_override)
                         target_sheet.write(
@@ -164,7 +198,6 @@ def generate_xls_with_bld(
                     )
             else:
                 if target_sheet:
-                    target_sheet.write(output_row, output_col, "")
                     if price_header:
                         target_sheet.write(output_row, output_col + 1, "")
                     if status_header and status_col is not None:
@@ -215,7 +248,7 @@ def generate_xlsx_with_bld(
         headers.extend([price_header, product_status_header_for_price_mode(price_mode)])
     headers.append("匹配说明")
 
-    def write_sheet(layout: SheetLayout, rows: list[dict]) -> None:
+    def write_sheet(layout: SheetLayout, rows: list[dict], warning_rows: set[int]) -> None:
         assert workbook is not None
         sheet = workbook.worksheets[layout.sheet_number - 1]
         header_row = layout.first_data_row - 1
@@ -234,6 +267,8 @@ def generate_xlsx_with_bld(
                 sheet, row["row"], output_col, column_fonts, values,
                 price_format=("0" if price_mode == "net" else "0.00") if price_header else None,
             )
+        for number in warning_rows:
+            sheet.cell(number, output_col).fill = INQUIRY_WARNING_FILL
         if not header_row:
             prepend_xlsx_header(sheet)
             shifted_sheets.add(sheet.title.casefold())

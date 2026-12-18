@@ -5,7 +5,9 @@ from contextlib import closing
 from datetime import date
 import re
 
-from .reader import _xls_cell_value, _is_cover_title, _is_manual_header_label, _looks_like_match_code, cached_xlsx_rows, has_source_value
+import xlrd
+
+from .reader import _is_cover_title, _is_manual_header_label, _looks_like_match_code, cached_xlsx_rows, has_source_value
 
 
 def validate_header_rows(overrides: dict[int, int] | None, sheet_count: int, match_columns: Sequence[int]) -> None:
@@ -143,25 +145,26 @@ def detect_header(rows: Iterable[Sequence], selected: Sequence[int], *, headerle
     return _select_header(header_candidates(rows, selected), headerless=headerless)
 
 
-def read_only_xlsx_header(path, sheet, selected, override, *, include_headers: bool) -> tuple[int | None, Sequence]:
+def read_only_xlsx_header(path, sheet, selected, override, *, include_headers: bool, issues=None) -> tuple[int | None, Sequence]:
     if override:
         values = next(sheet.iter_rows(min_row=override, max_row=override, values_only=True), ())
         if not any(has_source_value(value) for value in values):
             raise _invalid_header(sheet.title, override)
         return override, values
-    with closing(cached_xlsx_rows(path, sheet, 1, {col + 1 for col in selected})) as rows:
+    with closing(cached_xlsx_rows(path, sheet, 1, {col + 1 for col in selected}, issues=issues)) as rows:
         number = detect_header(rows, selected, headerless=override == 0)
+    if number is None and issues:
+        number = 0
+    if issues is not None:
+        issues.clear()
     if number and include_headers:
         return number, next(sheet.iter_rows(min_row=number, max_row=number, values_only=True), ())
     return number, ()
 
 
-def _xls_header_rows(sheet, selected: list[int]):
+def _xls_header_rows(sheet):
     for index in range(sheet.nrows):
-        # A failed formula must not make a headerless sheet look empty.
-        for column in selected:
-            _xls_cell_value(sheet, index, column, identifier=False)
-        yield sheet.row_values(index)
+        yield [None if cell.ctype == xlrd.XL_CELL_ERROR else cell.value for cell in sheet.row(index)]
 
 
 def xls_manual_headers(book, selected: list[int], overrides: dict[int, int] | None) -> dict[str, int | None]:
@@ -175,7 +178,7 @@ def xls_manual_headers(book, selected: list[int], overrides: dict[int, int] | No
                     raise _invalid_header(sheet.name, override)
                 detected = override
             else:
-                detected = detect_header(_xls_header_rows(sheet, selected), selected, headerless=override == 0)
+                detected = detect_header(_xls_header_rows(sheet), selected, headerless=override == 0)
             if detected is not None:
                 headers[sheet.name] = detected - 1 if detected else None
     return headers
