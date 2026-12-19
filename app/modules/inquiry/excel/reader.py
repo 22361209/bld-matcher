@@ -5,13 +5,16 @@ from contextlib import ExitStack, closing
 from pathlib import Path
 import re
 from string import ascii_uppercase
+from struct import unpack_from
 from typing import Any, cast
 
 from openpyxl import load_workbook
 from openpyxl.cell.read_only import ReadOnlyCell
+import xlrd
+from xlrd.biffh import XL_EOF, XL_FORMULA_OPCODES, bofcodes
 
 from app.matcher import normalize_code, split_codes
-from app.platform.excel_cells import identifier_value, xls_input_problem, xls_number_format
+from app.platform.excel_cells import identifier_value, xls_number_format
 
 from ..domain import InquiryValidationError
 
@@ -181,58 +184,111 @@ def _xls_cell_value(sheet, row_index: int, col_index: int, *, identifier: bool =
     if col_index >= sheet.row_len(row_index):
         return ""
     cell = sheet.cell(row_index, col_index)
-    position = f"工作表「{sheet.name}」的 {_column_label(col_index)}{row_index + 1}"
-    if problem := xls_input_problem(cell):
-        raise InquiryValidationError("inquiry.formula_value_unavailable", f"{position} {problem}")
+    if cell.ctype == xlrd.XL_CELL_ERROR:
+        return ""
     if not identifier:
         return cell.value
     try:
         return identifier_value(cell.value, xls_number_format(sheet, cell))
     except ValueError as exc:
+        position = f"工作表「{sheet.name}」的 {_column_label(col_index)}{row_index + 1}"
         raise InquiryValidationError("inquiry.identifier_format", f"{position} {exc}") from exc
 
 
+def xls_empty_formulas(sheet) -> set[tuple[int, int]]:
+    # xlrd exposes BIFF FORMULA result type 3 as "", just like real empty text.
+    # Some writers also use type 3 for a missing cached result. Mark it as uncertain;
+    # a saved STRING result of length zero (type 0) is a known empty value.
+    book = sheet.book
+    if book.mem is None:
+        return set()
+    pos = sheet._position
+    end = min(len(book.mem), book.base + book.stream_len)
+    depth = 0
+    result_offset = 6 if book.biff_version >= 30 else 7
+    cells = set()
+    while pos + 4 <= end:
+        code, length = unpack_from("<HH", book.mem, pos)
+        pos += 4
+        if pos + length > end:
+            break
+        if code == XL_EOF:
+            if not depth:
+                break
+            depth -= 1
+        elif code in bofcodes:
+            depth += 1
+        elif not depth and code in XL_FORMULA_OPCODES and length >= result_offset + 8:
+            result = pos + result_offset
+            if book.mem[result:result + 1] == b"\x03" and book.mem[result + 6:result + 8] == b"\xff\xff":
+                row, col = unpack_from("<HH", book.mem, pos)
+                if row < sheet.nrows and col < sheet.row_len(row) and sheet.cell_value(row, col) == "":
+                    cells.add((row, col))
+        pos += length
+    return cells
+
+
+def xls_input_issues(sheet, inputs: set[int]) -> dict[int, dict[int, str]]:
+    issues: dict[int, dict[int, str]] = {}
+    empty_formulas = None
+    columns = sorted(inputs)
+    for row in range(sheet.nrows):
+        for col in columns:
+            if col >= sheet.row_len(row):
+                break
+            cell = sheet.cell(row, col)
+            if cell.ctype == xlrd.XL_CELL_ERROR:
+                problem = f"错误值 {xlrd.error_text_from_code.get(cell.value, cell.value)}"
+            elif cell.ctype == xlrd.XL_CELL_TEXT and cell.value == "":
+                if empty_formulas is None:
+                    empty_formulas = xls_empty_formulas(sheet)
+                if (row, col) not in empty_formulas:
+                    continue
+                problem = "公式无可确认结果"
+            else:
+                continue
+            issues.setdefault(row + 1, {})[col + 1] = problem
+    return issues
+
+
 def cached_xlsx_rows(
-    path: Path, sheet, first_row: int, inputs: set[int], *, identifiers: set[int] | None = None,
+    path: Path, sheet, first_row: int, inputs: set[int] | None, *, identifiers: set[int] | None = None,
+    issues: dict[int, dict[int, str]] | None = None, last_row: int | None = None,
 ) -> Generator[tuple, None, None]:
-    """Use Excel's saved results. Only open the formula view for ambiguous cells."""
+    """Read saved results. The column picker previews all columns before inputs are selected."""
     with ExitStack() as stack:
         formula_rows = None
-        for number, row in enumerate(sheet.iter_rows(min_row=first_row), start=first_row):
+        columns = sorted(inputs) if inputs is not None else None
+        for number, row in enumerate(sheet.iter_rows(min_row=first_row, max_row=last_row), start=first_row):
+            values = [cell.value for cell in row]
             # A styled blank and an uncached formula can both be numeric cells
             # with value None. An empty Excel string result (t="str") is valid.
-            ambiguous = [
-                cell for col in inputs if col <= len(row) and isinstance(cell := row[col - 1], ReadOnlyCell)
-                and (cell.data_type == "e" or (cell.data_type == "n" and cell.value is None))
-            ]
-            if ambiguous:
-                if formula_rows is None:
-                    formulas = stack.enter_context(closing(load_workbook(path, read_only=True)))
-                    original = formulas[sheet.title]
-                    original.reset_dimensions()
-                    formula_rows = enumerate(original.iter_rows(min_row=number), start=number)
-                # Both streams use physical row numbers, including gaps.
-                raw = next(cells for index, cells in formula_rows if index == number)
-                for cell in ambiguous:
-                    if raw[cell.column - 1].data_type == "f":
-                        raise InquiryValidationError(
-                            "inquiry.formula_value_unavailable",
-                            f"工作表「{sheet.title}」的 {cell.coordinate} 公式没有可用的计算结果。"
-                            "请用 Excel 重新计算并保存文件后再上传。",
-                        )
-                    if cell.data_type == "e":
-                        raise InquiryValidationError(
-                            "inquiry.cell_error", f"工作表「{sheet.title}」的 {cell.coordinate} 包含 Excel 错误值，请核对。",
-                        )
-            values = [cell.value for cell in row]
-            for column in identifiers or ():
+            raw = None
+            for column in columns if columns is not None else range(1, len(row) + 1):
                 if column > len(row):
-                    continue
+                    break
                 cell = row[column - 1]
                 if not isinstance(cell, ReadOnlyCell):
                     continue
+                if cell.data_type == "e":
+                    values[column - 1] = None
+                    if issues is not None:
+                        issues.setdefault(number, {})[column] = f"错误值 {cell.value}"
+                    continue
+                if issues is not None and cell.data_type == "n" and cell.value is None:
+                    if formula_rows is None:
+                        formulas = stack.enter_context(closing(load_workbook(path, read_only=True)))
+                        original = formulas[sheet.title]
+                        original.reset_dimensions()
+                        formula_rows = enumerate(original.iter_rows(min_row=number), start=number)
+                    if raw is None:
+                        raw = next(cells for index, cells in formula_rows if index == number)
+                    if raw[column - 1].data_type == "f":
+                        issues.setdefault(number, {})[column] = "公式无计算结果"
+                if inputs is not None and (not identifiers or column not in identifiers):
+                    continue
                 try:
-                    values[column - 1] = identifier_value(cell.value, cell.number_format)
+                    values[column - 1] = identifier_value(cell.value, cell.number_format, strict=inputs is not None)
                 except ValueError as exc:
                     raise InquiryValidationError(
                         "inquiry.identifier_format", f"工作表「{sheet.title}」的 {cell.coordinate} {exc}",

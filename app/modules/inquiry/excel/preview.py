@@ -11,12 +11,16 @@ import xlrd
 
 from app.platform.excel_cells import identifier_value, xls_number_format
 from ..domain import InquiryValidationError
-from .reader import _column_label, has_source_value
+from .reader import _column_label, cached_xlsx_rows, has_source_value, xls_empty_formulas
 from .header_rows import detect_header
 
 
 _ReadRows: TypeAlias = Callable[[int, int | None], Iterable[Sequence]]
 PREVIEW_WINDOW_ROWS = 100
+
+
+class _PreviewIssue(str):
+    """Keep a column selectable even when its only cells are unusable formulas."""
 
 
 def _window_start(header: int, limit: int) -> int:
@@ -65,7 +69,11 @@ def _workbook_preview(
         selected = [columns[0]["index"]] if columns else []
     for number, ((_, read_rows), page) in enumerate(zip(sheets, pages), start=1):
         indexes = [column["index"] for column in page["columns"]]
-        detected = detect_header(read_rows(1, None), selected) if set(indexes).intersection(selected) else None
+        candidates = (
+            [None if isinstance(value, _PreviewIssue) else value for value in row]
+            for row in read_rows(1, None)
+        )
+        detected = detect_header(candidates, selected) if set(indexes).intersection(selected) else None
         page["detected_header"] = detected
         if number in header_rows or not detected:
             continue
@@ -77,14 +85,25 @@ def _workbook_preview(
     return {**pages[0], "sheets": pages, "all_columns": columns}
 
 
-def _xls_rows(sheet, start: int, end: int | None):
+def _xls_rows(sheet, start: int, end: int | None, *, empty_formulas=()):
     for i in range(start - 1, min(end or sheet.nrows, sheet.nrows)):
-        yield [identifier_value(cell.value, xls_number_format(sheet, cell), strict=False) for cell in sheet.row(i)]
+        row = []
+        for col, cell in enumerate(sheet.row(i)):
+            if cell.ctype == xlrd.XL_CELL_ERROR:
+                row.append(_PreviewIssue(xlrd.error_text_from_code.get(cell.value, "错误值")))
+            elif (i, col) in empty_formulas:
+                row.append(_PreviewIssue("公式结果为空"))
+            else:
+                row.append(identifier_value(cell.value, xls_number_format(sheet, cell), strict=False))
+        yield row
 
 
-def _xlsx_rows(sheet, start: int, end: int | None):
-    for row in sheet.iter_rows(min_row=start, max_row=end):
-        yield tuple(identifier_value(cell.value, cell.number_format, strict=False) for cell in row)
+def _xlsx_rows(path, sheet, start: int, end: int | None):
+    issues = {}
+    rows = cached_xlsx_rows(path, sheet, start, None, issues=issues, last_row=end)
+    for number, row in enumerate(rows, start):
+        problems = issues.pop(number, {})
+        yield [_PreviewIssue(problems[i]) if i in problems else value for i, value in enumerate(row, 1)]
 
 
 def _range_payload(rows: Iterable[Sequence], sheet_number: int, start: int) -> dict:
@@ -111,7 +130,9 @@ def preview_inquiry_rows(path: Path, sheet_number: int, start: int, end: int | N
         try:
             if not 1 <= sheet_number <= book.nsheets:
                 raise InquiryValidationError("inquiry.preview_sheet", "所选工作表不存在。")
-            return _range_payload(_xls_rows(book.sheet_by_index(sheet_number - 1), start, end), sheet_number, start)
+            sheet = book.sheet_by_index(sheet_number - 1)
+            rows = _xls_rows(sheet, start, end, empty_formulas=xls_empty_formulas(sheet))
+            return _range_payload(rows, sheet_number, start)
         finally:
             book.release_resources()
     workbook = load_workbook(path, read_only=True, data_only=True)
@@ -121,7 +142,7 @@ def preview_inquiry_rows(path: Path, sheet_number: int, start: int, end: int | N
             raise InquiryValidationError("inquiry.preview_sheet", "所选工作表不存在。")
         sheet = sheets[sheet_number - 1]
         sheet.reset_dimensions()
-        return _range_payload(_xlsx_rows(sheet, start, end), sheet_number, start)
+        return _range_payload(_xlsx_rows(path, sheet, start, end), sheet_number, start)
     finally:
         workbook.close()
 
@@ -134,16 +155,20 @@ def preview_inquiry_columns(
     match_columns: Sequence[int] | None = None,
 ) -> dict:
     if inquiry_path.suffix.lower() == ".xls":
-        book = xlrd.open_workbook(
+        with xlrd.open_workbook(
             str(inquiry_path),
             formatting_info=True,
             ignore_workbook_corruption=True,
             ragged_rows=max_cols is None,
-        )
-        sheet = book.sheet_by_index(0)
-        if max_cols is None:
-            sheets = [(item.name, partial(_xls_rows, item)) for item in book.sheets()]
-            return _workbook_preview(sheets, max_rows, header_rows or {}, match_columns)
+            on_demand=True,
+        ) as book:
+            sheet = book.sheet_by_index(0)
+            if max_cols is None:
+                sheets = [
+                    (item.name, partial(_xls_rows, item, empty_formulas=xls_empty_formulas(item)))
+                    for item in book.sheets()
+                ]
+                return _workbook_preview(sheets, max_rows, header_rows or {}, match_columns)
         cols = min(sheet.ncols, max_cols)
         rows = [row[:cols] for row in _xls_rows(sheet, 1, max_rows)]
         return {
@@ -159,10 +184,10 @@ def preview_inquiry_columns(
             # Read actual row widths so trailing formatting never pads every row to XFD.
             for item in workbook.worksheets:
                 item.reset_dimensions()
-            sheets = [(item.title, partial(_xlsx_rows, item)) for item in workbook.worksheets]
+            sheets = [(item.title, partial(_xlsx_rows, inquiry_path, item)) for item in workbook.worksheets]
             return _workbook_preview(sheets, max_rows, header_rows or {}, match_columns)
         rows = []
-        for values in _xlsx_rows(sheet, 1, max_rows):
+        for values in _xlsx_rows(inquiry_path, sheet, 1, max_rows):
             rows.append(list(values[:max_cols]))
         cols = min(max((len(row) for row in rows), default=0), max_cols)
         rows = [row + [None] * (cols - len(row)) for row in rows]

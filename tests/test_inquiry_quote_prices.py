@@ -48,7 +48,7 @@ class TestInquiryQuotePrices(WebAppTestBase):
                 "bld_no": code, "oe_no_1": "OE-" + code, "price_cny": price, "active": "1",
             }, actor="tester")
 
-    def upload(self, rows, *, suffix="xlsx", cached=None, expected_error=None):
+    def upload(self, rows, *, suffix="xlsx", cached=None):
         self.login()
         source = io.BytesIO()
         values = [["客户编码", "参考号"], *rows]
@@ -79,12 +79,8 @@ class TestInquiryQuotePrices(WebAppTestBase):
         }
         result = self.client.post("/match/column", data=selection)
         self.assertEqual(result.status_code, 200)
-        if expected_error:
-            self.assertIn(expected_error, result.get_data(as_text=True))
-            self.assertNotIn('id="inquiry-quote-prices"', result.get_data(as_text=True))
-        else:
-            self.assertIn('id="inquiry-quote-prices"', result.get_data(as_text=True))
-            selection["preview_rows"] = FormFields(result.text).forms["/match/write-quotes"]["preview_rows"]
+        self.assertIn('id="inquiry-quote-prices"', result.get_data(as_text=True))
+        selection["preview_rows"] = FormFields(result.text).forms["/match/write-quotes"]["preview_rows"]
         return {**selection, "customer_name": "报价确认客户", "price_mode": "tax"}
 
     def write(self, form, *, choices=None, status=200):
@@ -140,18 +136,19 @@ class TestInquiryQuotePrices(WebAppTestBase):
             book.close()
         self.assertEqual(Path(form["upload_path"]).read_bytes(), source)
 
-    def test_missing_or_failed_input_formulas_stop_before_publishing(self):
-        for row, cached, cell in [
-            (["C", "=C2", "OE-KWQ01"], None, "B2"),
-            (["=D2", "OE-KWQ01"], None, "A2"),
-            (["=D2", "OE-KWQ01"], {"A2": ("e", "#REF!")}, "A2"),
-        ]:
-            with self.subTest(cell=cell, cached=cached):
-                message = f"{cell} 公式没有可用的计算结果"
-                form = self.upload([row, ["D", "OE-KWQ02"]], cached=cached, expected_error=message)
-                before = self.state()
-                self.assertIn(message, self.write(form, status=400)["error"])
-                self.assertEqual(self.state(), before)
+    def test_missing_or_failed_formulas_skip_only_unavailable_inputs(self):
+        form = self.upload([
+            ["C", "=C2", "OE-KWQ01"],
+            ["D", "=NA()"],
+            ["=D4", "OE-KWQ01"],
+            ["=D5", "OE-KWQ02"],
+        ], cached={"B3": ("e", "#N/A"), "A5": ("e", "#REF!")})
+        self.assertEqual(json.loads(form["preview_rows"]), {
+            "sheet:1:row:4": ["KWQ01", 80, ""], "sheet:1:row:5": ["KWQ02", 88, ""],
+        })
+        receipt = self.write(form)
+        self.assertEqual(receipt["written"], 2)
+        self.assertEqual([row[3] for row in self.attachment(receipt)], [None, None, "KWQ01", "KWQ02"])
 
     def test_different_choices_per_group_preserve_rows_and_product_corrections(self):
         form = self.upload([

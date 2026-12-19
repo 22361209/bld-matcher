@@ -3,11 +3,13 @@ from __future__ import annotations
 from bisect import bisect_left, bisect_right
 from collections.abc import Sequence
 
-from openpyxl.styles import Alignment, Font
+from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import column_index_from_string
 
 from .reader import has_source_value
 
+
+INQUIRY_WARNING_FILL = PatternFill(fill_type="solid", fgColor="FFFFFF00")
 
 # An explicit alignment also forces an XF record for workbook-default fonts.
 # Otherwise Excel can display a formatted destination column's font instead.

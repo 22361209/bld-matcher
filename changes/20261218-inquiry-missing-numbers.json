@@ -1,0 +1,14 @@
+{
+  "date": "2026-12-18",
+  "version": "unreleased",
+  "title": "询价跳过无法读取的号码",
+  "entries": [
+    "询价按 Excel 已保存的公式结果匹配。确定为空的单元格直接跳过；公式没有可用结果或 Excel 错误值时，同一行其他号码继续正常匹配。",
+    "下载结果和报价附件在相应行的 BLD 结果单元格标黄，不修改客户源文件；无有效号码的行不出价。"
+  ],
+  "impact": {
+    "data": "none",
+    "api": "compatible",
+    "operations": "quick-update"
+  }
+}

@@ -179,9 +179,8 @@ def _append_rows(
             continue
         inquiry_oe = _combined_match_text(match_values)
         inquiry_desc = _cell_from_values(values, columns["description"]) if "description" in columns else ""
-        if not str(inquiry_name or "").strip() and not str(inquiry_oe or "").strip():
+        if not inquiry_oe and not str(inquiry_name or "").strip():
             continue
-
         adjustment_key = workbook_row_adjustment_key(layout.sheet_number, row_index)
         adjustment = (adjustments or {}).get(adjustment_key)
         inquiry_oe, match, tax_price_override, adjustment_note = match_inquiry_row(
@@ -248,7 +247,7 @@ def analyze_xlsx_with_bld(
     header_rows: dict[int, int] | None = None,
     *,
     number_list: bool = False,
-    write_sheet: Callable[[SheetLayout, list[dict]], None] | None = None,
+    write_sheet: Callable[[SheetLayout, list[dict], set[int]], None] | None = None,
 ) -> dict:
     workbook = load_workbook(inquiry_path, read_only=True, data_only=True)
     try:
@@ -262,6 +261,7 @@ def analyze_xlsx_with_bld(
         for sheet_number, sheet in enumerate(workbook.worksheets, start=1):
             sheet.reset_dimensions()
             override = (header_rows or {}).get(sheet_number)
+            issues = {} if manual_match_columns or write_sheet else None
             if not manual_match_columns:
                 first_rows = list(sheet.iter_rows(min_row=1, max_row=20, values_only=True))
                 if not first_rows:
@@ -272,7 +272,7 @@ def analyze_xlsx_with_bld(
             else:
                 selected_match_columns = [column + 1 for column in manual_match_columns]
                 header_row, headers = read_only_xlsx_header(
-                    inquiry_path, sheet, manual_match_columns, override, include_headers=True,
+                    inquiry_path, sheet, manual_match_columns, override, include_headers=True, issues=issues,
                 )
                 if header_row is None:
                     continue
@@ -295,13 +295,17 @@ def analyze_xlsx_with_bld(
                 repeated_header=None if number_list or not header_row else header_signature(headers),
             )
             first_result = len(summary["rows"])
-            with closing(cached_xlsx_rows(inquiry_path, sheet, first_data_row, inputs, identifiers=identifiers)) as rows:
+            with closing(cached_xlsx_rows(
+                inquiry_path, sheet, first_data_row, inputs, identifiers=identifiers, issues=issues,
+            )) as rows:
                 consumed_adjustment_keys.update(_append_rows(
                     summary, catalog, rows, layout, price_mode=price_mode, customer_code_column=customer_code_column,
                     adjustments=adjustments, source=source,
                 ))
             if write_sheet:
-                write_sheet(layout, summary["rows"][first_result:])
+                assert issues is not None  # Export always inspects input issues.
+                warnings = {number for number, cells in issues.items() if identifiers.intersection(cells)}
+                write_sheet(layout, summary["rows"][first_result:], warnings)
             if source is not None:
                 source.append_to(summary["source_sheets"])
 

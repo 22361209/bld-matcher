@@ -6,6 +6,7 @@ from struct import pack
 from uuid import uuid4
 
 from openpyxl import Workbook, load_workbook
+import xlrd
 import xlwt
 
 from tests.test_web_inquiry_headerless import FormFields, exported_rows, source_workbook
@@ -32,6 +33,36 @@ def numbered_workbook(suffix: str, *, code_format: str = "0000000", history: boo
                 sheet.write(r, c, value, xlwt.easyxf(num_format_str=formats[c] if r else "General"))
     book.save(output)
     return output.getvalue()
+
+
+def yellow_result_rows(content, suffix):
+    """Inspect the generated BLD cells, not any formatting in the source columns."""
+    yellow = {}
+    if suffix == ".xls":
+        with xlrd.open_workbook(file_contents=content, formatting_info=True) as book:
+            for sheet in book.sheets():
+                yellow[sheet.name] = set()
+                col = next((i for row in range(sheet.nrows) for i, value in enumerate(sheet.row_values(row))
+                            if value == "BLD NO."), None)
+                if col is None:
+                    continue
+                for row in range(sheet.nrows):
+                    fill = book.xf_list[sheet.cell_xf_index(row, col)].background
+                    if fill.fill_pattern == 1 and book.colour_map[fill.pattern_colour_index] == (255, 255, 0):
+                        yellow[sheet.name].add(row + 1)
+    else:
+        with BytesIO(content) as stream:
+            book = load_workbook(stream, data_only=True)
+            try:
+                for sheet in book.worksheets:
+                    col = next((cell.column for row in sheet for cell in row if cell.value == "BLD NO."), None)
+                    yellow[sheet.title] = {
+                        cell.row for (row, column), cell in sheet._cells.items()
+                        if column == col and cell.fill.patternType == "solid" and cell.fill.fgColor.rgb == "FFFFFF00"
+                    }
+            finally:
+                book.close()
+    return yellow
 
 
 class TestInquiryInputRules(WebAppTestBase):
@@ -139,21 +170,36 @@ class TestInquiryInputRules(WebAppTestBase):
                 bad, = self.quotes.preview_import(path, customer_name="号码核对", currency="CNY")["rows"]
                 self.assertIn("B2 号码显示格式", bad["error"])
 
-    def test_selected_biff_formula_or_error_cannot_vanish_as_blank(self):
+    def test_xls_skips_empty_text_and_unavailable_formulas_per_cell(self):
         self.product("K8009LA", "OE-9001", 80)
-        self.product("K8009RA", "OE-9002", 180)
-        header = ("客户编码", "OE号", "原始号")
-        blank = xlwt.Formula("C2")
-        for row, cell in [(("C1", blank, "OE-9001"), "B2"), ((blank, "OE-9001", "C1"), "A2")]:
-            src = source_workbook(".xls", {"询价": [header, row, ("C2", "OE-9002")]})
-            self.select(src, ".xls", ("1",), "0", cell + " 公式缺少计算结果")
-            error = src.replace(pack("<Q", 0xFFFF000000000003), pack("<Q", 0xFFFF0000002A0002), 1)
-            self.select(error, ".xls", ("1",), "0", cell + " 包含 Excel 错误值")
-        src = source_workbook(".xls", {"询价": [(blank,)]})
-        self.select(src, ".xls", ("0",), "", "A1 公式缺少计算结果")
-        src = source_workbook(".xls", {"询价": [header, ("", "OE-9001", blank)]})
-        (record,), _ = self.written(self.select(src, ".xls", ("1",), "0"))
-        self.assertEqual((record.bld_no, record.customer_product_code), ("K8009LA", ""))
+        self.product("K8009RA", "9002", 180)
+        book = xlwt.Workbook()
+        sheet = book.add_sheet("询价")
+        sheet.row(0).set_cell_error(1, 42)
+        sheet.write(1, 1, "OE号")
+        sheet.write(2, 1, xlwt.Formula("9000+2"))
+        sheet.row(3).set_cell_text(1, "")  # LABELSST empty text, not a BLANK record.
+        sheet.write(4, 1, xlwt.Formula("D5"))
+        sheet.row(5).set_cell_error(0, 42)
+        sheet.row(5).set_cell_error(1, 42)
+        sheet.write(5, 2, "OE-9001")
+        sheet.row(5).set_cell_error(3, 42)
+        output = BytesIO()
+        book.save(output)
+        src = output.getvalue().replace(pack("<Q", 0xFFFF000000000003), pack("<d", 9002), 1)
+        form = self.select(src, ".xls", ("1", "2"), "0")
+        self.assertEqual(json.loads(form["preview_rows"]), {
+            "sheet:1:row:3": ["K8009RA", 180, ""], "sheet:1:row:6": ["K8009LA", 80, ""],
+        })
+        page = self.client.post("/match/column", data=form).text
+        self.assertIn("共 2 行，命中 2 行", page)
+        self.assertNotIn("data-input-supplement", page)
+        self.assertNotIn('data-source-key="sheet:1:row:4"', page)
+        records, attachment = self.written(form)
+        self.assertCountEqual([(r.bld_no, r.customer_product_code) for r in records], [("K8009LA", ""), ("K8009RA", "")])
+        rows = exported_rows(attachment, ".xls")["询价"]
+        self.assertEqual([row[4] for row in rows[2:]], ["K8009RA", "", "", "K8009LA"])
+        self.assertEqual(yellow_result_rows(attachment, ".xls"), {"询价": {5, 6}})
 
     def test_catalog_codes_do_not_join_two_numbers_or_replace_bld(self):
         self.product("K7731LA", "ABC123", 80)
@@ -240,21 +286,106 @@ class TestInquiryInputRules(WebAppTestBase):
         records, _ = self.written(form)
         self.assertCountEqual([(r.bld_no, r.tax_price) for r in records], [(kit, 123), ("K900L", 60)])
 
-    def test_xlsx_cell_error_is_rejected_only_for_selected_inputs(self):
+    def test_xlsx_skips_errors_but_keeps_literal_text_and_other_match_columns(self):
         self.product("K7041R", "REF", 38)
         header = ("客户编码", "OE号", "说明")
-        for row, address in [(("C1", "#REF!", ""), "B2"), (("#N/A", "REF", ""), "A2")]:
-            self.select(source_workbook(".xlsx", {"询价": [header, row]}), ".xlsx", ("1",), "0",
-                        address + " 包含 Excel 错误值")
         book = Workbook()
         book.active.append(header)
         book.active.append(["#N/A", "#REF!", "#REF!"])
         for cell in ("A2", "B2"):
             book.active[cell].data_type = "s"
+        book.active.append(["C1", "#REF!", "=D3"])
+        book.active.append(["#N/A", "#REF!", "REF"])
         buf = BytesIO()
         book.save(buf)
-        form = self.select(buf.getvalue(), ".xlsx", ("1",), "0")
-        self.assertEqual(json.loads(form["preview_rows"])["sheet:1:row:2"], ["K7041R", 38, "#N/A"])
+        form = self.select(buf.getvalue(), ".xlsx", ("1", "2"), "0")
+        self.assertEqual(json.loads(form["preview_rows"]), {
+            "sheet:1:row:2": ["K7041R", 38, "#N/A"], "sheet:1:row:4": ["K7041R", 38, ""],
+        })
+        records, attachment = self.written(form)
+        self.assertEqual(len(records), 2)
+        self.assertEqual(yellow_result_rows(attachment, ".xlsx"), {"Sheet": {2, 3, 4}})
+
+    def test_headerless_formula_only_sheet_exports_yellow_without_quote(self):
+        for suffix in (".xls", ".xlsx"):
+            with self.subTest(suffix=suffix):
+                formula = xlwt.Formula("B1") if suffix == ".xls" else "=B1"
+                content = source_workbook(suffix, {"询价": [(formula,)]})
+                upload = self.client.post("/match", data={"inquiry": (BytesIO(content), "empty" + suffix)})
+                self.assertIn('data-column-label="A"', upload.text)
+                data = FormFields(upload.text).forms["/match/column"]
+                page = self.client.post("/match/column", data=data).text
+                self.assertNotIn("data-input-supplement", page)
+                self.assertIn("共 0 行，命中 0 行，未找到 0 行", page)
+                form = FormFields(page).forms["/match/download"]
+                link = self.client.post("/match/download", data=form, headers=JSON)
+                self.assertEqual(link.status_code, 200, link.text)
+                with self.client.get(link.json["download_url"]) as download:
+                    self.assertEqual(download.status_code, 200)
+                    self.assertEqual(yellow_result_rows(download.data, suffix), {"询价": {2}})
+                    self.assertFalse(exported_rows(download.data, suffix)["询价"][1][1])
+
+    def test_only_unavailable_business_inputs_mark_download_and_quote(self):
+        from tests.test_inquiry_quote_prices import cached_formulas
+
+        self.product("K8820LA", "KNOWN-X8820", 83)
+        for suffix in (".xls", ".xlsx"):
+            with self.subTest(suffix=suffix):
+                def formula(cell):
+                    return xlwt.Formula(cell) if suffix == ".xls" else f"={cell}"
+                source = source_workbook(suffix, {
+                    "Alpha": [
+                        ("客户编码", "OE号", "参考号", "备注"),
+                        ("A2", "KNOWN-X8820", formula("D2"), None),
+                        ("A3", None, formula("D3") if suffix == ".xlsx" else "", None),
+                        ("A4", "KNOWN-X8820", None, formula("E4")),
+                        ("A5", None, formula("D5"), None),
+                    ],
+                    "Beta": [
+                        ("客户编码", "OE号", "参考号", "备注"),
+                        ("B2", "KNOWN-X8820", "", None),
+                        ("B3", "KNOWN-X8820", None, None),
+                    ],
+                })
+                if suffix == ".xlsx":
+                    source = cached_formulas(BytesIO(source), {"C3": ("str", "")}).getvalue()
+                form = self.select(source, suffix, ("1", "2"), "0")
+                self.assertEqual(set(json.loads(form["preview_rows"])), {
+                    "sheet:1:row:2", "sheet:1:row:4", "sheet:2:row:2", "sheet:2:row:3",
+                })
+                link = self.client.post("/match/download", data=form, headers=JSON)
+                self.assertEqual(link.status_code, 200, link.text)
+                with self.client.get(link.json["download_url"]) as download:
+                    self.assertEqual(download.status_code, 200)
+                    self.assertEqual(yellow_result_rows(download.data, suffix), {"Alpha": {2, 5}, "Beta": set()})
+                records, attachment = self.written(form)
+                self.assertCountEqual([r.customer_product_code for r in records], ["A2", "A4", "B2", "B3"])
+                self.assertEqual(yellow_result_rows(attachment, suffix), {"Alpha": {2, 5}, "Beta": set()})
+                rows = exported_rows(attachment, suffix)["Alpha"]
+                self.assertEqual(tuple(rows[1][4:6]), ("K8820LA", 83))
+                self.assertFalse(rows[4][4])
+                self.assertEqual(self.root.joinpath(form["upload_path"]).read_bytes(), source)
+
+    def test_automatic_file_match_keeps_name_only_unmatched_rows(self):
+        self.product("K8821L", "KNOWN-X8821", 83)
+        token = self.create_internal_api_token(scopes=["inquiries:run", "artifacts:read"])
+        for suffix in (".xls", ".xlsx"):
+            with self.subTest(suffix=suffix):
+                path = self.root / "uploads" / ("automatic" + suffix)
+                path.parent.mkdir(exist_ok=True, parents=True)
+                path.write_bytes(source_workbook(suffix, {"询价": [
+                    ("产品名称", "OE号"),
+                    ("目录中不存在的品名", None),
+                    ("已有号码", "KNOWN-X8821"),
+                ]}))
+                response = self.client.post("/api/internal/inquiry/file",
+                    headers={"Authorization": f"Bearer {token}"},
+                    json={"file_path": str(path), "price_mode": "tax", "export": False})
+                self.assertEqual(response.status_code, 200, response.text)
+                result = response.json
+                summary = result["summary"]
+                self.assertEqual((summary["total_rows"], summary["matched_count"], summary["unmatched_count"]), (2, 1, 1))
+                self.assertEqual([row["bld_no"] for row in result["rows"]], ["", "K8821L"])
 
     def test_legacy_api_requires_explicit_duplicate_columns(self):
         self.product("K7042R", "ABC7042", 80)
