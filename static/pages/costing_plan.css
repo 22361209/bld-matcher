@@ -1,0 +1,19 @@
+dialog.cost-plan { width: min(39rem, 94vw); max-height: 88dvh; overflow: auto; }
+.cost-plan header h2 { margin: 0 0 1rem; font-size: 18px; }
+.cost-plan form { margin: .7rem 0 0; }
+.cost-plan .cost-plan-line { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; }
+.cost-plan-line > label { flex: 1 1 12rem; min-width: 0; }
+.cost-plan label { display: block; }
+.cost-plan label > :is(select, input:not([type=checkbox])) { display: block; width: 100%; margin-top: .25rem; }
+.cost-plan fieldset { margin: .75rem 0; }
+.cost-plan-checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: .65rem; }
+.cost-plan-checks input { width: auto; }
+.cost-plan :is(.cost-plan-hint, [role=status], dd) { overflow-wrap: anywhere; }
+.cost-plan-hint { margin: .6rem 0; color: var(--linear-muted); font-size: 13px; }
+.cost-plan [role=status]:empty { display: none; }
+.cost-plan [data-plan-result] { border-block: 1px solid var(--linear-border); margin: 1rem 0; }
+.cost-plan dl { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .25rem .65rem; }
+.cost-plan dt, .cost-plan dd { font-size: 13px; line-height: 1.5; }
+.cost-plan dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.cost-plan [data-plan-compute] > label { margin-top: .8rem; }
+.cost-plan .form-actions { display: flex; justify-content: end; flex-wrap: wrap; gap: .45rem; }

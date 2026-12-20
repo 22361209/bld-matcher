@@ -1,7 +1,7 @@
 """Main application routes use the existing account, permissions and CSRF boundary."""
 from __future__ import annotations
 
-from flask import Blueprint, flash, redirect, render_template, request, url_for
+from flask import Blueprint, flash, jsonify, redirect, render_template, request, url_for
 
 from app.security import actor_name, permission_required
 
@@ -9,6 +9,7 @@ from . import web_handlers as views
 from .category_service import CategoryService
 from .domain import CostingConflict, CostingValidationError
 from .line_categories import CATEGORY_ROLES
+from .plan_calculation import calculate_plan, find_models
 from .web_support import register_error_handlers, service
 
 
@@ -20,6 +21,22 @@ register_error_handlers(costing)
 @permission_required("view_costs")
 def index():
     return views.index()
+
+
+@costing.get("/plans/models")
+@permission_required("view_costs")
+@permission_required("view_cost_details")
+def plan_models():
+    return jsonify(ok=True, **find_models(service(), request.args.get("q", "")))
+
+
+@costing.get("/plans/calculate")
+@permission_required("view_costs")
+@permission_required("view_cost_details")
+def plan_calculation():
+    return jsonify(ok=True, result=calculate_plan(
+        service(), request.args.get("model", ""), request.args.getlist("group"),
+    ))
 
 
 @costing.get("/rules")

@@ -589,6 +589,20 @@
       "rule": "/costs/parts/suppliers/delete"
     },
     {
+      "endpoint": "costing.plan_calculation",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/costs/plans/calculate"
+    },
+    {
+      "endpoint": "costing.plan_models",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/costs/plans/models"
+    },
+    {
       "endpoint": "costing.preview",
       "methods": [
         "POST"

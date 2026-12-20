@@ -228,6 +228,15 @@ class CostingService:
                 raise CostingNotFound()
             return displayed_cost(record)
 
+    def find_exact_model(self, code: str) -> dict | None:
+        """Read a model's identity for the plan selector without recalculating the sheet."""
+        normalized = text(code, "q").upper()
+        if not normalized:
+            return None
+        with self._uow(False) as uow:
+            row = uow.repository.find_code(normalized)
+        return {key: row[key] for key in ("id", "code", "kind")} if row is not None else None
+
     @staticmethod
     def _actor(actor: str) -> str:
         actor = text(actor, "actor")

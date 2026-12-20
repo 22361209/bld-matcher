@@ -1,0 +1,46 @@
+<dialog class="dialog-panel cost-plan" data-cost-plan
+        data-owner="{{ g.user.id }}" data-models-url="{{ url_for('costing.plan_models') }}"
+        data-calculate-url="{{ url_for('costing.plan_calculation') }}" aria-labelledby="cost-plan-title">
+  <header><h2 id="cost-plan-title">按方案测算</h2></header>
+  <div data-plan-run>
+    <div class="cost-plan-line">
+      <label>测算方案<select data-plan-select></select></label>
+      <button class="linear-button subtle" type="button" data-plan-manage>管理方案</button>
+    </div>
+    <p class="cost-plan-hint">先选方案，再查找型号。结果只供参考，不会写回成本单。</p>
+    <form class="cost-plan-line" data-plan-search>
+      <label>型号<input type="search" maxlength="240" placeholder="输入 BLD 型号" data-plan-query></label>
+      <button class="linear-button subtle" type="submit" data-plan-find disabled>查找型号</button>
+    </form>
+    <form data-plan-compute>
+      <label>选择型号<select data-plan-model disabled><option value="">请先查找型号</option></select></label>
+      <p role="status" aria-live="polite" data-plan-status></p>
+      <section data-plan-result hidden aria-label="测算结果"></section>
+      <div class="form-actions">
+        <button type="button" class="linear-button subtle" data-plan-close>关闭</button>
+        <button type="submit" class="linear-button primary" data-plan-calculate disabled>测算</button>
+      </div>
+    </form>
+  </div>
+  <form data-plan-editor hidden>
+    <div class="cost-plan-line">
+      <label>编辑方案<select data-plan-existing></select></label>
+    </div>
+    <label>方案名称<input data-plan-name required maxlength="40" placeholder="例如：总成不带球头"></label>
+    <fieldset>
+      <legend>按归属选择核算类别（可多选）</legend>
+      <div class="cost-plan-checks">
+        {% for group in costing_plan_groups %}
+        <label><input type="checkbox" value="{{ group }}"> {{ group }}</label>
+        {% endfor %}
+      </div>
+    </fieldset>
+    <p class="cost-plan-hint">方案只保存到当前账号使用的浏览器，不会同步到其他设备。</p>
+    <p role="status" aria-live="polite" data-plan-editor-status></p>
+    <div class="form-actions">
+      <button type="button" class="linear-button danger" data-plan-delete hidden>删除方案</button>
+      <button type="button" class="linear-button subtle" data-plan-back>返回测算</button>
+      <button type="submit" class="linear-button primary">保存方案</button>
+    </div>
+  </form>
+</dialog>
