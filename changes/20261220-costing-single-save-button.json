@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-20",
+  "version": "unreleased",
+  "title": "成本单统一保存和返回入口",
+  "entries": ["成本单只保留左上角「← 成本列表」和右上角「保存成本」，移除汇总区的重复按钮。离开时的未保存提醒保持不变。"],
+  "impact": {"data": "none", "api": "compatible", "operations": "quick-update"}
+}

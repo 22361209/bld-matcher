@@ -21,13 +21,15 @@ sudo -n /usr/local/sbin/rebuild-bld-matcher rebuild
 sudo -n /usr/local/sbin/rebuild-bld-matcher status
 ```
 
-After the administrator installs the backup-capable wrapper and helper from
-`tools/nas/`, `sudo -n /usr/local/sbin/rebuild-bld-matcher backup` stops only the
-BLD container and creates a verified NAS runtime backup. Run it successfully
-before a full rebuild. Failure leaves BLD stopped; do not rebuild until resolved.
+After the administrator installs the current wrapper and helpers from the
+[NAS manual](NAS_DEPLOY.md), `rebuild` checks and, when necessary, creates a
+verified backup under the same release lock. Use `backup` for an explicit
+manual backup, or before using an older wrapper without the integrated gate.
+Backup failure leaves BLD stopped; do not rebuild until resolved.
 
 For quick updates the client invokes `sudo -n /usr/local/sbin/quick-bld-matcher`
-with no arguments and supplies the full Git commit SHA on stdin. See
+with no arguments. Its stdin protocol reads the running manifest, then pins
+activation to the verified Git commit and the same running container/version. See
 [`NAS_DEPLOY.md`](NAS_DEPLOY.md) for installation and permissions. Hidden shell
 sessions may use only these limited commands. If a wrapper is missing or sudo
 rejects it, report the error and use the documented setup in a visible terminal.
@@ -65,6 +67,8 @@ do not change.
 | 群晖，同类改动 | 先在本机验证，再按 [NAS 部署手册](NAS_DEPLOY.md) 从有权限的电脑运行 `uv run python tools/nas_quick_update.py`。该命令会推送干净 `main` 上的已验证提交并发布；群晖只访问自己的 Git 仓库。 |
 | 首次启用、依赖或镜像配置变化、数据库或图片迁移、快速入口提示需完整更新 | 本机使用 `bash tools/docker_local.sh update`；群晖按 [NAS 部署手册](NAS_DEPLOY.md) 走 Git 和受限 `rebuild` 流程。遵守长操作规则。 |
 
+本机和 NAS 共用验收与备份判定：以实际运行版的差异为准，已登记的单页纯展示定向验收，业务、权限、共享组件及未知差异跑全量。能证明不改已有数据、能精确回退才跳过本次发布备份；常规独立备份不变。
+
 发布后核对入口返回的版本和业务探针，再报告成功。对未安装快速入口的目标先完成首次部署。不得通过复制源码、挂载整个工作区或传输运行数据绕过检查。
 
 为快速更新如实填写 `changes/*.json`：纯代码改动可用 `impact.data: "none"`、`impact.api: "compatible"`、`impact.operations: "quick-update"`。涉及依赖、配置或迁移时按实际影响填写，走完整更新。
@@ -74,8 +78,9 @@ do not change.
 The Mac mini local service is managed by Docker Desktop using the explicit
 `compose.local.yml` configuration. Use the `bld-local` project / `bld-matcher-local`
 container in Docker Desktop, or `bash tools/docker_local.sh start|stop|status|logs`.
-The full `update` builds the image, stops the local service, backs up local
-runtime data, applies migrations, and waits for readiness.
+The full `update` checks and builds the image, then stops the local service to
+prove safe rollback and no runtime data changes, or back up before migrations.
+It verifies readiness before reporting success.
 
 Keep `docker-compose.yml` as the NAS configuration. Local Docker commands must
 use the `desktop-linux` context and `compose.local.yml`; never point them at NAS.
@@ -120,9 +125,8 @@ git push nas main
 ssh -i ~/.ssh/bld_matcher_deploy deploy@192.168.110.93
 cd /volume1/docker/bld-matcher
 git fetch origin main
-git reset --hard origin/main
+git merge --ff-only origin/main
 git status -sb
-sudo -n /usr/local/sbin/rebuild-bld-matcher backup
 sudo -n /usr/local/sbin/rebuild-bld-matcher rebuild
 sudo -n /usr/local/sbin/rebuild-bld-matcher status
 ```
@@ -138,7 +142,7 @@ missing or insufficient.
 - Architecture, framework, database, queue, external AI provider, or breaking API changes require an ADR under `docs/adr/`.
 - Existing exceptions are frozen in `policy/legacy_allowlist.json`. Do not add new entries merely to make a check pass.
 - Use exact fractions for every calculation affecting money. Round only at the final business settlement defined in [ADR 0066](docs/adr/0066-exact-money.md). Cover new formulas in the mandatory pricing tests.
-- Before commit, run `uv run python scripts/verify.py`. Deploy through the documented entry point; local quick updates can use the automatic catalog UI gate when eligible. Required checks must pass.
+- Before commit, run `uv run python scripts/verify.py --changed`. Deploy only through the documented entries; they select the required full or focused gate on both targets. GitHub checks are manual only and do not replace release checks.
 
 Full rules live in `PROJECT_CONSTITUTION.md`. The machine-enforced subset lives in `scripts/check_project_contract.py`.
 
@@ -152,7 +156,7 @@ Every user-visible, data, permission, API, configuration, or operational change 
 
 - Follow `changes/README.md` and describe user-visible behavior plus data, API, and operational impact.
 - The system updates page reads change fragments first and keeps `项目交接说明.md` only for historical compatibility.
-- `scripts/check_project_contract.py` enforces the fragment requirement locally and in CI.
+- `scripts/check_project_contract.py` enforces the fragment requirement locally and in the manual GitHub workflow.
 
 For important changes, update:
 

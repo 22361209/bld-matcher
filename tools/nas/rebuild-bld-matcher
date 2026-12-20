@@ -14,20 +14,34 @@ docker_local() {
 compose_local() {
     env -i PATH="$PATH" HOME=/root /usr/local/bin/docker-compose --project-directory "$CHECKOUT" -f "$CHECKOUT/docker-compose.yml" "$@"
 }
-backup_runtime() {
-    [ -f "$HELPER" ] && [ ! -L "$HELPER" ] || die 'Missing installed backup helper.'
-    for path in "$CHECKOUT" "$BACKUPS" "$CHECKOUT/data" "$CHECKOUT/uploads" "$CHECKOUT/outputs" "$CHECKOUT/.env"; do
-        [ "$(readlink -f "$path")" = "$path" ] || die 'Runtime and backup paths must not be symlinks.'
+check_runtime_paths() {
+    for path in "$CHECKOUT" "$CHECKOUT/data" "$CHECKOUT/uploads" "$CHECKOUT/outputs"; do
+        [ -d "$path" ] && [ "$(readlink -f "$path")" = "$path" ] ||
+            die 'Runtime paths must be existing directories, not symlinks.'
     done
-    container=$(docker_local inspect --type container --format '{{.Id}}' bld-matcher)
+    [ -f "$CHECKOUT/.env" ] && [ "$(readlink -f "$CHECKOUT/.env")" = "$CHECKOUT/.env" ] ||
+        die 'Runtime dotenv must be an existing regular file.'
+}
+managed_container() {
+    container=$(docker_local inspect --type container --format '{{.Id}}' bld-matcher) || return 1
     label='{{index .Config.Labels "com.docker.compose.project.working_dir"}}|{{index .Config.Labels "com.docker.compose.service"}}'
     [ "$(docker_local inspect --type container --format "$label" "$container")" = "$CHECKOUT|bld-matcher" ] || die 'Container does not belong to BLD.'
+    printf '%s\n' "$container"
+}
+backup_runtime() {
+    check_runtime_paths
+    [ -f "$HELPER" ] && [ ! -L "$HELPER" ] || die 'Missing installed backup helper.'
+    [ "$(readlink -f "$BACKUPS")" = "$BACKUPS" ] || die 'Backup path must not be a symlink.'
+    container=$(managed_container) || die 'Cannot identify BLD container.'
     image=$(docker_local inspect --type container --format '{{.Image}}' "$container")
     # Check the helper's imports and CLI before causing downtime.
     docker_local run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
         --mount "type=bind,src=$HELPER,dst=/opt/bld-backup/backup_local_runtime.py,readonly" \
         --entrypoint python "$image" /opt/bld-backup/backup_local_runtime.py --help > /dev/null
-    docker_local stop "$container"
+    if [ "$(docker_local inspect --type container --format '{{.State.Running}}' "$container")" != false ]; then
+        docker_local stop "$container"
+    fi
+    no_other_writers || die 'Another running container may write the runtime; stopped without backing up.'
     # Run the installed helper using the current image's Python, without
     # executing checkout code or granting write access to runtime files.
     docker_local run --rm --network host --read-only --cap-drop ALL --cap-add DAC_READ_SEARCH --security-opt no-new-privileges \
@@ -42,6 +56,171 @@ backup_runtime() {
     echo "NAS backup root: $BACKUPS"
 }
 
+pin() {
+    printf '{"services":{"bld-matcher":{"image":"%s"}}}\n' "$2" > "$lock/$1.json"
+}
+compose_pin() {
+    selection=$1
+    shift
+    source_compose="$CHECKOUT/docker-compose.yml"
+    if [ "$selection" != build ]; then source_compose="$lock/pinned-compose.yml"; fi
+    env -i PATH="$PATH" HOME=/root /usr/local/bin/docker-compose --project-name bld-matcher \
+        --project-directory "$CHECKOUT" -f "$source_compose" -f "$lock/$selection.json" "$@"
+}
+file_digest() {
+    digest=$(sha256sum < "$1") || return 1
+    printf '%s\n' "${digest%% *}"
+}
+valid_image() {
+    case "$1" in
+        sha256:*) value=${1#sha256:};;
+        *) return 1;;
+    esac
+    [ "${#value}" -eq 64 ] || return 1
+    case "$value" in *[!0-9a-f]*) return 1;; esac
+}
+container_image() { docker_local inspect --type container --format '{{.Image}}' "$1"; }
+env_fingerprint='import hashlib,json,os; print(hashlib.sha256(json.dumps({k:v for k,v in os.environ.items() if k != "HOSTNAME"},sort_keys=True).encode()).hexdigest())'
+configured_runtime() {
+    template='{{len .Mounts}}{{range .Mounts}}{{printf "\n%s|%s|%s|%v" .Type .Source .Destination .RW}}{{end}}'
+    [ "$(docker_local inspect --type container --format '{{index .Config.Labels "com.docker.compose.project"}}' "$1")" = bld-matcher ] || return 1
+    mounts=$(docker_local inspect --type container --format "$template" "$1") || return 1
+    [ "$(printf '%s\n' "$mounts" | head -1)" = 3 ] || return 1
+    for name in data uploads outputs; do
+        printf '%s\n' "$mounts" | grep -Fxq "bind|$CHECKOUT/$name|/app/$name|true" || return 1
+    done
+    [ "$(docker_local inspect --type container --format '{{json .HostConfig.PortBindings}}' "$1")" = '{"8000/tcp":[{"HostIp":"","HostPort":"5055"}]}' ] &&
+        [ "$(docker_local inspect --type container --format '{{json .Config.Cmd}}|{{json .Config.Entrypoint}}|{{.Config.WorkingDir}}|{{.Config.User}}|{{.HostConfig.RestartPolicy.Name}}' "$1")" = '["python","/app/tools/quick_runtime.py","start"]|null|/app||unless-stopped' ]
+}
+# Compose's check instance must see the same configuration but cannot write
+# release data. JSON override replaces volumes by container destination.
+readonly_pin() {
+    cat > "$lock/check.json" <<EOF
+{"services":{"bld-matcher":{"image":"$candidate","network_mode":"none","read_only":true,"cap_drop":["ALL"],"cap_add":["DAC_READ_SEARCH"],"security_opt":["no-new-privileges"],"tmpfs":["/tmp"],"volumes":["./data:/app/data:ro","./uploads:/app/uploads:ro","./outputs:/app/outputs:ro"]}}}
+EOF
+}
+release_check() {
+    compose_pin check run --rm --no-deps -T --entrypoint python bld-matcher "$@"
+}
+no_other_writers() {
+    containers=$(docker_local ps -q) || return 1
+    for identity in $containers; do
+        sources=$(docker_local inspect --type container --format '{{range .Mounts}}{{if .RW}}{{println .Source}}{{end}}{{end}}' "$identity") || return 1
+        for name in data uploads outputs; do
+            # A parent bind mount can write the same data even though its
+            # destination differs. Do not continue if any overlap is seen.
+            [ -z "$(mount_overlap "$sources" "$CHECKOUT/$name")" ] || return 1
+        done
+    done
+    return 0
+}
+mount_overlap() {
+    printf '%s\n' "$1" | while IFS= read -r source; do
+        [ -n "$source" ] || continue
+        source=$(readlink -f "$source") || { echo unknown; exit 0; }
+        case "$source/" in "$2/"*) echo overlap; exit 0;; esac
+        case "$2/" in "${source%/}/"*) echo overlap; exit 0;; esac
+    done
+}
+proof_inputs() {
+    file_digest "$CHECKOUT/.env" && file_digest "$CHECKOUT/docker-compose.yml"
+}
+freeze_config() {
+    # The trusted image manifest has already matched this Compose source.
+    # A frozen dotenv avoids starting the candidate with a last-second edit.
+    # Do not try to rewrite unfamiliar or interpolated Compose configurations.
+    [ "$(grep -c '^      - \.env$' "$CHECKOUT/docker-compose.yml")" = 3 ] &&
+        ! grep -q '\$' "$CHECKOUT/docker-compose.yml" || return 1
+    cp "$CHECKOUT/.env" "$lock/pinned.env" || return 1
+    sed "s|^      - \.env$|      - $lock/pinned.env|" \
+        "$CHECKOUT/docker-compose.yml" > "$lock/pinned-compose.yml" || return 1
+    [ "$original_config" = "$(proof_inputs)" ] &&
+        [ "$(file_digest "$lock/pinned.env")" = "$(file_digest "$CHECKOUT/.env")" ]
+}
+prepare_code_only() {
+    check_runtime_paths
+    active=$(managed_container) || return 1
+    [ "$(docker_local inspect --type container --format '{{.State.Running}}' "$active")" = true ] || return 1
+    configured_runtime "$active" || return 1
+    old=$(container_image "$active") || return 1
+    valid_image "$old" || return 1
+    mkdir "$lock/evidence" || return 1
+    docker_local exec "$active" python -m tools.local_release_gate running > "$lock/evidence/nas-running.json" || return 1
+    previous_env=$(docker_local exec "$active" python -c "$env_fingerprint") || return 1
+    original_config=$(proof_inputs) || return 1
+    docker_local image tag "$old" bld-matcher:nas-rollback || return 1
+    [ "$(docker_local image inspect --format '{{.Id}}' bld-matcher:nas-rollback)" = "$old" ] || return 1
+    pin build bld-matcher:nas-candidate || return 1
+    compose_pin build build bld-matcher || die 'NAS candidate build failed; previous service not stopped.'
+    candidate=$(docker_local image inspect --format '{{.Id}}' bld-matcher:nas-candidate) || return 1
+    valid_image "$candidate" || return 1
+    [ "$original_config" = "$(proof_inputs)" ] || die 'NAS config changed during build; retry after checking it.'
+    [ "$(managed_container)" = "$active" ] && [ "$(container_image "$active")" = "$old" ] || return 1
+    docker_local run --rm --read-only --network none --entrypoint cat "$old" /app/.quick-baseline.json > "$lock/evidence/nas-old.json" || return 1
+    docker_local image inspect --format '{{json .RootFS.Layers}}' "$old" > "$lock/evidence/nas-layers-old.json" || return 1
+    docker_local image inspect --format '{{json .RootFS.Layers}}' "$candidate" > "$lock/evidence/nas-layers-new.json" || return 1
+    file_digest "$CHECKOUT/docker-compose.yml" > "$lock/evidence/nas-compose.sha" || return 1
+    docker_local run --rm --read-only --network none --cap-drop ALL --security-opt no-new-privileges \
+        --mount "type=bind,src=$lock/evidence,dst=/release-evidence,readonly" --entrypoint python "$candidate" \
+        -m tools.local_release_gate nas-images || return 1
+    # Never use a mutable tag to run the preflight, deploy, or recover.
+    pin previous "$old" && pin candidate "$candidate" && freeze_config && readonly_pin || return 1
+    [ "$(release_check -c "$env_fingerprint")" = "$previous_env" ] || return 1
+    [ "$original_config" = "$(proof_inputs)" ] || die 'NAS config changed during checks; retry after checking it.'
+    docker_local exec "$active" python -m tools.local_release_gate running > "$lock/nas-running-after.json" || return 1
+    cmp -s "$lock/evidence/nas-running.json" "$lock/nas-running-after.json" || return 1
+}
+stopped_proof() {
+    [ "$(managed_container)" = "$active" ] && [ "$(container_image "$active")" = "$old" ] &&
+        [ "$(docker_local inspect --type container --format '{{.State.Running}}' "$active")" = false ] &&
+        [ "$(docker_local image inspect --format '{{.Id}}' bld-matcher:nas-rollback)" = "$old" ] &&
+        [ "$original_config" = "$(proof_inputs)" ] && no_other_writers
+}
+recreate_and_probe() {
+    compose_pin "$1" up -d --no-build --no-deps --force-recreate bld-matcher || return 1
+    current=$(managed_container) || return 1
+    [ "$(container_image "$current")" = "$2" ] &&
+        configured_runtime "$current" &&
+        [ "$(docker_local exec "$current" python -c "$env_fingerprint")" = "$previous_env" ] &&
+        docker_local exec "$current" python -m tools.local_release_gate running > /dev/null
+}
+rebuild_runtime() {
+    if prepare_code_only; then
+        docker_local stop "$active"
+        stopped_proof || die 'NAS stopped state changed or another process can write runtime; stopped without migrating.'
+        if ! before=$(release_check -m tools.local_release_gate nas-state); then
+            # Missing evidence (without a running writer) takes the backup path.
+            stopped_proof || die 'Cannot establish a stable stopped NAS runtime.'
+            backup_and_rebuild
+            return
+        fi
+        # Always verify the stopped state even when the candidate needs a migration.
+        actions_ok=false
+        if release_check -m tools.local_release_gate actions; then actions_ok=true; fi
+        after=$(release_check -m tools.local_release_gate nas-state) || die 'Cannot recheck stopped NAS runtime.'
+        stopped_proof && [ "$before" = "$after" ] || die 'NAS runtime changed during preflight; stopped without migrating.'
+        if [ "$actions_ok" = true ]; then
+            echo '数据库和图片无需变更，且原镜像可恢复；跳过发布前备份与独立迁移。'
+            if ! recreate_and_probe candidate "$candidate"; then
+                recreate_and_probe previous "$old" || die 'NAS startup failed and original image could not be verified; did not restore data.'
+                die 'NAS startup failed; previous image restored and passed probes.'
+            fi
+            return
+        fi
+    fi
+    backup_and_rebuild
+}
+backup_and_rebuild() {
+    echo '无法证明无需数据变更且可精确回退，发布前创建成套备份。'
+    original_config=$(proof_inputs) || die 'Cannot record NAS runtime configuration.'
+    backup_runtime
+    [ "$original_config" = "$(proof_inputs)" ] || die 'NAS config changed during backup; stopped without migrating.'
+    no_other_writers || die 'Another running container may write the runtime; stopped without migrating.'
+    compose_local up -d --build
+    current=$(managed_container) || die 'Cannot identify the recreated NAS service.'
+    docker_local exec "$current" python -m tools.local_release_gate running > /dev/null
+}
+
 [ "$(id -u)" = 0 ] || die 'Run through the installed sudo entry.'
 [ "$#" -eq 1 ] || die 'Usage: rebuild-bld-matcher {backup|rebuild|status}'
 case "$1" in
@@ -49,13 +228,13 @@ case "$1" in
         umask 077
         lock=/var/run/quick-bld-matcher.lock
         mkdir "$lock" || die 'Another BLD release is in progress or left a lock.'
-        trap 'rmdir "$lock"' EXIT
+        trap 'rm -f "$lock"/evidence/nas-* "$lock"/nas-running-after.json "$lock"/pinned.env "$lock"/pinned-compose.yml "$lock"/build.json "$lock"/candidate.json "$lock"/previous.json "$lock"/check.json; if [ -d "$lock/evidence" ]; then rmdir "$lock/evidence"; fi; rmdir "$lock"' EXIT
         trap 'exit 1' HUP INT TERM
         cd "$CHECKOUT"
         if [ "$1" = backup ]; then
             backup_runtime
         else
-            compose_local up -d --build
+            rebuild_runtime
         fi
         ;;
     status) compose_local ps ;;

@@ -218,13 +218,67 @@ def pack(source: Path, output: Path) -> None:
             archive.unlink()
 
 
-# These are catalog presentation assets only. Mixed write/export templates,
-# server Python, shared controls, and unknown files always run the full suite.
-CATALOG_UI_ASSETS = frozenset({
-    "static/pages/products.css",
-    "static/pages/product_catalog_columns.css",
-    "static/pages/product_catalog_columns.js",
-})
+# Allow only page-owned presentation assets with an explicit regression suite.
+# Catalog column JS is a pre-existing, audited display-only module. Other JS
+# and shared widgets never qualify based on their filename.
+UI_PROFILES = {
+    "catalog-ui": frozenset({
+        "static/pages/products.css", "static/pages/product_catalog_columns.css",
+        "static/pages/product_catalog_columns.js",
+    }),
+    "costing-ui": frozenset({
+        "static/pages/costing.css", "static/pages/costing_editor_header.css",
+        "static/pages/costing_plan.css", "templates/costing_edit.html",
+    }),
+    "inquiry-ui": frozenset({
+        "static/pages/inquiry.css", "static/pages/inquiry_preview.css", "static/pages/inquiry_result.css",
+    }),
+}
+COST_EDITOR = "templates/costing_edit.html"
+COST_HEADER_SAVE = b'<button class="linear-button primary" type="submit" data-costing-save>'
+COST_HEADER_BACK = b'<a class="link-button costing-back" data-costing-back'
+COST_FOOTER_SAVE = (b'      {% if can_edit %}' + COST_HEADER_SAVE
+                    + '保存成本</button>{% endif %}\n'.encode())
+COST_FOOTER_BACK = (
+    b'      <a class="linear-button subtle" data-costing-back href="{{ url_for(costing_endpoint ~ '
+    + "'.index')".encode() + ' }}">返回列表</a>\n'.encode()
+)
+COST_FOOTER_OPEN = b'    <div class="form-actions">\n'
+COST_FOOTER_CLOSE = b'    </div>\n'
+COST_FOOTER_END = b'  </section>\n</form>'
+
+
+def duplicate_cost_actions_only(candidate: bytes, installed: str | None) -> bool:
+    """Prove byte-for-byte that the only template change is redundant controls."""
+    if (not installed or candidate.count(COST_HEADER_SAVE) != 1
+            or candidate.count(COST_HEADER_BACK) != 1 or candidate.count(COST_FOOTER_END) != 1):
+        return False
+    footer_both = COST_FOOTER_OPEN + COST_FOOTER_SAVE + COST_FOOTER_BACK + COST_FOOTER_CLOSE
+    footer_back = COST_FOOTER_OPEN + COST_FOOTER_BACK + COST_FOOTER_CLOSE
+    if footer_back + COST_FOOTER_END in candidate:
+        possible = (candidate.replace(footer_back + COST_FOOTER_END, footer_both + COST_FOOTER_END),)
+    else:
+        possible = tuple(candidate.replace(COST_FOOTER_END, footer + COST_FOOTER_END)
+                         for footer in (footer_back, footer_both))
+    return any(hashlib.sha256(old).hexdigest() == installed for old in possible)
+
+
+def committed_manifest(archive: Path) -> dict:
+    """Read the runtime manifest of a known Git base without checking it out."""
+    files: dict[str, str] = {}
+    with tarfile.open(archive, mode="r:") as stream:
+        for member in stream:
+            if member.isdir() or excluded(PurePosixPath(member.name)):
+                continue
+            reader = stream.extractfile(member) if member.isfile() else None
+            if reader is None:
+                raise ReleaseError(f"Git 基准含非普通发布文件：{member.name}")
+            with reader:
+                digest = hashlib.sha256()
+                while block := reader.read(1024 * 1024):
+                    digest.update(block)
+                files[member.name] = digest.hexdigest()
+    return {"format": 1, "files": files}
 
 
 def local_gate(archive: Path, deployed_snapshot: Path) -> str:
@@ -247,9 +301,12 @@ def local_gate(archive: Path, deployed_snapshot: Path) -> str:
 
     candidate: dict[str, str] = {}
     fragments: dict[str, dict] = {}
+    editor: bytes | None = None
     with tarfile.open(archive, mode="r:") as source:
         for member in source:
             name = member.name
+            if excluded(PurePosixPath(name)):
+                continue
             if not member.isfile() or name in candidate:
                 raise ReleaseError("候选包不是唯一普通文件的快照。")
             reader = source.extractfile(member)
@@ -264,6 +321,9 @@ def local_gate(archive: Path, deployed_snapshot: Path) -> str:
                     reader.seek(0)
                     payload = json.load(reader)
                     fragments[name] = payload if isinstance(payload, dict) else {}
+                elif name == COST_EDITOR and member.size <= 256 * 1024:
+                    reader.seek(0)
+                    editor = reader.read()
 
     def changed_files(prior: dict[str, str]) -> set[str]:
         return {name for name in prior.keys() | candidate.keys() if prior.get(name) != candidate.get(name)}
@@ -272,12 +332,18 @@ def local_gate(archive: Path, deployed_snapshot: Path) -> str:
         return "rebuild"
 
     changed = changed_files(installed)
-    if not (changed & CATALOG_UI_ASSETS) or not fragments or changed - (CATALOG_UI_ASSETS | fragments.keys()):
+    if not changed:
+        return "none"
+    assets = changed - fragments.keys()
+    if not assets or not fragments:
         return "full"
     if any(fragment.get("impact") != {"data": "none", "api": "compatible", "operations": "quick-update"}
            for fragment in fragments.values()):
         return "full"
-    return "catalog-ui"
+    if COST_EDITOR in assets and (editor is None or not duplicate_cost_actions_only(editor, installed.get(COST_EDITOR))):
+        return "full"
+    # Combining otherwise low-risk changes from different pages is not isolated.
+    return next((gate for gate, allowed in UI_PROFILES.items() if assets <= allowed), "full")
 
 
 def main() -> None:

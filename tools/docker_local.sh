@@ -166,16 +166,21 @@ case "$ACTION" in
       gate=full
     fi
     case "$gate" in
-      catalog-ui)
-        printf '%s\n' '发布门槛：目录界面定向验收。'
-        uv run python scripts/verify.py --catalog-ui
+      catalog-ui|costing-ui|inquiry-ui)
+        printf '发布门槛：%s 定向验收。\n' "$gate"
+        uv run python scripts/verify.py "--$gate" --release-snapshot "$release_temp/deployed.json"
+        ;;
+      none)
+        printf '%s\n' '运行内容未变，无需切换本机 5055。'
+        probe
+        exit 0
         ;;
       rebuild)
         die '候选包含镜像、发布入口或其他受保护改动，须完整更新。'
         ;;
       *)
         printf '%s\n' '发布门槛：全项目回归。'
-        uv run python scripts/verify.py
+        uv run python scripts/verify.py --release-snapshot "$release_temp/deployed.json"
         ;;
     esac
     uv run python tools/quick_release.py pack --source "$PROJECT_DIR" --output "$release_temp/after.tar"

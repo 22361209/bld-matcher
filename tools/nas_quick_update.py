@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 from pathlib import Path
 import re
@@ -14,8 +15,11 @@ from urllib.parse import urlsplit
 
 
 ROOT = Path(__file__).resolve().parents[1]
+if __package__ in {None, ""} and str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 BARE = "/volume1/git/bld-matcher.git"
 WRAPPER = "/usr/local/sbin/quick-bld-matcher"
+UI_GATES = {"catalog-ui", "costing-ui", "inquiry-ui"}
 
 
 def git(*args: str) -> str:
@@ -70,14 +74,45 @@ def check_outgoing_history(base: str, revision: str) -> None:
     check_protected_paths(paths)
 
 
-def verify_commit(revision: str, base: str) -> None:
+def read_deployed(command: list[str]) -> tuple[str, str, str]:
+    response = subprocess.check_output(command, input=b"snapshot\n").decode("utf-8")
+    container, sep, snapshot = response.partition("\n")
+    if not sep or not re.fullmatch(r"[a-f0-9]{64}", container):
+        raise ValueError("NAS 未返回可信运行基线；请先按手册安装新版快速发布入口。")
+    payload = json.loads(snapshot)
+    version = payload.get("version") if isinstance(payload, dict) else None
+    if not isinstance(version, str) or not re.fullmatch(r"(?:image|[a-f0-9]{40})", version):
+        raise ValueError("NAS 未返回有效的运行版本。")
+    return container, version, snapshot
+
+
+def verify_commit(revision: str, base: str, snapshot: str) -> str:
     # A second editor or Codex session can change the worktree during verification.
     # A local object-sharing clone tests the exact bytes we will deliver over Git.
     with tempfile.TemporaryDirectory(prefix="bld-nas-verify-") as folder:
         subprocess.run(["git", "clone", "--quiet", "--shared", "--no-checkout", str(ROOT), folder], check=True)
         subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "checkout", "--quiet", "--detach", revision],
                        cwd=folder, check=True)
-        subprocess.run(["uv", "run", "python", "scripts/verify.py", "--base-ref", base], cwd=folder, check=True)
+        worktree = Path(folder)
+        # The client owns classification. Run it against an immutable checkout
+        # and the running NAS manifest, not the recently pushed bare Git ref.
+        from tools.quick_release import ReleaseError, local_gate, pack
+        with tempfile.TemporaryDirectory(prefix="bld-nas-receipt-") as proof:
+            archive, deployed = Path(proof) / "source.tar", Path(proof) / "deployed.json"
+            deployed.write_text(snapshot, encoding="utf-8")
+            try:
+                pack(worktree, archive)
+                gate = local_gate(archive, deployed)
+            except ReleaseError as exc:
+                raise ValueError(f"快速候选不兼容；请走完整更新：{exc}") from exc
+            if gate == "rebuild":
+                raise ValueError("候选包含受保护文件变化，请走完整更新。")
+            if gate == "none":
+                return gate
+            options = [f"--{gate}"] if gate in UI_GATES else []
+            subprocess.run(["uv", "run", "python", "scripts/verify.py", "--base-ref", base,
+                            *options, "--release-snapshot", str(deployed)], cwd=folder, check=True)
+        return gate
 
 
 def publish(identity_file: Path | None) -> None:
@@ -99,14 +134,19 @@ def publish(identity_file: Path | None) -> None:
                    cwd=ROOT, env=git_env, check=True)
     base = git("rev-parse", "FETCH_HEAD")
     check_outgoing_history(base, revision)
-    verify_commit(revision, base)
+    ssh_port = ["-p", str(port)] if port else []
+    activation = [*ssh, *ssh_port, "-T", target, f"sudo -n {WRAPPER}"]
+    container, active, snapshot = read_deployed(activation)
+    gate = verify_commit(revision, base, snapshot)
+    if gate == "none":
+        print("运行内容没有变化；不发布，也不推送 NAS。", flush=True)
+        return
     if clean_main() != revision or git("remote", "get-url", "--push", "--all", "nas") != remote:
         raise ValueError("验证期间 main 或推送目标已变更，请重新发布。")
     subprocess.run(["git", "push", "--no-follow-tags", "--recurse-submodules=no", remote, f"{revision}:refs/heads/main"],
                    cwd=ROOT, env=git_env, check=True)
     print("Git 推送成功，正在让 NAS 启用该提交。", flush=True)
-    ssh_port = ["-p", str(port)] if port else []
-    subprocess.run([*ssh, *ssh_port, "-T", target, f"sudo -n {WRAPPER}"], input=(revision + "\n").encode(), check=True)
+    subprocess.run(activation, input=f"{revision}\n{container}\n{active}\n".encode(), check=True)
 
 
 def main() -> int:

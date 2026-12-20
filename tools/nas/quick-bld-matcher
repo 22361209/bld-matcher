@@ -57,8 +57,15 @@ main() {
 
     umask 077
     [ "$#" = 0 ] || die '本命令从标准输入接收目标提交，不接受参数。'
-    IFS= read -r revision || die '缺少目标提交。'
-    valid_sha "$revision"
+    IFS= read -r revision || die '缺少请求。'
+    if [ "$revision" != snapshot ]; then
+        valid_sha "$revision"
+        IFS= read -r expected_container || die '缺少已验收的容器。请使用新版客户端。'
+        IFS= read -r expected_active || die '缺少已验收的运行版本。'
+        [ "${#expected_container}" -eq 64 ] || die '无效的容器 ID。'
+        case "$expected_container" in *[!0-9a-f]*) die '无效的容器 ID。';; esac
+        if [ "$expected_active" != image ]; then valid_sha "$expected_active"; fi
+    fi
     # A root-private lock serializes the Git checks with container activation.
     lock=/var/run/quick-bld-matcher.lock
     mkdir "$lock" || die '另一个群晖快速更新正在进行或保留了锁。'
@@ -71,7 +78,13 @@ main() {
     label='{{index .Config.Labels "com.docker.compose.project.working_dir"}}|{{index .Config.Labels "com.docker.compose.service"}}|{{.State.Running}}'
     [ "$(docker_local inspect --type container --format "$label" "$container")" = "$CHECKOUT|bld-matcher|true" ] || die 'NAS 正式容器未运行或不属于本项目。'
     docker_local exec "$container" test -f /app/tools/quick_runtime.py || die '当前镜像还没有快速入口，请先完整发布一次。'
+    if [ "$revision" = snapshot ]; then
+        printf '%s\n' "$container"
+        docker_local exec "$container" python /app/tools/quick_runtime.py verification-snapshot
+        return
+    fi
+    [ "$container" = "$expected_container" ] || die '验收期间容器已更换，请重新验收。'
     sudo -n -H -u deploy -- "$INSTALLED" --archive "$revision" > "$lock/source.tar"
-    docker_local exec -i "$container" python /app/tools/quick_runtime.py apply "$revision" < "$lock/source.tar"
+    docker_local exec -i "$container" python /app/tools/quick_runtime.py apply "$revision" --expected-current "$expected_active" < "$lock/source.tar"
 }
 main "$@"

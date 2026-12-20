@@ -68,7 +68,6 @@
 .costing-issues { margin: 10px 16px; color: var(--linear-text); }
 .costing-issues summary, .costing-history summary { cursor: pointer; font-weight: 600; }
 .costing-issues ul { padding-left: 22px; line-height: 1.7; max-height: 240px; overflow: auto; }
-.costing-summary-section .form-actions { padding: 4px 12px 10px; flex-wrap: wrap; }
 @media (min-width: 1100px) {
   [data-costing-form] {
     display: grid;
@@ -95,8 +94,6 @@
   }
   .costing-price-grid > div:last-child strong { color: var(--linear-accent); font-size: 17px; }
   .costing-price-grid small { grid-column: 1 / -1; }
-  .costing-summary-section .form-actions { border-top: 1px solid var(--linear-line); padding-top: 10px; }
-  .costing-summary-section .form-actions .muted-text { font-size: 12px; }
 }
 .data-grid .costing-edit-table { width: 100%; min-width: 1040px; }
 .costing-edit-table col[data-col="row"] { width: 56px; }

@@ -8,7 +8,10 @@ import tarfile
 import tempfile
 import unittest
 
-from tools.quick_release import ReleaseError, baseline, local_gate, pack, prepare
+from tools.quick_release import (
+    COST_FOOTER_BACK, COST_FOOTER_CLOSE, COST_FOOTER_END, COST_FOOTER_OPEN, COST_FOOTER_SAVE,
+    ReleaseError, baseline, local_gate, pack, prepare,
+)
 
 
 class QuickReleaseTests(unittest.TestCase):
@@ -134,6 +137,29 @@ class QuickReleaseTests(unittest.TestCase):
                     target.unlink()
                 else:
                     target.write_bytes(before)
+
+    def test_cost_template_only_accepts_exact_duplicate_removal(self):
+        path = "templates/costing_edit.html"
+        template = (Path(__file__).resolve().parents[1] / path).read_bytes()
+        footer = COST_FOOTER_OPEN + COST_FOOTER_SAVE + COST_FOOTER_BACK + COST_FOOTER_CLOSE
+        # The checked-in editor may already have neither duplicate.
+        final = template.replace(footer, b"").replace(COST_FOOTER_OPEN + COST_FOOTER_BACK + COST_FOOTER_CLOSE, b"")
+        original = final.replace(COST_FOOTER_END, footer + COST_FOOTER_END)
+        self.write(path, original.decode())
+        baseline(self.src, self.base)
+        self.write(path, final.decode())
+        self.fragment(operations="quick-update")
+        self.assertEqual(self.classify(), "costing-ui")
+        self.write(path, final.decode().replace('type="submit" data-costing-save', 'type="button" data-costing-save'))
+        self.assertEqual(self.classify(), "full")
+
+    def test_inquiry_style_mixed_changes_and_no_runtime_changes(self):
+        self.assertEqual(self.classify(), "none")
+        self.write("static/pages/inquiry_result.css", "/* narrow layout */")
+        self.fragment(operations="quick-update")
+        self.assertEqual(self.classify(), "inquiry-ui")
+        self.write("static/pages/costing_editor_header.css", "/* cost layout */")
+        self.assertEqual(self.classify(), "full")
 
     def test_local_gate_uses_active_snapshot_not_just_baked_image(self):
         self.write("app/modules/costing/service.py", "another hot release")

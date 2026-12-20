@@ -24,6 +24,7 @@ class NasBackupWrapperTest(unittest.TestCase):
         for name in ("data", "uploads", "outputs"):
             (self.checkout / name).mkdir()
         (self.checkout / ".env").write_text("fixture")
+        (self.checkout / "docker-compose.yml").write_bytes((ROOT / "docker-compose.yml").read_bytes())
         self.backups = self.root / "backups"
         self.backups.mkdir()
         self.helper = self.root / "backup.py"
@@ -37,20 +38,77 @@ CHECKOUT={shlex.quote(str(self.checkout))}
 BACKUPS={shlex.quote(str(self.backups))}
 HELPER={shlex.quote(str(self.helper))}
 id() {{ echo 0; }}
+old_image=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+new_image=sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+current_file={shlex.quote(str(self.root / "image"))}
+log={shlex.quote(str(self.log))}
+state_calls={shlex.quote(str(self.root / "state_calls"))}
+file_digest() {{ echo fixture-digest; }}
 docker_local() {{
-    printf '%s\\n' "$*" >> {shlex.quote(str(self.log))}
+    printf '%s\n' "$*" >> "$log"
     case "$1" in
         inspect)
             case "$5" in
                 '{{{{.Id}}}}') echo container-id ;;
-                '{{{{.Image}}}}') echo sha256:fixture ;;
+                '{{{{.Image}}}}')
+                    if [ -f "$current_file" ]; then cat "$current_file"
+                    elif [ "${{PROOF:-}}" = 1 ]; then echo "$old_image"
+                    else echo sha256:fixture; fi ;;
+                '{{{{.State.Running}}}}')
+                    if grep -q '^stop container-id$' "$log"; then echo false; else echo true; fi ;;
+                '{{{{json .HostConfig.PortBindings}}}}') echo '{{"8000/tcp":[{{"HostIp":"","HostPort":"5055"}}]}}' ;;
+                '{{{{index .Config.Labels "com.docker.compose.project"}}}}') echo bld-matcher ;;
+                '{{{{json .Config.Cmd}}}}'*) echo '["python","/app/tools/quick_runtime.py","start"]|null|/app||unless-stopped' ;;
+                '{{{{len .Mounts}}}}'*)
+                    [ "${{PROOF:-}}" = 1 ] || return 1
+                    printf '3\n'
+                    for name in data uploads outputs; do
+                        echo "bind|$CHECKOUT/$name|/app/$name|true"
+                    done ;;
+                '{{{{range .Mounts}}}}'*) echo "$CHECKOUT/data/product_images" ;;
                 *) echo "$CHECKOUT|${{SERVICE:-bld-matcher}}" ;;
             esac ;;
+        image)
+            if [ "$2" = inspect ]; then
+                case "$5" in
+                    bld-matcher:nas-rollback) echo "$old_image" ;;
+                    bld-matcher:nas-candidate) echo "$new_image" ;;
+                    *) echo '[]' ;;
+                esac
+            fi ;;
+        exec)
+            if [ "$4" = -c ]; then echo environment
+            elif [ "${{CASE:-}}" = overlay ] && ! grep -q "^compose up" "$log"; then return 1
+            else echo manifest; fi ;;
+        ps) if [ "${{CASE:-}}" = writer ]; then echo writer-id; fi ;;
         stop) [ "${{FAIL:-}}" != stop ] ;;
-        run) [ "${{FAIL:-}}" != run ] && {{ [ "${{FAIL:-}}" != backup ] || [ "$4" != host ]; }} ;;
+        run)
+            case "$*" in *nas-images) [ "${{CASE:-}}" != incompatible ] || return 1;; esac
+            [ "${{FAIL:-}}" != run ] && {{ [ "${{FAIL:-}}" != backup ] || [ "$4" != host ]; }} ;;
     esac
 }}
-compose_local() {{ echo "compose $*" >> {shlex.quote(str(self.log))}; }}
+compose_local() {{ echo "compose $*" >> "$log"; }}
+compose_pin() {{
+    echo "pin $*" >> "$log"
+    case "$2" in
+        build) [ "${{CASE:-}}" != buildfail ] ;;
+        up)
+            if [ "$1" = candidate ]; then
+                echo "$new_image" > "$current_file"
+                [ "${{CASE:-}}" != rollback ]
+            else
+                echo "$old_image" > "$current_file"
+            fi ;;
+        run)
+            case "$*" in
+                *nas-state)
+                    if [ -e "$state_calls" ] && [ "${{CASE:-}}" = race ]; then echo mutated; else echo stable; fi
+                    touch "$state_calls" ;;
+                *actions) [ "${{CASE:-}}" != migration ] ;;
+                *) if [ "${{CASE:-}}" = environment ]; then echo changed; else echo environment; fi ;;
+            esac ;;
+    esac
+}}
 [ "$(id -u)" = 0 ]""" + main.replace("lock=/var/run/quick-bld-matcher.lock", f"lock={shlex.quote(str(self.lock))}")
 
     def run_wrapper(self, *args, **env):
@@ -99,3 +157,39 @@ compose_local() {{ echo "compose $*" >> {shlex.quote(str(self.log))}; }}
         self.assertEqual(self.run_wrapper("status").returncode, 0)
         self.assertEqual(self.run_wrapper("rebuild").returncode, 0)
         self.assertIn("compose up -d --build", self.calls())
+        self.assertLess(self.calls().index("run --rm --network host"), self.calls().index("compose up -d --build"))
+
+    def test_proven_code_only_rebuild_skips_backup_and_migration(self):
+        result = self.run_wrapper("rebuild", PROOF="1")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr + self.calls())
+        calls = self.calls()
+        self.assertIn("local_release_gate actions", calls)
+        self.assertIn("pin candidate up -d --no-build --no-deps --force-recreate bld-matcher", calls)
+        self.assertNotIn("run --rm --network host", calls)
+        self.assertNotIn("compose up -d --build", calls)
+
+    def test_rebuild_falls_back_to_backup_for_migration_or_uncertain_proof(self):
+        for scenario in ("migration", "environment", "incompatible", "overlay"):
+            with self.subTest(scenario=scenario):
+                self.log.unlink(missing_ok=True)
+                result = self.run_wrapper("rebuild", PROOF="1", CASE=scenario)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr + self.calls())
+                self.assertLess(self.calls().index("run --rm --network host"), self.calls().index("compose up -d --build"))
+                self.assertNotIn("pin candidate up", self.calls())
+
+    def test_changed_data_or_another_writer_stops_without_recreate_or_migration(self):
+        for scenario in ("race", "writer"):
+            with self.subTest(scenario=scenario):
+                self.log.unlink(missing_ok=True)
+                result = self.run_wrapper("rebuild", PROOF="1", CASE=scenario)
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr + self.calls())
+                self.assertNotIn("run --rm --network host", self.calls())
+                self.assertNotIn("pin candidate up", self.calls())
+                self.assertNotIn("compose up", self.calls())
+
+    def test_rebuild_rolls_back_exact_image_on_startup_failure(self):
+        result = self.run_wrapper("rebuild", PROOF="1", CASE="rollback")
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr + self.calls())
+        self.assertIn("previous image restored", result.stderr)
+        self.assertLess(self.calls().index("pin candidate up"), self.calls().index("pin previous up"))
+        self.assertNotIn("run --rm --network host", self.calls())

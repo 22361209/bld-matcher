@@ -1,4 +1,4 @@
-"""Conservative, local-only proof for recreating a container without migrating data."""
+"""Conservative evidence for recreating BLD without changing existing data."""
 from __future__ import annotations
 
 import hashlib
@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 from contextlib import closing
+from typing import Callable
 
 from tools import backup_local_runtime as backup
 from tools import local_cost_cutover as desktop
@@ -96,37 +97,64 @@ def retain(folder: Path) -> None:
     (folder / "retained.json").write_text(json.dumps(identity))
 
 
+def verify_image_scope(active: dict, candidate: dict, compose: str, compose_digest: str,
+                       read_fragment: Callable[[str], bytes]) -> None:
+    before, after = active["files"], candidate["files"]
+    require(active["format"] == candidate["format"] == 1 and
+            {"Dockerfile", compose, "app.py", "app/database.py", "app/migrations.py",
+             "tools/local_release_gate.py", "tools/quick_runtime.py"} <= before.keys(), "镜像清单不完整")
+    require(before[compose] == compose_digest, "部署配置变化")
+    changed = {name for name in before.keys() | after.keys() if before.get(name) != after.get(name)}
+    for name in changed:
+        if name.startswith("static/") and name.endswith(".css"):
+            continue
+        require(re.fullmatch(r"changes/[a-zA-Z0-9-]+\.json", name) and name in after, "超出可确认的纯样式差异")
+        content = read_fragment(name)
+        require(hashlib.sha256(content).hexdigest() == after[name] and json.loads(content)["impact"] ==
+                {"data": "none", "api": "compatible", "operations": "quick-update"}, "发布影响不明")
+    require(not changed or any(p.startswith("changes/") for p in changed), "缺少变更片段")
+
+
+def verify_nas_images(folder: Path) -> None:
+    from tools.quick_runtime import IMAGE
+
+    snapshot = json.loads((folder / "nas-running.json").read_text().splitlines()[-1])
+    old = json.loads((folder / "nas-old.json").read_text())
+    require(snapshot == old, "群晖运行文件与旧镜像不符")
+    previous, candidate = [
+        json.loads((folder / f"nas-layers-{name}.json").read_text()) for name in ("old", "new")
+    ]
+    verify_image_layers(previous, candidate)
+    verify_image_scope(old, json.loads((IMAGE / ".quick-baseline.json").read_text()), "docker-compose.yml",
+                       (folder / "nas-compose.sha").read_text().strip(),
+                       lambda name: (IMAGE / name).read_bytes())
+
+
+def verify_image_layers(previous: list[str], candidate: list[str]) -> None:
+    # The final three Dockerfile layers are source, version and baseline.
+    require(isinstance(previous, list) and isinstance(candidate, list) and
+            len(previous) > 3 and len(candidate) == len(previous) and previous[:-3] == candidate[:-3],
+            "镜像基础层或依赖变化")
+
+
 def prepare(folder: Path) -> None:
     identity = desktop.desktop_identity(stopped=False)
     require(list(identity) == json.loads((folder / "retained.json").read_text())
             and image_info(ROLLBACK)[0] == identity[1], "构建期间原容器或回退镜像变化")
     old, previous = image_info(identity[1])
     candidate, layers = image_info("bld-matcher:local")
-    # The last three Dockerfile layers are source, version and baseline. No new base or packages.
-    require(old == identity[1] and len(previous) > 3 and len(layers) == len(previous)
-            and previous[:-3] == layers[:-3], "镜像基础层或依赖变化")
+    require(old == identity[1], "旧镜像标识变化")
+    verify_image_layers(previous, layers)
     active = json.loads((folder / "running.log").read_text().splitlines()[-1])
     require(active == image_manifest(old), "容器清单与原镜像不符")
     built = image_manifest(candidate)
-    before, after = active["files"], built["files"]
-    require(active["format"] == built["format"] == 1 and
-            {"Dockerfile", "compose.local.yml", "app.py", "app/database.py", "app/migrations.py",
-             "tools/local_release_gate.py", "tools/quick_runtime.py"} <= before.keys(), "镜像清单不完整")
-    require(before["compose.local.yml"] == backup._sha256(backup.PROJECT_DIR / "compose.local.yml"),
-            "部署配置变化")
-    changed = {name for name in before.keys() | after.keys() if before.get(name) != after.get(name)}
-    for name in changed:
-        if name.startswith("static/") and name.endswith(".css"):
-            continue
-        require(name.startswith("changes/") and name in after, "超出可确认的纯样式差异")
-        path = backup.PROJECT_DIR / name
-        require(backup._sha256(path) == after[name] and json.loads(path.read_bytes())["impact"] ==
-                {"data": "none", "api": "compatible", "operations": "quick-update"}, "发布影响不明")
-    require(not changed or any(p.startswith("changes/") for p in changed), "缺少变更片段")
+    verify_image_scope(active, built, "compose.local.yml",
+                       backup._sha256(backup.PROJECT_DIR / "compose.local.yml"),
+                       lambda name: (backup.PROJECT_DIR / name).read_bytes())
     pin(folder, "check.json", candidate, readonly=True)
     pin(folder, "candidate.json", candidate)
     pin(folder, "previous.json", old)
-    (folder / "identity.json").write_text(json.dumps([identity, before["compose.local.yml"]]))
+    (folder / "identity.json").write_text(json.dumps([identity, active["files"]["compose.local.yml"]]))
 
 
 def stopped_state(folder: Path) -> str:
@@ -137,12 +165,16 @@ def stopped_state(folder: Path) -> str:
     backup.ensure_service_stopped()
     project = backup.PROJECT_DIR
     backup._validate_layout(project)
+    return runtime_fingerprint(project, ("compose.local.yml", ".env"))
+
+
+def runtime_fingerprint(project: Path, hashed_files: tuple[str, ...] = ()) -> str:
     digest = hashlib.sha256()
 
     def fail(error: OSError) -> None:
         raise error
 
-    for name in ("compose.local.yml", ".env"):
+    for name in hashed_files:
         digest.update(backup._sha256(project / name).encode())
     for name in backup.RUNTIME_DIRS:
         for parent, dirs, files in os.walk(project / name, onerror=fail):
@@ -156,7 +188,11 @@ def stopped_state(folder: Path) -> str:
 
 
 def main(args: list[str]) -> None:
-    if args == ["running"]:
+    if args == ["nas-images"]:
+        verify_nas_images(Path("/release-evidence"))
+    elif args == ["nas-state"]:
+        print(runtime_fingerprint(Path("/app")))
+    elif args == ["running"]:
         running()
     elif args == ["actions"]:
         check_actions()
@@ -181,7 +217,7 @@ if __name__ == "__main__":
     try:
         main(sys.argv[1:])
     except ValueError as error:
-        sys.exit(f"本机预检：{error}")
+        sys.exit(f"发布预检：{error}")
     except (KeyError, TypeError, AttributeError, IndexError, OSError, sqlite3.Error,
             subprocess.SubprocessError, backup.BackupError) as error:
-        sys.exit(f"本机预检证据不完整：{type(error).__name__}")
+        sys.exit(f"发布预检证据不完整：{type(error).__name__}")

@@ -93,6 +93,24 @@ class CostingFormalWebTest(WebAppTestBase):
         self.assertEqual([template_attributes[name] for name in ("主板", "球座", "电泳")], ["自制", "外购", "委外加工"])
         self.assertNotIn("data-costing-add", editor)
 
+    def test_costing_editor_has_one_save_and_back_action_in_header(self):
+        record = self.service.create(self.payload(), actor="007")
+        edit_url = f"/costs/{record['id']}"
+        for url, action in (("/costs/new", "/costs/new"), (edit_url, edit_url),
+                            (f"/costs/new?copy={record['id']}", "/costs/new")):
+            with self.subTest(url=url):
+                response = self.client.get(url)
+                self.assertEqual(response.status_code, 200)
+                body = response.get_data(as_text=True)
+                form = re.search(r'<form id="costing-editor".*?</form>', body, re.S).group(0)
+                self.assertIn(f'action="{action}" method="post"', form)
+                self.assertEqual(form.count("data-costing-save"), 1)
+                header = re.search(r'<section class="data-section costing-identity">.*?</section>', form, re.S).group(0)
+                self.assertIn('type="submit" data-costing-save>保存成本</button>', header)
+                self.assertIn('form="costing-editor" data-costing-leave-save', body)
+                self.assertEqual(form.count("data-costing-back"), 1)
+                self.assertIn('data-costing-back href="/costs">← 成本列表</a>', header)
+
     def test_disabled_workbook_routes_cannot_add_or_modify_costs(self):
         prior = self.service.create(self.payload(), actor="qa")
         self.assertEqual(self.client.get("/costs/import", headers={"Accept": "application/json"}).status_code, 404)

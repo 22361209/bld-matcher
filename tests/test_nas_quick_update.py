@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -14,6 +16,7 @@ from tools import nas_quick_update as client
 
 
 ROOT = Path(__file__).resolve().parents[1]
+STYLE = "static/pages/products.css"
 
 
 def git(repo: Path, *args: str) -> str:
@@ -33,7 +36,8 @@ class NasQuickUpdateTests(unittest.TestCase):
         git(self.client, "config", "user.email", "test@example.invalid")
         git(self.client, "config", "user.name", "Test Fixture")
         (self.client / ".gitignore").write_text("data/\n.env\n")
-        (self.client / "style.css").write_text("body { color: black; }")
+        (self.client / STYLE).parent.mkdir(parents=True)
+        (self.client / STYLE).write_text("body { color: black; }")
         self.first = self.commit_and_push("initial")
         git(self.root, "clone", str(self.bare), str(self.checkout))
         (self.checkout / "data").mkdir()
@@ -59,25 +63,25 @@ class NasQuickUpdateTests(unittest.TestCase):
         )
 
     def test_fast_forward_packages_exact_commit_and_preserves_runtime_files(self) -> None:
-        (self.client / "style.css").write_text("body { color: blue; }")
+        (self.client / STYLE).write_text("body { color: blue; }")
         target = self.commit_and_push("style")
         result = self.prepare_on_nas(target)
         self.assertEqual(result.returncode, 0, result.stderr)
         tar_path = self.root / "source.tar"
         tar_path.write_bytes(result.stdout)
         with tarfile.open(tar_path) as stream:
-            self.assertEqual(set(stream.getnames()), {".gitignore", "style.css"})
-            self.assertEqual(stream.extractfile("style.css").read(), b"body { color: blue; }")
+            self.assertEqual(set(stream.getnames()), {".gitignore", "static", "static/pages", STYLE})
+            self.assertEqual(stream.extractfile(STYLE).read(), b"body { color: blue; }")
         self.assertEqual(git(self.checkout, "rev-parse", "HEAD"), target)
         self.assertEqual(self.product_db.read_bytes(), b"fixture: private NAS data")
 
     def test_competing_push_dirty_checkout_and_other_origin_are_refused(self) -> None:
-        (self.client / "style.css").write_text("body { color: red; }")
+        (self.client / STYLE).write_text("body { color: red; }")
         target = self.commit_and_push("new main")
         self.assertNotEqual(self.prepare_on_nas(self.first).returncode, 0)
-        (self.checkout / "style.css").write_text("NAS work in progress")
+        (self.checkout / STYLE).write_text("NAS work in progress")
         self.assertNotEqual(self.prepare_on_nas(target).returncode, 0)
-        git(self.checkout, "restore", "style.css")
+        git(self.checkout, "restore", STYLE)
         git(self.checkout, "remote", "set-url", "origin", str(self.client))
         self.assertNotEqual(self.prepare_on_nas(target).returncode, 0)
         self.assertEqual(git(self.checkout, "rev-parse", "HEAD"), self.first)
@@ -92,14 +96,24 @@ class NasQuickUpdateTests(unittest.TestCase):
         self.assertEqual(git(self.checkout, "rev-parse", "HEAD"), self.first)
 
     def test_client_pushes_and_activates_the_verified_sha_via_separate_ssh_calls(self) -> None:
-        (self.client / "style.css").write_text("body { color: orange; }")
-        git(self.client, "commit", "-am", "target")
+        manifest = {"format": 1, "files": {
+            name: hashlib.sha256((self.client / name).read_bytes()).hexdigest()
+            for name in (".gitignore", STYLE)
+        }}
+        snapshot = self.root / "deployed.json"
+        snapshot.write_text(json.dumps({"version": "image", "image": manifest, "active": manifest}))
+        (self.client / STYLE).write_text("body { color: orange; }")
+        (self.client / "changes").mkdir()
+        (self.client / "changes/ui.json").write_text(
+            '{"impact":{"data":"none","api":"compatible","operations":"quick-update"}}')
+        git(self.client, "add", ".")
+        git(self.client, "commit", "-m", "target")
         target = git(self.client, "rev-parse", "HEAD")
         git(self.client, "remote", "add", "nas", "deploy@nas-test:/volume1/git/bld-matcher.git")
         bindir = self.root / "bin"
         bindir.mkdir()
         verifier = bindir / "uv"
-        verifier.write_text('#!/bin/sh\n[ "$*" = "run python scripts/verify.py --base-ref $BASE" ] || exit 1\n'
+        verifier.write_text('#!/bin/sh\n[ "$#" = 8 ] && [ "$7" = --release-snapshot ] && [ -f "$8" ] || exit 1; [ "$1 $2 $3 $4 $5 $6" = "run python scripts/verify.py --base-ref $BASE --catalog-ui" ] || exit 1\n'
                             'git rev-parse HEAD > "$CHECKED"\n')
         verifier.chmod(0o755)
         ssh = bindir / "ssh"
@@ -110,15 +124,24 @@ case "$last" in
     "git-upload-pack "*) exec git-upload-pack "$NAS_BARE";;
     "git-receive-pack "*) test -f "$CHECKED" && exec git-receive-pack "$NAS_BARE";;
     "sudo -n /usr/local/sbin/quick-bld-matcher")
-        cat > "$APPLIED"
-        [ "$(cat "$APPLIED")" = "$(git -C "$NAS_BARE" rev-parse main)" ];;
+        IFS= read -r request
+        if [ "$request" = snapshot ]; then
+            printf '%064d\n' 0
+            cat "$SNAPSHOT"
+        else
+            printf '%s\n' "$request" > "$APPLIED"
+            [ "$request" = "$(git -C "$NAS_BARE" rev-parse main)" ]
+            IFS= read -r container
+            IFS= read -r active
+            [ "$container" = "$(printf '%064d' 0)" ] && [ "$active" = image ]
+        fi;;
     *) exit 42;;
 esac
 """)
         ssh.chmod(0o755)
         applied = self.root / "activated"
         env = {"PATH": str(bindir) + os.pathsep + os.environ["PATH"], "CHECKED": str(self.root / "checked"),
-               "NAS_BARE": str(self.bare), "APPLIED": str(applied), "BASE": self.first}
+               "NAS_BARE": str(self.bare), "APPLIED": str(applied), "BASE": self.first, "SNAPSHOT": str(snapshot)}
         with patch.object(client, "ROOT", self.client), patch.dict(os.environ, env):
             client.publish(None)
         self.assertEqual(git(self.bare, "rev-parse", "main"), target)

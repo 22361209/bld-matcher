@@ -120,10 +120,6 @@
       <label>建议含税单价（手动调整）<input name="suggested_tax_price_override" inputmode="decimal" type="number" min="0" step="any" {{ decimal_input(record.suggested_tax_price_override|default(none)) }} placeholder="留空自动采用最低售价" {% if not can_edit %}readonly{% endif %}><small>清空恢复自动。</small></label>
       <div><span>当前建议含税单价</span><strong data-costing-total="suggested_tax_price">{{ record.suggested_tax_price|default(none)|cost_money }}</strong><small data-costing-price-mode></small></div>
     </div>
-    <div class="form-actions">
-      {% if can_edit %}<button class="linear-button primary" type="submit" data-costing-save>保存成本</button>{% endif %}
-      <a class="linear-button subtle" data-costing-back href="{{ url_for(costing_endpoint ~ '.index') }}">返回列表</a>
-    </div>
   </section>
 </form>
 {% if revisions or (not is_new and record.updated_at) %}

@@ -141,13 +141,13 @@ sudo visudo -c
 uv run python tools/nas_quick_update.py
 ```
 
-可用 `--identity-file PATH` 指定该电脑的私钥。默认查找用户目录下的 `.ssh/bld_matcher_deploy`，也支持 OpenSSH 配置与 ssh-agent。入口以无交互模式取回 NAS 的 main，检查待推送历史中的运行文件，随后在本地临时 Git 副本检出指定提交并执行完整验收（`uv run python scripts/verify.py --base-ref <NAS原提交>`），通过后将同一提交快进推送到 `nas/main`，随后通过 SSH 请求群晖启用这个提交。不同电脑使用同一个 NAS remote 和非强制推送，即可接续发布。
+可用 `--identity-file PATH` 指定该电脑的私钥。入口无交互读取 NAS 的 Git main 与**实际服务**的镜像、运行版本清单，检查待推送历史，随后在本地临时副本对确切候选使用和 5055 相同的定向/全量规则。文档、测试等未改变运行内容时不切换服务。测试通过才快进推送并请求启用；服务器再次比对验收时的容器和运行版本，变化则拒绝切换。装有旧版本的受限脚本时先按本节重新安装，不按 Git 分支猜测运行基线。
 
 群晖受限入口检查正式容器的身份，以 `deploy` 身份核对本地 Git 来源、受保护运行路径和干净的工作树。NAS 仅快进到已验证提交，从自己的 bare 仓库导出对应源码，交给容器内的发布工具判定、切换和探测。源代码需与容器的依赖和迁移基线兼容。快速更新失败时请查看报错；Git 推送和服务启用是两个独立的结果，即使 Git 已到目标提交，服务也可能仍运行旧版。依赖、迁移等超出快速范围的改动须走完整发布。群晖自己的 `.env` 独立存放，脚本无法从 Git 检测其修改。改过 `.env` 时请主动选完整发布，以便新容器载入配置。
 
 发布成功以容器内两个 worker 的版本确认和业务探针为准；也可在可访问服务的电脑上执行 `curl -sD - -o /dev/null http://192.168.110.93:5055/health/live`，核对 `X-BLD-Release` 等于这次快速发布的完整 SHA。候选校验失败或服务回退时，NAS 工作树可能已经快进到新 SHA，排查时以实际服务版本为准。
 
-若进程被强制杀死而遗留 `/var/run/quick-bld-matcher.lock`，由管理员先核实没有正在进行的发布，再在可见终端清理该锁目录。完整重建前照常停止写入并做好 NAS 自身运行数据的备份。
+若进程被强制杀死而遗留 `/var/run/quick-bld-matcher.lock`，由管理员先核实没有正在进行的发布，再在可见终端清理该锁目录。完整重建前停止其他写入进程；独立的 NAS 定期备份照常。新版完整入口在同一个锁内核验本次是否需要备份。
 
 ### 完整发布
 
@@ -200,14 +200,13 @@ NAS：
 ssh -i ~/.ssh/bld_matcher_deploy deploy@192.168.110.93
 cd /volume1/docker/bld-matcher
 git fetch origin main
-git reset --hard origin/main
+git merge --ff-only origin/main
 git status -sb
-sudo -n /usr/local/sbin/rebuild-bld-matcher backup
 sudo -n /usr/local/sbin/rebuild-bld-matcher rebuild
 sudo -n /usr/local/sbin/rebuild-bld-matcher status
 ```
 
-NAS `deploy` 用户使用受限免密 sudo wrapper：`/usr/local/sbin/rebuild-bld-matcher`。安装上面的备份版本后，常规完整部署在隐藏 shell 中依次使用 `backup`、`rebuild` 和 `status`；`sudo -n` 会在权限缺失时立刻失败，不会卡住等待密码。不要把它替换成 unrestricted `sudo /usr/local/bin/docker-compose ...`。
+NAS `deploy` 用户使用受限免密 sudo wrapper：`/usr/local/sbin/rebuild-bld-matcher`。新版 `rebuild` 在同一把发布锁内先核验风险：只有当前实际版本可精确恢复且只读预检确认旧数据无需变更，才可不另做备份；待迁移、差异无法确认、无法固定旧版或首次启用时按既定保护流程处理。旧入口没有集成备份判定，过渡使用时必须先成功执行 `backup` 再 `rebuild`。可单独调用 `backup` 做手工备份；新旧入口的定期独立备份均不变。`sudo -n` 会在权限缺失时立刻失败，不会卡住等待密码。不要把它替换成 unrestricted `sudo /usr/local/bin/docker-compose ...`。
 
 只有 wrapper 缺失、权限不足，或需要执行 wrapper 未覆盖的额外 sudo 命令时，才打开可见 Terminal 窗口让用户输入 NAS sudo 密码。
 
