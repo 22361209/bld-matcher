@@ -171,6 +171,47 @@ class SQLiteCostingRepository:
             result.append(summary)
         return result
 
+    def price_trial_rows(self, *, record_id: str, limit: int, offset: int) -> list[dict]:
+        """One bounded read of saved bases; never load full record payloads or source prices."""
+        fields = ("net_cost", "net_cost_fraction", "scrap_credit", "scrap_credit_fraction", "approved_cost")
+        money = ", ".join(f"json_extract(payload_json, '$.{field}')" for field in fields)
+        where, params = (" WHERE id = ?", [record_id]) if record_id else ("", [])
+        rows = self.connection.execute(
+            f"""SELECT code, {money},
+                CASE WHEN json_extract(payload_json, '$.net_cost') IS NULL THEN
+                    (SELECT json_group_array(json_object(
+                        'line_total', json_extract(value, '$.line_total'),
+                        'line_total_fraction', json_extract(value, '$.line_total_fraction')))
+                     FROM json_each(payload_json, '$.items'))
+                END,
+                json_type(payload_json, '$.migration') IS NOT NULL
+                    OR json_type(payload_json, '$.migration_review') IS NOT NULL
+                FROM costing_records{where} ORDER BY code ASC, id ASC LIMIT ? OFFSET ?""",
+            [*params, limit, offset],
+        )
+        result = []
+        for row in rows:
+            if row[-1] or row[-3] is not None:
+                raise CostingConflict(OLD_LEDGER_NOTICE)
+            basis: dict = dict(zip(("code", *fields), row[:-2], strict=True))
+            if row[-2] is not None:
+                basis["_amounts"] = json.loads(row[-2])
+            result.append(basis)
+        return result
+
+    def price_trial_default(self, user_id: int) -> str | None:
+        row = self.connection.execute(
+            "SELECT formula FROM cost_price_trial_preferences WHERE user_id=?", (user_id,),
+        ).fetchone()
+        return row[0] if row else None
+
+    def set_price_trial_default(self, user_id: int, formula: str) -> None:
+        self.connection.execute(
+            """INSERT INTO cost_price_trial_preferences (user_id, formula) VALUES (?, ?)
+               ON CONFLICT(user_id) DO UPDATE SET formula=excluded.formula""",
+            (user_id, formula),
+        )
+
     def get_many(self, record_ids: list[str]) -> list[dict]:
         if not record_ids:
             return []

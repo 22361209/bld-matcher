@@ -3,6 +3,7 @@
 {% set active_page = 'costs' %}
 {% set full_list = can('view_cost_list_full') %}
 {% set details = can('view_cost_details') %}
+{% set price_trial = details and can('view_costs') and not costing_trial_mode %}
 {% set columns = [('code','产品编码'),('name','车型'),('kind','类型'),('calculated','计算成本'),('scrap','废料抵减'),('net','抵减后成本'),('minimum_price','最低含税售价'),('suggested_price','建议含税单价'),('status','状态')] %}
 {% if not full_list %}{% set columns = columns|selectattr(0, 'in', costing_price_list_columns)|list %}{% endif %}
 {% set selected_filters = column_filters|default({}) %}
@@ -21,6 +22,7 @@
 {% block page_class %}shell wide app-surface costing-page{% endblock %}
 {% block navigation %}{% if costing_trial_mode %}{% include '_costing_nav.html' %}{% else %}{{ super() }}{% endif %}{% endblock %}
 {% block page_head %}
+{% if price_trial %}<link rel="stylesheet" href="{{ url_for('static', filename='pages/costing_price_trial.css', v=static_version('pages/costing_price_trial.css')) }}">{% endif %}
 {% if details and not costing_trial_mode %}<link rel="stylesheet" href="{{ url_for('static', filename='pages/costing_plan.css', v=static_version('pages/costing_plan.css')) }}">{% endif %}
 <link rel="stylesheet" href="{{ url_for('static', filename='pages/costing_refresh.css', v=static_version('pages/costing_refresh.css')) }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='pages/costing.css', v=static_version('pages/costing.css')) }}">
@@ -34,7 +36,7 @@
       <label class="costing-keyword"><span class="data-grid-visually-hidden">型号 / 名称 / 车型</span><input name="q" value="{{ filters.q or '' }}" placeholder="型号 / 名称 / 车型" aria-label="型号、名称或车型" enterkeyhint="search" data-search-shortcut aria-keyshortcuts="Shift+f"></label>
       <input type="hidden" name="sort" value="{{ current_sort }}">
     </form>
-    <div class="command-actions"><a class="linear-button subtle costing-tablet-rules" href="{{ url_for(costing_endpoint ~ '.rules') }}">核算规则</a><button class="linear-button subtle" type="button" data-reset-list-for="costing-list" title="清除列头筛选并恢复默认列序和列宽">重置列表</button><a class="linear-button subtle" href="{{ url_for(costing_endpoint ~ '.index') }}">清除筛选</a>{% if details and not costing_trial_mode %}<a class="linear-button subtle" href="{{ url_for('tube_costs.index') }}">管件成本</a><button type="button" class="linear-button subtle" data-cost-plan-open>按方案测算</button>{% if can('manage_costs') %}<button type="button" class="linear-button subtle" data-cost-refresh="all">更新全部成本单</button>{% endif %}{% endif %}{% if can('manage_costs') %}{% if not costing_trial_mode %}<a class="linear-button subtle" href="{{ url_for('costing_material_prices.page') }}">冲压材料单价</a>{% endif %}<a class="linear-button subtle" href="{{ url_for(costing_endpoint ~ '.new') }}">新建成本</a>{% endif %}</div>
+    <div class="command-actions"><a class="linear-button subtle costing-tablet-rules" href="{{ url_for(costing_endpoint ~ '.rules') }}">核算规则</a><button class="linear-button subtle" type="button" data-reset-list-for="costing-list" title="清除列头筛选并恢复默认列序和列宽">重置列表</button><a class="linear-button subtle" href="{{ url_for(costing_endpoint ~ '.index') }}">清除筛选</a>{% if details and not costing_trial_mode %}<a class="linear-button subtle" href="{{ url_for('tube_costs.index') }}">管件成本</a><button type="button" class="linear-button subtle" data-cost-plan-open>按方案测算</button>{% if price_trial %}<button type="button" class="linear-button subtle" data-cost-price-trial-open>售价试算</button>{% endif %}{% if can('manage_costs') %}<button type="button" class="linear-button subtle" data-cost-refresh="all">更新全部成本单</button>{% endif %}{% endif %}{% if can('manage_costs') %}{% if not costing_trial_mode %}<a class="linear-button subtle" href="{{ url_for('costing_material_prices.page') }}">冲压材料单价</a>{% endif %}<a class="linear-button subtle" href="{{ url_for(costing_endpoint ~ '.new') }}">新建成本</a>{% endif %}</div>
   </div>
   <div class="data-grid" data-resizable-grid data-grid-key="costing-list">
     <span class="data-grid-controls-visually-hidden" aria-live="polite" data-column-order-status></span>
@@ -79,8 +81,12 @@
   </div>
 </section>
 {% endblock %}
-{% block page_modals %}{% if details and not costing_trial_mode %}{% include '_costing_plan.html' %}{% endif %}{% endblock %}
+{% block page_modals %}
+{% if details and not costing_trial_mode %}{% include '_costing_plan.html' %}{% endif %}
+{% if price_trial %}{% set price_trial_record_id = '' %}{% include '_costing_price_trial.html' %}{% endif %}
+{% endblock %}
 {% block page_scripts %}
+{% if price_trial %}<script type="module" src="{{ url_for('static', filename='pages/costing_price_trial.js', v=static_version('pages/costing_price_trial.js')) }}"></script>{% endif %}
 {% if details and not costing_trial_mode %}<script type="module" src="{{ url_for('static', filename='pages/costing_plan.js', v=static_version('pages/costing_plan.js')) }}"></script>{% endif %}
 {% if not costing_trial_mode and can('manage_costs') and can('view_cost_details') %}<script type="module" src="{{ url_for('static', filename='pages/costing_refresh.js', v=static_version('pages/costing_refresh.js')) }}"></script>{% endif %}
 <script type="module" src="{{ url_for('static', filename='pages/costing_list.js', v=static_version('pages/costing_list.js')) }}"></script>{% endblock %}

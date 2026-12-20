@@ -1,7 +1,7 @@
 """Main application routes use the existing account, permissions and CSRF boundary."""
 from __future__ import annotations
 
-from flask import Blueprint, flash, jsonify, redirect, render_template, request, url_for
+from flask import Blueprint, flash, g, jsonify, redirect, render_template, request, url_for
 
 from app.security import actor_name, permission_required
 
@@ -37,6 +37,25 @@ def plan_calculation():
     return jsonify(ok=True, result=calculate_plan(
         service(), request.args.get("model", ""), request.args.getlist("group"),
     ))
+
+
+@costing.get("/price-trial")
+@permission_required("view_costs")
+@permission_required("view_cost_details")
+def price_trial():
+    return jsonify(ok=True, **service().sale_price_trial(
+        int(g.user["id"]), record_id=request.args.get("record_id", ""), page=request.args.get("page", "1"),
+    ))
+
+
+@costing.post("/price-trial/default")
+@permission_required("view_costs")
+@permission_required("view_cost_details")
+def price_trial_default():
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict) or set(body) != {"formula"}:
+        raise CostingValidationError("请只提交当前账号的试算公式。", "formula")
+    return jsonify(ok=True, default_formula=service().set_sale_price_trial_default(int(g.user["id"]), body["formula"]))
 
 
 @costing.get("/rules")

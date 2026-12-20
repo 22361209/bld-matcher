@@ -1535,6 +1535,15 @@ def _split_cost_permissions(conn: sqlite3.Connection) -> None:
         """, (permission,))
 
 
+def _add_cost_price_trial_preferences(conn: sqlite3.Connection) -> None:
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS cost_price_trial_preferences (
+            user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+            formula TEXT NOT NULL CHECK (formula IN ('before', 'after'))
+        )
+    """)
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     ("001_audit_log_actor", _add_audit_actor),
     ("002_product_price_and_image", _add_product_price_and_image),
@@ -1605,6 +1614,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     ("067_bilingual_product_options", _bilingual_product_options),
     ("068_product_packaging", _add_product_packaging),
     ("069_split_cost_permissions", _split_cost_permissions),
+    ("070_cost_price_trial_preferences", _add_cost_price_trial_preferences),
 )
 
 
