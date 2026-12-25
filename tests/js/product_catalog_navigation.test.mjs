@@ -6,6 +6,11 @@ import {
   setupMobileProductSearch,
   summarizeProductCatalogFilters,
 } from "../../static/pages/products_mobile_search.js";
+import {
+  copyTextToClipboard,
+  resolveProductDetailTemplate,
+  setupProductDetailModal,
+} from "../../static/pages/product_detail_modal.js";
 
 import {
   createProductCatalogRequestGate,
@@ -319,4 +324,163 @@ test("setupMobileProductSearch manages modal open/close, clear, badge sync, and 
   mediaChangeHandler({ matches: false });
   assert.equal(controller.isOpen(), false);
   assert.equal(cancelled, 2);
+});
+
+test("resolveProductDetailTemplate finds both card-local and desktop id-referenced templates", () => {
+  const cardTemplate = { dataset: { productId: "42", productBldNo: "K6007RB" } };
+  const mobileTrigger = {
+    closest: (selector) => (selector === "[data-product-mobile-card]" ? {
+      querySelector: (inner) => (inner === "[data-product-detail-template]" ? cardTemplate : null),
+    } : null),
+  };
+  assert.equal(resolveProductDetailTemplate(mobileTrigger, null), cardTemplate);
+
+  const otherTemplate = { dataset: { productId: "99" }, getAttribute: () => "99" };
+  const desktopTrigger = {
+    dataset: { productDetailId: "42" },
+    closest: () => null,
+  };
+  const root = {
+    querySelectorAll: () => [otherTemplate, cardTemplate],
+  };
+  assert.equal(resolveProductDetailTemplate(desktopTrigger, root), cardTemplate);
+});
+
+test("copyTextToClipboard uses navigator.clipboard and falls back to execCommand inside dialog", async () => {
+  const written = [];
+  const asyncOk = await copyTextToClipboard("13219141", {
+    navigatorRef: { clipboard: { writeText: async (text) => { written.push(text); } } },
+    documentRef: null,
+  });
+  assert.equal(asyncOk, true);
+  assert.deepEqual(written, ["13219141"]);
+
+  let appended = null;
+  let removed = false;
+  let execCommandCalled = "";
+  const textarea = {
+    value: "",
+    style: {},
+    setAttribute() {},
+    focus() {},
+    select() {},
+    setSelectionRange() {},
+    remove() { removed = true; },
+  };
+  const fallbackOk = await copyTextToClipboard("TC7902", {
+    navigatorRef: { clipboard: { writeText: async () => { throw new Error("blocked"); } } },
+    documentRef: {
+      createElement: (tag) => {
+        assert.equal(tag, "textarea");
+        return textarea;
+      },
+      execCommand: (cmd) => {
+        execCommandCalled = cmd;
+        return true;
+      },
+    },
+    fallbackContainer: {
+      appendChild: (node) => { appended = node; },
+    },
+  });
+  assert.equal(fallbackOk, true);
+  assert.equal(appended, textarea);
+  assert.equal(textarea.value, "TC7902");
+  assert.equal(execCommandCalled, "copy");
+  assert.equal(removed, true);
+});
+
+test("setupProductDetailModal populates BLD header, copies OE chips with toast, toggles mode, and cleans up on close", async () => {
+  const dialog = createMockElement();
+  dialog.dataset = { detailMode: "view" };
+  dialog.open = true;
+  let closedCount = 0;
+  dialog.close = () => {
+    dialog.open = false;
+    closedCount += 1;
+  };
+  const bldHeading = createMockElement();
+  const body = { scrollTop: 120 };
+  let replacedNodes = [];
+  const content = {
+    replaceChildren: (...nodes) => { replacedNodes = nodes; },
+  };
+  const footer = createMockElement();
+  footer.hidden = true;
+  const toast = createMockElement();
+  toast.hidden = true;
+  const closeButton = createMockElement();
+  const docBody = createMockElement();
+
+  const timers = [];
+  const windowRef = {
+    setTimeout: (fn) => {
+      timers.push(fn);
+      return timers.length;
+    },
+    clearTimeout: () => {},
+  };
+
+  const copiedCodes = [];
+  const controller = setupProductDetailModal({
+    dialog,
+    bldHeading,
+    body,
+    content,
+    footer,
+    toast,
+    closeTriggers: [closeButton],
+    copyText: async (code) => {
+      copiedCodes.push(code);
+      return code !== "FAIL-CODE";
+    },
+    documentRef: { body: docBody },
+    windowRef,
+  });
+
+  const clonedFragment = { kind: "cloned-detail" };
+  const template = {
+    dataset: { productId: "77", productBldNo: "K6007RB" },
+    content: { cloneNode: (deep) => { assert.equal(deep, true); return clonedFragment; } },
+  };
+
+  assert.equal(controller.populate(template), true);
+  assert.equal(bldHeading.textContent, "K6007RB");
+  assert.equal(dialog.dataset.productId, "77");
+  assert.equal(dialog.dataset.detailMode, "view");
+  assert.equal(footer.hidden, true);
+  assert.equal(body.scrollTop, 0);
+  assert.deepEqual(replacedNodes, [clonedFragment]);
+  assert.equal(docBody.classList.contains("modal-open"), true);
+
+  // Clicking an OE chip copies code, marks chip copied, and displays lightweight toast.
+  const chip = createMockElement();
+  chip.dataset = { copyCode: "13219141" };
+  const copied = await controller.handleCopyChip(chip);
+  assert.equal(copied, true);
+  assert.deepEqual(copiedCodes, ["13219141"]);
+  assert.equal(chip.classList.contains("is-copied"), true);
+  assert.equal(toast.hidden, false);
+  assert.equal(toast.textContent, "已复制 13219141");
+
+  // Running scheduled timers clears copied highlight and hides toast.
+  timers.forEach((fn) => fn());
+  assert.equal(chip.classList.contains("is-copied"), false);
+  assert.equal(toast.hidden, true);
+
+  // Reserved edit mode toggles data-detail-mode and reveals footer slot.
+  assert.equal(controller.setMode("edit"), "edit");
+  assert.equal(dialog.dataset.detailMode, "edit");
+  assert.equal(footer.hidden, false);
+  assert.equal(controller.setMode("view"), "view");
+  assert.equal(footer.hidden, true);
+
+  // Clicking backdrop closes dialog, and handleClosed resets state.
+  dialog.dispatch("click", { target: dialog });
+  assert.equal(closedCount, 1);
+  controller.handleClosed();
+  assert.equal(bldHeading.textContent, "产品详细信息");
+  assert.equal(dialog.dataset.productId, "");
+  assert.deepEqual(replacedNodes, []);
+  assert.equal(docBody.classList.contains("modal-open"), false);
 });

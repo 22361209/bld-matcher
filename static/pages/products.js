@@ -12,6 +12,10 @@ import {
   clearProductCatalogUrl,
   setupMobileProductSearch,
 } from "./products_mobile_search.js?v=20261226-1";
+import {
+  resolveProductDetailTemplate,
+  setupProductDetailModal,
+} from "./product_detail_modal.js?v=20261226-1";
 import { scrollDataGridToTop } from "./inline_results_navigation.js?v=20260729-3";
 import {
   loadProductOptions,
@@ -277,6 +281,15 @@ if (document.body.dataset.page === "products.list") {
   const drawingUnavailableMessage = drawingUnavailableModal?.querySelector("[data-drawing-unavailable-message]");
   const productDetailDialog = document.querySelector("[data-product-detail-dialog]");
   const productDetailContent = productDetailDialog?.querySelector("[data-product-detail-content]");
+  const productDetailController = setupProductDetailModal({
+    dialog: productDetailDialog,
+    bldHeading: productDetailDialog?.querySelector("[data-product-detail-bld]"),
+    body: productDetailDialog?.querySelector("[data-product-detail-body]"),
+    content: productDetailContent,
+    footer: productDetailDialog?.querySelector("[data-product-detail-footer]"),
+    toast: productDetailDialog?.querySelector("[data-product-detail-toast]"),
+    closeTriggers: Array.from(document.querySelectorAll("[data-close-product-detail-dialog]")),
+  });
   let productDetailTrigger = null;
   const productEditModal = document.querySelector("#product-edit-modal");
   const productEditFrame = document.querySelector("#product-edit-frame");
@@ -374,16 +387,18 @@ if (document.body.dataset.page === "products.list") {
     drawingUnavailableModal?.setAttribute("aria-hidden", "true");
     document.body.classList.remove("modal-open");
   };
-  const closeProductDetailDialog = () => {
-    if (!(productDetailDialog instanceof HTMLDialogElement)) return;
-    if (productDetailDialog.open) productDetailDialog.close();
-  };
   const openProductDetailDialog = (trigger) => {
     if (!(productDetailDialog instanceof HTMLDialogElement) || !(productDetailContent instanceof HTMLElement)) return;
-    const template = trigger.closest("[data-product-mobile-card]")?.querySelector("[data-product-detail-template]");
+    const template = resolveProductDetailTemplate(trigger, resultsHost);
     if (!(template instanceof HTMLTemplateElement)) return;
-    productDetailTrigger = trigger;
-    productDetailContent.replaceChildren(template.content.cloneNode(true));
+    const actionMenu = trigger.closest("[data-bld-action-menu]");
+    if (actionMenu instanceof HTMLDetailsElement) {
+      actionMenu.removeAttribute("open");
+      productDetailTrigger = actionMenu.querySelector("summary") || trigger;
+    } else {
+      productDetailTrigger = trigger;
+    }
+    productDetailController.populate(template);
     productDetailDialog.showModal();
     productDetailDialog.querySelector("[data-close-product-detail-dialog]")?.focus();
   };
@@ -415,13 +430,10 @@ if (document.body.dataset.page === "products.list") {
   document.querySelectorAll("[data-close-drawing-unavailable-modal]").forEach((element) => {
     element.addEventListener("click", closeDrawingUnavailableModal);
   });
-  document.querySelectorAll("[data-close-product-detail-dialog]").forEach((element) => {
-    element.addEventListener("click", closeProductDetailDialog);
-  });
   productDetailDialog?.addEventListener("close", () => {
+    productDetailController.handleClosed();
     productDetailTrigger?.focus();
     productDetailTrigger = null;
-    productDetailContent?.replaceChildren();
   });
   document.querySelectorAll("[data-close-product-edit-modal]").forEach((element) => {
     element.addEventListener("click", closeProductEditModal);

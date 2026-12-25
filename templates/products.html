@@ -23,6 +23,7 @@
 {% block page_head %}
   <link rel="stylesheet" href="{{ url_for('static', filename='pages/products.css', v=static_version('pages/products.css')) }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='pages/products_mobile.css', v=static_version('pages/products_mobile.css')) }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='pages/product_detail_modal.css', v=static_version('pages/product_detail_modal.css')) }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='pages/product_catalog_columns.css', v=static_version('pages/product_catalog_columns.css')) }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='pages/catalog_visibility.css', v=static_version('pages/catalog_visibility.css')) }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='pages/product_media_uploader.css', v=static_version('pages/product_media_uploader.css')) }}">
@@ -192,10 +193,30 @@
 
 {% block page_modals %}
   {% if can("edit_products") %}{{ product_option_fields.quick_add() }}{% endif %}
-      <dialog class="product-detail-dialog" data-product-detail-dialog aria-labelledby="product-detail-title">
-        <div class="product-detail-dialog-panel">
-          <div class="modal-heading"><h2 id="product-detail-title">产品详细信息</h2><button class="image-modal-close" type="button" data-close-product-detail-dialog aria-label="关闭产品详细信息">×</button></div>
-          <div data-product-detail-content></div>
+      <dialog
+        class="product-detail-dialog"
+        data-product-detail-dialog
+        data-detail-mode="view"
+        aria-labelledby="product-detail-title"
+      >
+        <div class="product-detail-dialog-panel" data-product-detail-panel>
+          <header class="product-detail-header" data-product-detail-header>
+            <div class="product-detail-title-group" data-field="bld_no">
+              <div class="product-detail-title-row">
+                <h2 id="product-detail-title" class="product-detail-bld" data-product-detail-bld>产品详细信息</h2>
+                <span class="product-detail-subtitle" data-product-detail-subtitle>产品详细信息</span>
+              </div>
+            </div>
+            <div class="product-detail-header-actions" data-product-detail-header-actions>
+              <div class="product-detail-edit-slot" data-product-detail-edit-slot hidden></div>
+              <button class="product-detail-close" type="button" data-close-product-detail-dialog aria-label="关闭产品详细信息">×</button>
+            </div>
+          </header>
+          <div class="product-detail-body" data-product-detail-body>
+            <div class="product-detail-content" data-product-detail-content></div>
+          </div>
+          <div class="product-detail-toast" data-product-detail-toast role="status" aria-live="polite" hidden></div>
+          <footer class="product-detail-footer" data-product-detail-footer hidden></footer>
         </div>
       </dialog>
 {% if can("edit_products") %}

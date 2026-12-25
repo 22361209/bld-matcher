@@ -49,24 +49,157 @@
         </div>
       {% endif %}
       {{ catalog_visibility.controls(product) }}
-      <template data-product-detail-template>
-        <dl class="product-detail-list">
-          <div><dt>BLD 号</dt><dd>{{ product.bld_no }}</dd></div>
-          <div><dt>品牌</dt><dd>{{ product.display_series or "未填写" }}</dd></div>
-          <div><dt>产品名称</dt><dd>{{ product.display_item or "未填写" }}</dd></div>
-          <div><dt>OE NO.1</dt><dd>{{ product.oe_no_1 or "未填写" }}</dd></div>
-          <div><dt>品牌号码 / OE NO.2</dt><dd>{{ product.oe_no_2 or "未填写" }}</dd></div>
-          <div><dt>英文车型</dt><dd>{{ product.models or "—" }}</dd></div>
-          <div><dt>中文车型</dt><dd>{{ product.models_zh or "—" }}</dd></div>
-          <div><dt>产品状态</dt><dd>{{ product.display_status }}</dd></div>
-          <div><dt>启停状态</dt><dd>{{ "启用" if product.active else "已停用" }}</dd></div>
-          {% for name, label, example in packaging.fields %}
-            <div><dt>{{ label }}</dt><dd>{{ product[name]|default("—", true) }}</dd></div>
-          {% endfor %}
-          <div><dt>产品图片</dt><dd>{{ product_image_urls(product)|length }} 张</dd></div>
-          <div><dt>PDF 图纸</dt><dd>{% if can("view_product_drawings") and product.drawing_available %}<a href="{{ url_for('product_drawing', product_id=product.id) }}" target="_blank" rel="noopener">查看图纸</a>{% elif can("view_product_drawings") %}暂无图纸{% else %}无图纸查看权限{% endif %}</dd></div>
-          {% if can("view_catalog_prices") %}<div><dt>含税单价</dt><dd>{% if product.price_cny is not none %}¥{{ product.price_cny|catalog_price }}{% else %}—{% endif %}</dd></div>{% endif %}
-        </dl>
+      <template
+        data-product-detail-template="{{ product.id }}"
+        data-product-id="{{ product.id }}"
+        data-product-bld-no="{{ product.bld_no }}"
+        data-product-active="{{ 1 if product.active else 0 }}"
+      >
+        {% set brand_lines = product.display_series.splitlines() if product.display_series else [] %}
+        {% set oe1_lines = product.oe_no_1.splitlines() if product.oe_no_1 else [] %}
+        {% set oe2_lines = product.oe_no_2.splitlines() if product.oe_no_2 else [] %}
+        {% set detail_images = product_image_urls(product) %}
+        {% set ns_brand = namespace(items=[]) %}
+        {% for line in brand_lines %}{% if line.strip() %}{% set _ = ns_brand.items.append(line.strip()) %}{% endif %}{% endfor %}
+        {% set ns_oe1 = namespace(items=[]) %}
+        {% for line in oe1_lines %}{% if line.strip() %}{% set _ = ns_oe1.items.append(line.strip()) %}{% endif %}{% endfor %}
+        {% set ns_oe2 = namespace(items=[]) %}
+        {% for line in oe2_lines %}{% if line.strip() %}{% set _ = ns_oe2.items.append(line.strip()) %}{% endif %}{% endfor %}
+        <div class="product-detail-sections" data-product-detail-sections>
+          <section class="product-detail-section" data-detail-section="identity">
+            <div class="product-detail-field" data-field="item">
+              <div class="product-detail-label">产品名称</div>
+              <div class="product-detail-value product-detail-item-value{% if not product.display_item %} is-empty{% endif %}">{{ product.display_item or "未填写" }}</div>
+            </div>
+            <div class="product-detail-field" data-field="series">
+              <div class="product-detail-label">品牌</div>
+              <div class="product-detail-value">
+                {% if ns_brand.items %}
+                  <div class="product-detail-brand-list" data-detail-brands>
+                    {% for brand in ns_brand.items %}
+                      <span class="product-detail-brand-tag">{{ brand }}</span>
+                    {% endfor %}
+                  </div>
+                {% else %}
+                  <span class="product-detail-empty">未填写</span>
+                {% endif %}
+              </div>
+            </div>
+          </section>
+
+          <section class="product-detail-section" data-detail-section="codes">
+            <div class="product-detail-field" data-field="oe_no_1">
+              <div class="product-detail-label-row">
+                <span class="product-detail-label">OE NO.1</span>
+                {% if ns_oe1.items %}<span class="product-detail-hint">点击可复制</span>{% endif %}
+              </div>
+              <div class="product-detail-value">
+                {% if ns_oe1.items %}
+                  <div class="product-detail-oe-list" data-detail-oe1-list>
+                    {% for code in ns_oe1.items %}
+                      <button class="product-detail-oe-chip" type="button" data-copy-code="{{ code }}" title="点击复制 {{ code }}">{{ code }}</button>
+                    {% endfor %}
+                  </div>
+                {% else %}
+                  <span class="product-detail-empty">未填写</span>
+                {% endif %}
+              </div>
+            </div>
+
+            <div class="product-detail-field" data-field="oe_no_2">
+              <div class="product-detail-label">品牌号码 / OE NO.2</div>
+              <div class="product-detail-value">
+                {% if ns_oe2.items %}
+                  <div class="product-detail-brand-code-grid" data-detail-oe2-list>
+                    {% for entry in ns_oe2.items %}
+                      {% set norm = entry.replace("：", ":", 1) %}
+                      {% if ":" in norm %}
+                        {% set parts = norm.split(":", 1) %}
+                        {% set code_brand = parts[0].strip() %}
+                        {% set code_value = parts[1].strip() %}
+                      {% else %}
+                        {% set code_brand = "" %}
+                        {% set code_value = entry %}
+                      {% endif %}
+                      {% if code_brand and code_value %}
+                        <button class="product-detail-brand-code-item" type="button" data-copy-code="{{ code_value }}" title="点击复制 {{ code_value }}">
+                          <span class="product-detail-brand-code-brand">{{ code_brand }}</span>
+                          <span class="product-detail-brand-code-value">{{ code_value }}</span>
+                        </button>
+                      {% else %}
+                        <button class="product-detail-brand-code-item is-plain" type="button" data-copy-code="{{ entry }}" title="点击复制 {{ entry }}">
+                          <span class="product-detail-brand-code-value">{{ entry }}</span>
+                        </button>
+                      {% endif %}
+                    {% endfor %}
+                  </div>
+                {% else %}
+                  <span class="product-detail-empty">未填写</span>
+                {% endif %}
+              </div>
+            </div>
+          </section>
+
+          <section class="product-detail-section" data-detail-section="models">
+            <div class="product-detail-field" data-field="models">
+              <div class="product-detail-label">英文车型</div>
+              <div class="product-detail-value product-detail-text{% if not product.models %} is-empty{% endif %}">{{ product.models or "—" }}</div>
+            </div>
+            <div class="product-detail-field" data-field="models_zh">
+              <div class="product-detail-label">中文车型</div>
+              <div class="product-detail-value product-detail-text{% if not product.models_zh %} is-empty{% endif %}">{{ product.models_zh or "—" }}</div>
+            </div>
+          </section>
+
+          <section class="product-detail-section" data-detail-section="meta">
+            <div class="product-detail-meta-grid">
+              {% if can("view_catalog_prices") %}
+                <div class="product-detail-field" data-field="price_cny">
+                  <div class="product-detail-label">含税单价</div>
+                  <div class="product-detail-value product-detail-price{% if product.price_cny is none %} is-empty{% endif %}">{% if product.price_cny is not none %}¥{{ product.price_cny|catalog_price }}{% else %}—{% endif %}</div>
+                </div>
+              {% endif %}
+              <div class="product-detail-field" data-field="product_status">
+                <div class="product-detail-label">产品状态</div>
+                <div class="product-detail-value{% if not product.display_status %} is-empty{% endif %}">{{ product.display_status or "—" }}</div>
+              </div>
+              <div class="product-detail-field" data-field="active">
+                <div class="product-detail-label">启停状态</div>
+                <div class="product-detail-value">
+                  <span class="product-detail-status-pill{% if product.active %} is-active{% else %} is-inactive{% endif %}">{{ "启用" if product.active else "已停用" }}</span>
+                </div>
+              </div>
+              <div class="product-detail-field" data-field="images">
+                <div class="product-detail-label">产品图片</div>
+                <div class="product-detail-value">{{ detail_images|length }} 张</div>
+              </div>
+              <div class="product-detail-field" data-field="drawing">
+                <div class="product-detail-label">PDF 图纸</div>
+                <div class="product-detail-value">
+                  {% if can("view_product_drawings") and product.drawing_available %}
+                    <a class="product-detail-link" href="{{ url_for('product_drawing', product_id=product.id) }}" target="_blank" rel="noopener">查看图纸</a>
+                  {% elif can("view_product_drawings") %}
+                    <span class="product-detail-empty">暂无图纸</span>
+                  {% else %}
+                    <span class="product-detail-empty">无图纸查看权限</span>
+                  {% endif %}
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="product-detail-section" data-detail-section="packaging">
+            <div class="product-detail-section-title">重量与包装</div>
+            <div class="product-detail-meta-grid product-detail-packaging-grid">
+              {% for name, label, example in packaging.fields %}
+                <div class="product-detail-field" data-field="{{ name }}">
+                  <div class="product-detail-label">{{ label }}</div>
+                  <div class="product-detail-value{% if not product[name] %} is-empty{% endif %}">{{ product[name]|default("—", true) }}</div>
+                </div>
+              {% endfor %}
+            </div>
+          </section>
+        </div>
       </template>
     </article>
   {% else %}

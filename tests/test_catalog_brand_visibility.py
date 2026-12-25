@@ -38,7 +38,8 @@ class CatalogBrandVisibilityTest(WebAppTestBase):
             html = self.client.get("/products/fragment", query_string={"bld": "BRANDVIS-", "lang": language}).text
             self.assertIn(f'data-col="series">{brand}</td>', html)
             self.assertIn(f'product-mobile-card-brand" title="{brand}"', html)
-            self.assertIn(f'<dt>品牌</dt><dd>{brand}</dd>', html)
+            for brand_part in brand.splitlines():
+                self.assertIn(f'<span class="product-detail-brand-tag">{brand_part}</span>', html)
             self.assertIn('value="TOYOTA"', html)
             self.assertIn('value="VOLKSWAGEN"', html)
             if language == "zh":

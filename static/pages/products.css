@@ -108,59 +108,6 @@
   border-bottom: 0;
 }
 
-.product-detail-dialog {
-  width: min(560px, calc(100vw - 28px));
-  max-height: calc(100vh - 28px);
-  padding: 0;
-  border: 1px solid var(--linear-line);
-  border-radius: 8px;
-  background: var(--linear-surface);
-  color: var(--linear-text);
-  box-shadow: 0 22px 56px rgb(14 24 35 / 28%);
-}
-
-.product-detail-dialog::backdrop {
-  background: rgb(11 18 26 / 56%);
-}
-
-.product-detail-dialog-panel {
-  max-height: calc(100vh - 28px);
-  overflow: auto;
-  padding: 16px;
-}
-
-.product-detail-dialog .modal-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.product-detail-list {
-  display: grid;
-  gap: 10px;
-  margin: 14px 0 0;
-}
-
-.product-detail-list div {
-  display: grid;
-  gap: 3px;
-  padding-top: 10px;
-  border-top: 1px solid var(--linear-line);
-}
-
-.product-detail-list dt {
-  color: var(--linear-muted);
-  font-size: 12px;
-  font-weight: 720;
-}
-
-.product-detail-list dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-}
-
 @media (max-width: 760px) {
   .record-form {
     grid-template-columns: minmax(0, 1fr);
