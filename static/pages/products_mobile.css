@@ -1,0 +1,513 @@
+/* Mobile product catalog layout, left-text right-image cards, and frosted search modal. */
+
+.products-search-modal,
+.products-search-modal-panel {
+  display: contents;
+}
+
+.products-search-modal-backdrop,
+.products-mobile-search-header,
+.products-mobile-search-actions,
+.products-mobile-filter-bar,
+.products-mobile-search-fab,
+.product-mobile-cards {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  .app-surface .products-list-section {
+    background: transparent;
+    padding-bottom: calc(68px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .products-list-section .workspace-command.products-command {
+    padding: 0;
+    border-bottom: 0;
+    background: transparent;
+  }
+
+  .products-list-section .products-command .secondary-actions {
+    display: contents;
+  }
+
+  .products-list-section .products-command .secondary-actions > :not([data-products-inline-status]) {
+    display: none;
+  }
+
+  .products-list-section .products-command [data-products-inline-status] {
+    margin: 0;
+  }
+
+  .products-list-section .products-command [data-products-inline-status].active,
+  .products-list-section .products-command [data-products-inline-status].done,
+  .products-list-section .products-command [data-products-inline-status].error {
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--linear-line);
+    background: var(--precision-paper);
+  }
+
+  .products-list-section .data-table-scroll {
+    display: none;
+  }
+
+  .products-list-section .data-grid-viewport-fill {
+    height: auto;
+  }
+
+  .products-mobile-filter-bar:not([hidden]) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 10px 0 0;
+    padding: 7px 10px;
+    border: 1px solid var(--linear-line-strong);
+    border-radius: 10px;
+    background: var(--precision-cobalt-soft);
+  }
+
+  .products-mobile-filter-summary {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 7px;
+    min-width: 0;
+    min-height: 28px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--precision-ink);
+    font-size: 12px;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .products-mobile-filter-tag {
+    flex: 0 0 auto;
+    padding: 2px 6px;
+    border-radius: 999px;
+    background: var(--precision-cobalt);
+    color: #ffffff;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1.3;
+  }
+
+  .products-mobile-filter-text {
+    overflow: hidden;
+    color: var(--precision-ink);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .products-mobile-filter-clear {
+    flex: 0 0 auto;
+    min-height: 28px;
+    padding: 3px 10px;
+    border: 1px solid var(--linear-line-strong);
+    border-radius: 999px;
+    background: #ffffff;
+    color: var(--precision-ink-soft);
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .products-mobile-filter-clear:hover,
+  .products-mobile-filter-clear:focus-visible {
+    background: var(--linear-subtle);
+    color: var(--precision-ink);
+  }
+
+  /* Left-text, right-image mobile cards. */
+  .product-mobile-cards {
+    display: grid;
+    gap: 10px;
+    padding: 10px 0;
+  }
+
+  .product-mobile-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 86px;
+    column-gap: 12px;
+    row-gap: 9px;
+    align-items: start;
+    min-width: 0;
+    padding: 12px;
+    border: 1px solid var(--linear-line);
+    border-radius: 10px;
+    background: #ffffff;
+    box-shadow: 0 1px 2px rgb(15 23 42 / 4%);
+  }
+
+  .product-mobile-card-main {
+    grid-column: 1;
+    min-width: 0;
+  }
+
+  .product-mobile-card-image {
+    grid-column: 2;
+    justify-self: end;
+    align-self: start;
+    display: grid;
+    width: 86px;
+    height: 76px;
+    padding: 3px;
+    place-items: center;
+    overflow: hidden;
+    border: 1px solid var(--linear-line);
+    border-radius: 8px;
+    background: #ffffff;
+  }
+
+  .product-mobile-card-image .image-link {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+  }
+
+  .product-mobile-card-image .product-thumb {
+    width: 100%;
+    height: 100%;
+    border: 0;
+    border-radius: 5px;
+    object-fit: contain;
+  }
+
+  .product-mobile-card-image-empty {
+    color: var(--linear-muted);
+    font-size: 12px;
+    font-weight: 700;
+  }
+
+  .product-mobile-card-heading {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .product-mobile-card-heading .bld-action-menu {
+    min-width: 0;
+    flex: 0 1 auto;
+  }
+
+  .product-mobile-card-heading .bld-action-trigger {
+    font-size: 15px;
+    font-weight: 800;
+    line-height: 1.25;
+  }
+
+  .product-mobile-card-status {
+    flex: 0 1 auto;
+    max-width: 56%;
+    overflow: hidden;
+    color: var(--linear-muted);
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1.35;
+    text-align: right;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .product-mobile-card-detail-trigger {
+    display: grid;
+    justify-items: start;
+    justify-content: stretch;
+    align-content: start;
+    width: 100%;
+    min-width: 0;
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font-weight: 400;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .product-mobile-card-detail-trigger > span {
+    max-width: 100%;
+  }
+
+  .product-mobile-card-detail-trigger:focus-visible {
+    outline: 2px solid var(--linear-focus);
+    outline-offset: 3px;
+  }
+
+  .product-mobile-card-item,
+  .product-mobile-card-brand,
+  .product-mobile-card-summary,
+  .product-mobile-card-model {
+    display: block;
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .product-mobile-card-item {
+    margin-top: 5px;
+    color: var(--linear-text);
+    font-size: 14px;
+    font-weight: 800;
+    line-height: 1.35;
+  }
+
+  .product-mobile-card-brand {
+    margin-top: 3px;
+    color: var(--precision-ink-soft);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.35;
+  }
+
+  .product-mobile-card-summary,
+  .product-mobile-card-model {
+    margin-top: 2px;
+    color: var(--linear-muted);
+    font-size: 12px;
+    line-height: 1.4;
+  }
+
+  .product-mobile-card-summary span {
+    margin-right: 5px;
+    color: var(--linear-text);
+    font-size: 11px;
+    font-weight: 800;
+  }
+
+  .product-mobile-card-price {
+    display: flex;
+    grid-column: 1 / -1;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+    padding-top: 8px;
+    border-top: 1px solid var(--linear-line);
+    color: var(--linear-muted);
+    font-size: 12px;
+    font-weight: 700;
+  }
+
+  .product-mobile-card-price strong {
+    overflow: hidden;
+    color: var(--linear-text);
+    font-size: 15px;
+    font-variant-numeric: tabular-nums;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .product-mobile-card > .catalog-visibility-controls {
+    display: none;
+  }
+
+  .product-mobile-empty {
+    margin: 2px 0;
+  }
+
+  .products-list-section .data-grid-footer {
+    border: 1px solid var(--linear-line);
+    border-radius: 10px;
+  }
+
+  /* Bottom-left floating search button. */
+  .products-mobile-search-fab {
+    position: fixed;
+    left: max(16px, env(safe-area-inset-left, 0px));
+    bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+    z-index: 80;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    height: 46px;
+    min-height: 46px;
+    padding: 0 16px;
+    border: 1px solid rgb(255 255 255 / 24%);
+    border-radius: 999px;
+    background: var(--precision-cobalt);
+    color: #ffffff;
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 1;
+    box-shadow:
+      0 10px 24px rgb(23 94 204 / 36%),
+      0 2px 8px rgb(15 23 42 / 16%);
+    cursor: pointer;
+  }
+
+  .products-mobile-search-fab:hover,
+  .products-mobile-search-fab:focus-visible {
+    background: var(--precision-cobalt-deep);
+    color: #ffffff;
+  }
+
+  .products-mobile-search-fab-icon {
+    flex: 0 0 auto;
+    display: block;
+  }
+
+  .products-mobile-search-fab-badge:not([hidden]) {
+    position: absolute;
+    top: -5px;
+    right: -4px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 5px;
+    border: 2px solid #ffffff;
+    border-radius: 999px;
+    background: #dc2626;
+    color: #ffffff;
+    font-size: 11px;
+    font-weight: 800;
+    line-height: 1;
+    box-shadow: 0 2px 6px rgb(220 38 38 / 38%);
+  }
+
+  /* Collapsed search bar by default; opens as upper-middle frosted modal. */
+  .products-command .products-search-modal {
+    display: none;
+  }
+
+  .products-command .products-search-modal.is-open {
+    position: fixed;
+    inset: 0;
+    z-index: 95;
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    padding: calc(max(58px, 8vh) + env(safe-area-inset-top, 0px)) 14px 20px;
+    overflow-y: auto;
+  }
+
+  .products-command .products-search-modal.is-open .products-search-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    display: block;
+    background: rgb(15 23 42 / 34%);
+    backdrop-filter: blur(2px);
+    -webkit-backdrop-filter: blur(2px);
+  }
+
+  .products-command .products-search-modal.is-open .products-search-modal-panel {
+    position: relative;
+    z-index: 1;
+    display: grid;
+    gap: 12px;
+    width: min(420px, 100%);
+    padding: 16px;
+    border: 1px solid rgb(255 255 255 / 78%);
+    border-radius: 16px;
+    background: rgb(243 247 253 / 78%);
+    backdrop-filter: blur(18px) saturate(150%);
+    -webkit-backdrop-filter: blur(18px) saturate(150%);
+    box-shadow:
+      0 20px 44px rgb(15 23 42 / 24%),
+      0 1px 0 rgb(255 255 255 / 82%) inset;
+  }
+
+  .products-command .products-search-modal.is-open .products-mobile-search-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .products-command .products-search-modal.is-open .products-mobile-search-header h2 {
+    margin: 0;
+    color: var(--precision-ink);
+    font-size: 16px;
+    font-weight: 800;
+    line-height: 1.3;
+  }
+
+  .products-mobile-search-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    min-height: 34px;
+    padding: 0;
+    border: 1px solid rgb(255 255 255 / 70%);
+    border-radius: 999px;
+    background: rgb(255 255 255 / 82%);
+    color: var(--precision-ink);
+    font-size: 20px;
+    font-weight: 600;
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  .products-command .products-search-modal.is-open .search-form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .products-command .products-search-modal.is-open .search-form label {
+    display: grid;
+    gap: 5px;
+    grid-column: 1 / -1;
+    min-width: 0;
+    color: var(--precision-ink);
+    font-size: 13px;
+    font-weight: 700;
+  }
+
+  /* Opaque pure white search inputs and language select inside frosted modal. */
+  .app-surface .products-command .products-search-modal.is-open .search-form input,
+  .app-surface .products-command .products-search-modal.is-open .search-form select {
+    box-sizing: border-box;
+    width: 100%;
+    height: 44px;
+    min-height: 44px;
+    padding: 8px 12px;
+    border: 1px solid var(--precision-line-strong);
+    border-radius: 8px;
+    background-color: #ffffff;
+    color: var(--precision-ink);
+    font-size: 15px;
+    font-weight: 500;
+    line-height: 1.4;
+    box-shadow: 0 1px 2px rgb(15 23 42 / 6%);
+  }
+
+  .app-surface .products-command .products-search-modal.is-open .search-form .search-input-wrap input {
+    padding-right: 34px;
+  }
+
+  .products-command .products-search-modal.is-open .products-mobile-search-actions {
+    display: grid;
+    grid-template-columns: 1fr 1.5fr;
+    gap: 10px;
+    margin-top: 2px;
+  }
+
+  .products-command .products-search-modal.is-open .products-mobile-search-actions .linear-button {
+    width: 100%;
+    min-height: 42px;
+    border-radius: 8px;
+    font-size: 14px;
+    font-weight: 700;
+  }
+
+  .products-command .products-search-modal.is-open .products-mobile-search-actions .linear-button.subtle {
+    background: #ffffff;
+  }
+}

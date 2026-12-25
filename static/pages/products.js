@@ -1,4 +1,4 @@
-import { syncCatalogControls, setupCatalogControlChanges } from "./catalog_controls.js?v=20261213-1";
+import { syncCatalogControls, setupCatalogControlChanges } from "./catalog_controls.js?v=20261226-1";
 import { setupCatalogVisibility } from "./catalog_visibility.js?v=20261002-1";
 import {
   createProductCatalogRequestGate,
@@ -8,6 +8,10 @@ import {
   productCatalogRequiresFullNavigation,
   productCatalogState,
 } from "./product_catalog_navigation.js?v=20261107-1";
+import {
+  clearProductCatalogUrl,
+  setupMobileProductSearch,
+} from "./products_mobile_search.js?v=20261226-1";
 import { scrollDataGridToTop } from "./inline_results_navigation.js?v=20260729-3";
 import {
   loadProductOptions,
@@ -76,9 +80,32 @@ if (document.body.dataset.page === "products.list") {
       if (exportStatus instanceof HTMLInputElement) exportStatus.value = state.status;
       appendFilterInputs(exportForm, state.filters, "data-products-export-filter-param");
     }
+    mobileSearch.syncFilterState(state);
   };
 
-  setupCatalogControlChanges(searchForm);
+  const mobileSearch = setupMobileProductSearch({
+    modal: document.querySelector("[data-products-search-modal]"),
+    panel: document.querySelector("[data-products-search-panel]"),
+    searchForm,
+    fab: document.querySelector("[data-open-mobile-search-modal]"),
+    badge: document.querySelector("[data-mobile-search-badge]"),
+    filterBar: document.querySelector("[data-mobile-filter-bar]"),
+    filterSummary: document.querySelector("[data-mobile-filter-summary]"),
+    filterOpenTrigger: document.querySelector("[data-mobile-filter-open]"),
+    filterResetButton: document.querySelector("[data-mobile-filter-reset]"),
+    closeTriggers: Array.from(document.querySelectorAll("[data-close-mobile-search-modal]")),
+    clearButton: document.querySelector("[data-mobile-search-clear]"),
+    onClear: () => {
+      loadProducts(clearProductCatalogUrl(window.location.href), { history: "push", scroll: "grid-top" });
+    },
+    onCancel: () => {
+      syncControls(window.location.href);
+    },
+  });
+
+  setupCatalogControlChanges(searchForm, {
+    shouldAutoSubmit: () => !mobileSearch.isOpen(),
+  });
   const searchTargetUrl = () => {
     const target = new URL(searchForm.action, window.location.href);
     target.search = "";
@@ -215,6 +242,9 @@ if (document.body.dataset.page === "products.list") {
   });
   searchForm?.addEventListener("submit", (event) => {
     event.preventDefault();
+    if (mobileSearch.isOpen()) {
+      mobileSearch.closeModal({ restoreFocus: false, cancelled: false });
+    }
     loadProducts(searchTargetUrl(), { history: "push" });
   });
 
@@ -615,6 +645,10 @@ if (document.body.dataset.page === "products.list") {
   });
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || event.target.closest("[data-picker-dialog]")) return;
+    if (mobileSearch.isOpen()) {
+      mobileSearch.closeModal({ restoreFocus: true, cancelled: true });
+      return;
+    }
     const focusedPopover = toolbarPopovers.find(popover => popover.open && popover.contains(document.activeElement));
     toolbarPopovers.forEach((popover) => { popover.open = false; });
     if (focusedPopover) focusedPopover.querySelector(":scope > summary")?.focus({ preventScroll: true });

@@ -21,6 +21,12 @@
   grid-column: 1 / -1;
 }
 
+@media (max-width: 760px) {
+  .product-mobile-card > .catalog-visibility-controls {
+    display: none;
+  }
+}
+
 .catalog-visibility-controls [data-catalog-visibility-status]:empty {
   display: none;
 }

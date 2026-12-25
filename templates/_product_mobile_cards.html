@@ -5,16 +5,6 @@
     {% set primary_oe = product.oe_no_1.splitlines()[0] if product.oe_no_1 else "" %}
     {% set primary_model = product.display_models.splitlines()[0] if product.display_models else "" %}
     <article class="product-mobile-card{% if not product.active %} muted-row{% endif %}" data-product-mobile-card>
-      <div class="product-mobile-card-image">
-        {% set image_gallery = product_image_urls(product) %}
-        {% if image_gallery %}
-          <a class="image-link" href="{{ image_gallery[0].url }}" target="_blank" rel="noopener" title="打开 {{ product.bld_no }} 产品图片" data-gallery='{{ image_gallery|tojson }}' data-caption="{{ product.bld_no }}">
-            <img class="product-thumb" src="{{ image_gallery[0].thumb }}" alt="{{ product.bld_no }} 产品图片" loading="lazy" decoding="async">
-          </a>
-        {% else %}
-          <span class="product-mobile-card-image-empty" aria-label="暂无产品图片">无图</span>
-        {% endif %}
-      </div>
       <div class="product-mobile-card-main">
         <div class="product-mobile-card-heading">
           <details class="bld-action-menu" data-bld-action-menu>
@@ -29,7 +19,9 @@
               {% endif %}
             </div>
           </details>
-          <span class="product-mobile-card-status">{{ product.display_status }}</span>
+          {% if product.display_status %}
+            <span class="product-mobile-card-status">{{ product.display_status }}</span>
+          {% endif %}
         </div>
         <button class="product-mobile-card-detail-trigger" type="button" data-product-detail-trigger aria-haspopup="dialog">
           <span class="product-mobile-card-item" title="{{ product.display_item }}">{{ product.display_item or "未填写" }}</span>
@@ -39,6 +31,16 @@
           </span>
           {% if primary_oe and (primary_model or catalog_language == "zh") %}<span class="product-mobile-card-model" title="{{ primary_model or '未填写' }}">车型 · {{ primary_model or "未填写" }}</span>{% endif %}
         </button>
+      </div>
+      <div class="product-mobile-card-image">
+        {% set image_gallery = product_image_urls(product) %}
+        {% if image_gallery %}
+          <a class="image-link" href="{{ image_gallery[0].url }}" target="_blank" rel="noopener" title="打开 {{ product.bld_no }} 产品图片" data-gallery='{{ image_gallery|tojson }}' data-caption="{{ product.bld_no }}">
+            <img class="product-thumb" src="{{ image_gallery[0].thumb }}" alt="{{ product.bld_no }} 产品图片" loading="lazy" decoding="async">
+          </a>
+        {% else %}
+          <span class="product-mobile-card-image-empty" aria-label="暂无产品图片">无图</span>
+        {% endif %}
       </div>
       {% if can("view_catalog_prices") %}
         <div class="product-mobile-card-price" data-product-mobile-price>
