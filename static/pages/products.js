@@ -1,4 +1,4 @@
-import { syncCatalogControls, setupCatalogControlChanges } from "./catalog_controls.js?v=20261213-1";
+import { syncCatalogControls, setupCatalogControlChanges } from "./catalog_controls.js?v=20261226-1";
 import { setupCatalogVisibility } from "./catalog_visibility.js?v=20261002-1";
 import {
   createProductCatalogRequestGate,
@@ -8,6 +8,14 @@ import {
   productCatalogRequiresFullNavigation,
   productCatalogState,
 } from "./product_catalog_navigation.js?v=20261107-1";
+import {
+  clearProductCatalogUrl,
+  setupMobileProductSearch,
+} from "./products_mobile_search.js?v=20261226-1";
+import {
+  resolveProductDetailTemplate,
+  setupProductDetailModal,
+} from "./product_detail_modal.js?v=20261226-1";
 import { scrollDataGridToTop } from "./inline_results_navigation.js?v=20260729-3";
 import {
   loadProductOptions,
@@ -76,9 +84,32 @@ if (document.body.dataset.page === "products.list") {
       if (exportStatus instanceof HTMLInputElement) exportStatus.value = state.status;
       appendFilterInputs(exportForm, state.filters, "data-products-export-filter-param");
     }
+    mobileSearch.syncFilterState(state);
   };
 
-  setupCatalogControlChanges(searchForm);
+  const mobileSearch = setupMobileProductSearch({
+    modal: document.querySelector("[data-products-search-modal]"),
+    panel: document.querySelector("[data-products-search-panel]"),
+    searchForm,
+    fab: document.querySelector("[data-open-mobile-search-modal]"),
+    badge: document.querySelector("[data-mobile-search-badge]"),
+    filterBar: document.querySelector("[data-mobile-filter-bar]"),
+    filterSummary: document.querySelector("[data-mobile-filter-summary]"),
+    filterOpenTrigger: document.querySelector("[data-mobile-filter-open]"),
+    filterResetButton: document.querySelector("[data-mobile-filter-reset]"),
+    closeTriggers: Array.from(document.querySelectorAll("[data-close-mobile-search-modal]")),
+    clearButton: document.querySelector("[data-mobile-search-clear]"),
+    onClear: () => {
+      loadProducts(clearProductCatalogUrl(window.location.href), { history: "push", scroll: "grid-top" });
+    },
+    onCancel: () => {
+      syncControls(window.location.href);
+    },
+  });
+
+  setupCatalogControlChanges(searchForm, {
+    shouldAutoSubmit: () => !mobileSearch.isOpen(),
+  });
   const searchTargetUrl = () => {
     const target = new URL(searchForm.action, window.location.href);
     target.search = "";
@@ -215,6 +246,9 @@ if (document.body.dataset.page === "products.list") {
   });
   searchForm?.addEventListener("submit", (event) => {
     event.preventDefault();
+    if (mobileSearch.isOpen()) {
+      mobileSearch.closeModal({ restoreFocus: false, cancelled: false });
+    }
     loadProducts(searchTargetUrl(), { history: "push" });
   });
 
@@ -247,6 +281,15 @@ if (document.body.dataset.page === "products.list") {
   const drawingUnavailableMessage = drawingUnavailableModal?.querySelector("[data-drawing-unavailable-message]");
   const productDetailDialog = document.querySelector("[data-product-detail-dialog]");
   const productDetailContent = productDetailDialog?.querySelector("[data-product-detail-content]");
+  const productDetailController = setupProductDetailModal({
+    dialog: productDetailDialog,
+    bldHeading: productDetailDialog?.querySelector("[data-product-detail-bld]"),
+    body: productDetailDialog?.querySelector("[data-product-detail-body]"),
+    content: productDetailContent,
+    footer: productDetailDialog?.querySelector("[data-product-detail-footer]"),
+    toast: productDetailDialog?.querySelector("[data-product-detail-toast]"),
+    closeTriggers: Array.from(document.querySelectorAll("[data-close-product-detail-dialog]")),
+  });
   let productDetailTrigger = null;
   const productEditModal = document.querySelector("#product-edit-modal");
   const productEditFrame = document.querySelector("#product-edit-frame");
@@ -344,16 +387,18 @@ if (document.body.dataset.page === "products.list") {
     drawingUnavailableModal?.setAttribute("aria-hidden", "true");
     document.body.classList.remove("modal-open");
   };
-  const closeProductDetailDialog = () => {
-    if (!(productDetailDialog instanceof HTMLDialogElement)) return;
-    if (productDetailDialog.open) productDetailDialog.close();
-  };
   const openProductDetailDialog = (trigger) => {
     if (!(productDetailDialog instanceof HTMLDialogElement) || !(productDetailContent instanceof HTMLElement)) return;
-    const template = trigger.closest("[data-product-mobile-card]")?.querySelector("[data-product-detail-template]");
+    const template = resolveProductDetailTemplate(trigger, resultsHost);
     if (!(template instanceof HTMLTemplateElement)) return;
-    productDetailTrigger = trigger;
-    productDetailContent.replaceChildren(template.content.cloneNode(true));
+    const actionMenu = trigger.closest("[data-bld-action-menu]");
+    if (actionMenu instanceof HTMLDetailsElement) {
+      actionMenu.removeAttribute("open");
+      productDetailTrigger = actionMenu.querySelector("summary") || trigger;
+    } else {
+      productDetailTrigger = trigger;
+    }
+    productDetailController.populate(template);
     productDetailDialog.showModal();
     productDetailDialog.querySelector("[data-close-product-detail-dialog]")?.focus();
   };
@@ -385,13 +430,10 @@ if (document.body.dataset.page === "products.list") {
   document.querySelectorAll("[data-close-drawing-unavailable-modal]").forEach((element) => {
     element.addEventListener("click", closeDrawingUnavailableModal);
   });
-  document.querySelectorAll("[data-close-product-detail-dialog]").forEach((element) => {
-    element.addEventListener("click", closeProductDetailDialog);
-  });
   productDetailDialog?.addEventListener("close", () => {
+    productDetailController.handleClosed();
     productDetailTrigger?.focus();
     productDetailTrigger = null;
-    productDetailContent?.replaceChildren();
   });
   document.querySelectorAll("[data-close-product-edit-modal]").forEach((element) => {
     element.addEventListener("click", closeProductEditModal);
@@ -615,6 +657,10 @@ if (document.body.dataset.page === "products.list") {
   });
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || event.target.closest("[data-picker-dialog]")) return;
+    if (mobileSearch.isOpen()) {
+      mobileSearch.closeModal({ restoreFocus: true, cancelled: true });
+      return;
+    }
     const focusedPopover = toolbarPopovers.find(popover => popover.open && popover.contains(document.activeElement));
     toolbarPopovers.forEach((popover) => { popover.open = false; });
     if (focusedPopover) focusedPopover.querySelector(":scope > summary")?.focus({ preventScroll: true });

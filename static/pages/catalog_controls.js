@@ -10,11 +10,11 @@ export const syncCatalogControls = (searchForm, exportForm, state) => {
   if (scope) scope.value = state.visibility;
 };
 
-export const setupCatalogControlChanges = (form) => {
+export const setupCatalogControlChanges = (form, { shouldAutoSubmit = () => true } = {}) => {
   form?.querySelectorAll("[data-catalog-language]").forEach((select) => {
     select.addEventListener("change", () => {
       form.querySelectorAll("[data-products-filter-param][name='item']").forEach((input) => input.remove());
-      form.requestSubmit();
+      if (shouldAutoSubmit()) form.requestSubmit();
     });
   });
 };

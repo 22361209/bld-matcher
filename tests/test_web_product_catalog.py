@@ -1079,3 +1079,205 @@ class TestWebProductCatalog(WebAppTestBase):
         self.assertEqual(alias["active"], 1)
         self.assertIsNotNone(log)
         self.assertIn("DELETE TARGET", log["detail"])
+
+    def test_mobile_catalog_left_text_right_image_layout_and_search_modal_contract(self):
+        from app.modules.products.persistence import upsert_product
+
+        bld_no = "K-MOBILE-UX-001"
+        self.addCleanup(self.cleanup_products, "K-MOBILE-UX-%")
+        self.login()
+        with self.web.connect(self.web.DB_PATH) as connection:
+            upsert_product(
+                connection,
+                {
+                    "bld_no": bld_no,
+                    "series": "HYUNDAI",
+                    "item": "Control Arm",
+                    "item_zh": "控制臂",
+                    "oe_no_1": "54500-2S000",
+                    "models": "Sportage",
+                    "models_zh": "智跑",
+                    "product_status": "2 bushings",
+                    "price_cny": "68.50",
+                    "active": "1",
+                },
+                actor="tester",
+            )
+            connection.commit()
+
+        unfiltered = self.client.get("/products")
+        self.assertEqual(unfiltered.status_code, 200)
+        unfiltered_html = unfiltered.get_data(as_text=True)
+
+        self.assertIn("pages/products_mobile.css", unfiltered_html)
+        self.assertIn("data-products-search-modal", unfiltered_html)
+        self.assertIn("data-products-search-panel", unfiltered_html)
+        self.assertIn("data-open-mobile-search-modal", unfiltered_html)
+        self.assertIn("data-mobile-search-apply", unfiltered_html)
+        self.assertIn("data-mobile-search-clear", unfiltered_html)
+        self.assertIn("data-close-mobile-search-modal", unfiltered_html)
+        # Reuse a single shared search form across desktop toolbar and mobile modal.
+        self.assertEqual(unfiltered_html.count('id="bld-search"'), 1)
+        self.assertEqual(unfiltered_html.count('id="oe-search"'), 1)
+        self.assertEqual(unfiltered_html.count("data-catalog-language"), 1)
+        self.assertIn('data-mobile-filter-bar hidden>', unfiltered_html)
+        self.assertIn('data-mobile-search-badge hidden>', unfiltered_html)
+        self.assertNotIn('products-mobile-search-fab is-filtered', unfiltered_html)
+
+        filtered = self.client.get("/products", query_string={"bld": bld_no, "lang": "zh"})
+        self.assertEqual(filtered.status_code, 200)
+        filtered_html = filtered.get_data(as_text=True)
+
+        self.assertIn('class="products-mobile-filter-bar" data-mobile-filter-bar>', filtered_html)
+        self.assertIn(f"关键词: {bld_no}", filtered_html)
+        self.assertIn("语言: 中文", filtered_html)
+        self.assertIn("data-mobile-filter-reset", filtered_html)
+        self.assertIn('class="products-mobile-search-fab is-filtered"', filtered_html)
+        self.assertIn('data-mobile-search-badge>2</span>', filtered_html)
+
+        # Mobile cards place main text before right-side thumbnail; desktop visibility stays intact.
+        card_match = re.search(
+            r'<article class="product-mobile-card[^"]*" data-product-mobile-card>(.*?)</article>',
+            filtered_html,
+            re.S,
+        )
+        self.assertIsNotNone(card_match)
+        card_html = card_match.group(1)
+        self.assertLess(
+            card_html.index('class="product-mobile-card-main"'),
+            card_html.index('class="product-mobile-card-image"'),
+        )
+        self.assertIn('<td data-col="catalog-visibility">', filtered_html)
+
+        mobile_css = (PROJECT_ROOT / "static" / "pages" / "products_mobile.css").read_text(encoding="utf-8")
+        visibility_css = (PROJECT_ROOT / "static" / "pages" / "catalog_visibility.css").read_text(encoding="utf-8")
+        self.assertIn("display: contents;", mobile_css)
+        self.assertIn("grid-template-columns: minmax(0, 1fr) 86px;", mobile_css)
+        self.assertIn("grid-column: 1 / -1;", mobile_css)
+        self.assertIn("env(safe-area-inset-bottom", mobile_css)
+        self.assertIn("align-items: flex-start;", mobile_css)
+        self.assertIn("backdrop-filter: blur(", mobile_css)
+        self.assertRegex(
+            mobile_css,
+            r"\.products-search-modal\.is-open \.search-form input,\s*"
+            r"\.app-surface \.products-command \.products-search-modal\.is-open \.search-form select\s*"
+            r"\{[^}]*background-color:\s*#ffffff;",
+        )
+        self.assertRegex(
+            mobile_css,
+            r"\.product-mobile-card > \.catalog-visibility-controls\s*\{\s*display:\s*none;\s*\}",
+        )
+        self.assertRegex(
+            visibility_css,
+            r"@media \(max-width: 760px\)\s*\{\s*\.product-mobile-card > \.catalog-visibility-controls\s*\{\s*display:\s*none;\s*\}\s*\}",
+        )
+
+    def test_product_detail_modal_high_density_layout_and_edit_slots_contract(self):
+        from app.modules.products.persistence import upsert_product
+
+        bld_no = "K-DETAIL-DENSE-001"
+        self.addCleanup(self.cleanup_products, "K-DETAIL-DENSE-%")
+        self.login()
+        with self.web.connect(self.web.DB_PATH) as connection:
+            upsert_product(
+                connection,
+                {
+                    "bld_no": bld_no,
+                    "series": "BUICK\nCHEVROLET\nOPEL",
+                    "item": "Control Arm (Front Lower Right)",
+                    "item_zh": "前下控制臂（右）",
+                    "oe_no_1": "13219141\n13272606\n13310599\n13320760\n22854826\n23121591",
+                    "oe_no_2": (
+                        "Delphi: TC7902\n"
+                        "Dorman: 423150\n"
+                        "Moog: RK620521\n"
+                        "TRW：JTC1423\n"
+                        "PLAIN-CODE-99"
+                    ),
+                    "models": "BUICK VERANO 2012-2017\nCHEVROLET CRUZE 2011-2016",
+                    "models_zh": "别克 威朗 2012-2017\n雪佛兰 科鲁兹 2011-2016",
+                    "product_status": "带球头\n带2个衬套",
+                    "price_cny": "128.50",
+                    "product_net_weight": "3.45",
+                    "carton_quantity": "4",
+                    "active": "1",
+                },
+                actor="tester",
+            )
+            connection.commit()
+
+        response = self.client.get("/products", query_string={"bld": bld_no})
+        self.assertEqual(response.status_code, 200)
+        html = response.get_data(as_text=True)
+
+        # Modal shell structure: header (with BLD field & reserved edit slot) / scrollable body / toast / hidden footer.
+        self.assertIn("pages/product_detail_modal.css", html)
+        self.assertIn('data-detail-mode="view"', html)
+        self.assertIn("data-product-detail-header", html)
+        self.assertIn('data-field="bld_no"', html)
+        self.assertIn("data-product-detail-bld", html)
+        self.assertIn("data-product-detail-edit-slot hidden", html)
+        self.assertIn("data-product-detail-body", html)
+        self.assertIn("data-product-detail-toast", html)
+        self.assertIn("data-product-detail-footer hidden", html)
+
+        # Desktop BLD popover exposes a detail trigger pointing to the shared template.
+        self.assertRegex(
+            html,
+            r'data-product-detail-trigger\s+data-product-detail-id="\d+"[^>]*>查看详情</button>',
+        )
+
+        template_match = re.search(
+            rf'<template\s+data-product-detail-template="\d+"[^>]*data-product-bld-no="{re.escape(bld_no)}"[^>]*>(.*?)</template>',
+            html,
+            re.S,
+        )
+        self.assertIsNotNone(template_match)
+        tpl = template_match.group(1)
+
+        # No redundant BLD row in body; all content fields carry semantic data-field hooks.
+        self.assertNotIn(">BLD 号<", tpl)
+        for field_name in (
+            "item",
+            "series",
+            "oe_no_1",
+            "oe_no_2",
+            "models",
+            "models_zh",
+            "price_cny",
+            "product_status",
+            "active",
+            "images",
+            "drawing",
+            "product_net_weight",
+            "carton_quantity",
+        ):
+            self.assertIn(f'data-field="{field_name}"', tpl)
+
+        # Compact brand tags.
+        self.assertEqual(tpl.count('class="product-detail-brand-tag"'), 3)
+        for brand in ("BUICK", "CHEVROLET", "OPEL"):
+            self.assertIn(f'<span class="product-detail-brand-tag">{brand}</span>', tpl)
+
+        # Monospace clickable OE NO.1 chips.
+        self.assertEqual(tpl.count('class="product-detail-oe-chip"'), 6)
+        self.assertIn('data-copy-code="13219141"', tpl)
+        self.assertIn('data-copy-code="23121591"', tpl)
+
+        # Structured OE NO.2 brand + code grid (both ASCII and fullwidth colon, plus plain code fallback).
+        self.assertIn('class="product-detail-brand-code-grid"', tpl)
+        self.assertIn('<span class="product-detail-brand-code-brand">Delphi</span>', tpl)
+        self.assertIn('<span class="product-detail-brand-code-value">TC7902</span>', tpl)
+        self.assertIn('data-copy-code="TC7902"', tpl)
+        self.assertIn('<span class="product-detail-brand-code-brand">TRW</span>', tpl)
+        self.assertIn('<span class="product-detail-brand-code-value">JTC1423</span>', tpl)
+        self.assertIn('class="product-detail-brand-code-item is-plain"', tpl)
+        self.assertIn('data-copy-code="PLAIN-CODE-99"', tpl)
+
+        detail_css = (PROJECT_ROOT / "static" / "pages" / "product_detail_modal.css").read_text(encoding="utf-8")
+        self.assertIn("color: #64748b;", detail_css)
+        self.assertIn("font-weight: 400;", detail_css)
+        self.assertIn("flex-wrap: wrap;", detail_css)
+        self.assertIn("monospace", detail_css)
+        self.assertIn("grid-template-columns: repeat(2, minmax(0, 1fr));", detail_css)
+        self.assertIn("overflow-y: auto;", detail_css)
