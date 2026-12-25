@@ -19,6 +19,7 @@ from .line_categories import CategoryCatalog
 from .estimate_inputs import restored_inputs
 from .ports import CostingRepository, CostingUnitOfWorkFactory
 from .price_sources import PriceSources, validate_sources
+from .price_trial import DEFAULT_FORMULA, FORMULAS, PAGE_SIZE, compare_prices
 from .repository import SQLiteCostingUnitOfWork
 from .weight_cost import copy_weight
 
@@ -227,6 +228,36 @@ class CostingService:
             if record is None:
                 raise CostingNotFound()
             return displayed_cost(record)
+
+    def sale_price_trial(self, user_id: int, *, record_id: str = "", page: str = "1") -> dict:
+        record_id = text(record_id, "record_id")
+        try:
+            requested = int(page)
+        except (TypeError, ValueError) as exc:
+            raise CostingValidationError("试算分页参数无效。", "page") from exc
+        with self._uow(False) as uow:
+            repo = uow.repository
+            default = repo.price_trial_default(user_id) or DEFAULT_FORMULA
+            if record_id:
+                sources = repo.price_trial_rows(record_id=record_id, limit=1, offset=0)
+                if not sources:
+                    raise CostingNotFound()
+                total = pages = selected = 1
+            else:
+                total = repo.count(q="", kind="", status="")
+                pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
+                selected = min(max(1, requested), pages)
+                sources = repo.price_trial_rows(record_id="", limit=PAGE_SIZE, offset=(selected - 1) * PAGE_SIZE)
+        return {"default_formula": default, "rows": [compare_prices(row) for row in sources],
+                "page": selected, "pages": pages, "total": total}
+
+    def set_sale_price_trial_default(self, user_id: int, value: object) -> str:
+        if not isinstance(value, str) or value not in FORMULAS:
+            raise CostingValidationError("请选择有效的售价试算公式。", "formula")
+        with self._uow(True) as uow:
+            uow.repository.set_price_trial_default(user_id, value)
+            uow.commit()
+        return value
 
     def find_exact_model(self, code: str) -> dict | None:
         """Read a model's identity for the plan selector without recalculating the sheet."""

@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-20",
+  "version": "unreleased",
+  "title": "售价试算弹窗支持查型号与调整列宽",
+  "entries": [
+    "明细合计和废料统一显示四位小数，售价试算保留两位；底层金额精度不变。",
+    "加宽试算弹窗，支持拖动试算表列宽；输入型号即显示模糊搜索下拉，点击或用键盘选中后直接查看试算结果。"
+  ],
+  "impact": {"data": "none", "api": "compatible", "operations": "quick-update"}
+}

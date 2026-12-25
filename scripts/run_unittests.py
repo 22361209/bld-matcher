@@ -17,7 +17,7 @@ REQUIRED_GROUPS = {
     "tests.test_tube_weights", "tests.test_tube_weight_sync", "tests.test_tube_code_identity", "tests.test_material_weights",
     "tests.test_quote_sheet_rules", "tests.test_inquiry_quote_prices", "tests.test_inquiry_result_js", "tests.test_contract_document_modules",
     "tests.test_costing_editor_state", "tests.test_costing_stamp_rate_editor", "tests.test_costing_transport",
-    "tests.test_costing_pricing", "tests.test_costing_gate", "tests.test_costing_js", "tests.test_costing_service",
+    "tests.test_costing_pricing", "tests.test_costing_price_trial", "tests.test_costing_gate", "tests.test_costing_js", "tests.test_costing_service",
     "tests.test_costing_migration", "tests.test_business_sync_costing",
     "tests.test_business_sync_costing_permissions", "tests.test_tube_costs", "tests.test_tube_costs_web",
 }

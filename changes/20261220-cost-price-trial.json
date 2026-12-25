@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-20",
+  "version": "unreleased",
+  "title": "成本单新增只读售价试算",
+  "entries": [
+    "成本单和列表可对比先扣废料、先算售价两套公式，列表覆盖全部已保存型号并分页。",
+    "可按账号设置打开弹窗时预选的公式；试算不保存，不改变正式售价、成本、报价或导出。"
+  ],
+  "impact": {"data": "schema-migration", "api": "compatible", "operations": "restart-required"}
+}

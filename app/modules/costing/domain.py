@@ -18,6 +18,7 @@ from .weight_cost import prepare_scrap, scrap_unresolved
 from .quote_roles import validate_line
 
 NEGATIVE_NET_ISSUE = "废料抵减额超过明细合计，请核对"
+SALE_PRICE_FACTOR = Fraction(11, 8)
 CARTON_BASIS = "independent_strap_v1"
 MAX_ITEMS = 500
 MAX_REFERENCE_BYTES = 8 * 1024 * 1024
@@ -59,7 +60,7 @@ def with_pricing(record: Mapping[str, object]) -> dict:
         if abs(net) > 2_000_000_000_000:
             raise CostingValidationError("抵减后成本超出允许范围。", "net_cost")
         if net >= 0:
-            minimum = quantize(net * Fraction(11, 8), 2, rounding=ROUND_CEILING)
+            minimum = quantize(net * SALE_PRICE_FACTOR, 2, rounding=ROUND_CEILING)
     suggested = override if override is not None else minimum
     return {
         **record,

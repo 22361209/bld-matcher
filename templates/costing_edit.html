@@ -1,11 +1,13 @@
 {% extends "base.html" %}
 {% set active_page = 'costs' %}
+{% set price_trial = not costing_trial_mode and not is_new and can('view_costs') and can('view_cost_details') %}
 {% block page_title %}{{ '新建成本' if is_new else record.code ~ ' · 成本' }} · BLD{% endblock %}
 {% block page_id %}costing.edit{% endblock %}
 {% block page_type %}edit{% endblock %}
 {% block page_class %}shell wide app-surface costing-page{% endblock %}
 {% block navigation %}{% if costing_trial_mode %}{% include '_costing_nav.html' %}{% else %}{{ super() }}{% endif %}{% endblock %}
 {% block page_head %}
+{% if price_trial %}<link rel="stylesheet" href="{{ url_for('static', filename='pages/costing_price_trial.css', v=static_version('pages/costing_price_trial.css')) }}">{% endif %}
 <link rel="stylesheet" href="{{ url_for('static', filename='pages/costing_refresh.css', v=static_version('pages/costing_refresh.css')) }}">
 
 <link rel="stylesheet" href="{{ url_for('static', filename='pages/costing.css', v=static_version('pages/costing.css')) }}">
@@ -18,6 +20,7 @@
 {% endif %}
 {% endblock %}
 {% block page_scripts %}
+{% if price_trial %}<script type="module" src="{{ url_for('static', filename='pages/costing_price_trial.js', v=static_version('pages/costing_price_trial.js')) }}"></script>{% endif %}
 {% if not costing_trial_mode and can('manage_costs') and can('view_cost_details') %}<script type="module" src="{{ url_for('static', filename='pages/costing_refresh.js', v=static_version('pages/costing_refresh.js')) }}"></script>{% endif %}
 
 <script type="module" src="{{ url_for('static', filename='pages/costing_edit.js', v=static_version('pages/costing_edit.js')) }}"></script>
@@ -42,6 +45,7 @@
       <div class="command-actions">
         {% if can_edit and not is_new and not costing_trial_mode and can('view_cost_details') %}<button type="button" class="linear-button subtle" data-cost-refresh="sheet">更新成本</button>{% endif %}
         <span class="muted-text" data-costing-status role="status"></span>
+        {% if price_trial %}<button type="button" class="linear-button subtle" data-cost-price-trial-open>售价试算</button>{% endif %}
         <button class="linear-button subtle" type="button" data-costing-identity-toggle aria-expanded="{{ 'true' if is_new else 'false' }}" aria-controls="costing-identity-fields">{{ '收起资料' if is_new else ('编辑资料' if can_edit else '查看资料') }}</button>
         {% if can_edit and not is_new %}<a class="linear-button subtle" href="{{ url_for(costing_endpoint ~ '.new', copy=record.id) }}">复制新建</a>{% endif %}
         {% if can_edit %}<button class="linear-button subtle" type="button" data-costing-retry hidden>重新计算</button>
@@ -130,6 +134,7 @@
 {% endif %}
 {% endblock %}
 {% block page_modals %}
+{% if price_trial %}{% set price_trial_record_id = record.id %}{% include '_costing_price_trial.html' %}{% endif %}
 {% if can_edit %}
 {% if not costing_trial_mode %}
 <div class="combobox-dropdown costing-part-options" id="costing-part-options" data-part-lookup-url="{{ url_for('costing_refresh.reference_lookup') }}" role="listbox" aria-label="零件资料、管件和自制组件成本单" hidden></div>

@@ -610,6 +610,20 @@
       "rule": "/costs/preview"
     },
     {
+      "endpoint": "costing.price_trial",
+      "methods": [
+        "GET"
+      ],
+      "rule": "/costs/price-trial"
+    },
+    {
+      "endpoint": "costing.price_trial_default",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/costs/price-trial/default"
+    },
+    {
       "endpoint": "costing_refresh.reference_lookup",
       "methods": [
         "GET"

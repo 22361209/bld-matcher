@@ -1,0 +1,76 @@
+<dialog class="dialog-panel cost-price-trial" data-cost-price-trial data-record-id="{{ price_trial_record_id }}"
+        data-preview-url="{{ url_for('costing.price_trial') }}"
+        data-default-url="{{ url_for('costing.price_trial_default') }}"
+        {% if not price_trial_record_id %}data-models-url="{{ url_for('costing.plan_models') }}"{% endif %}
+        aria-labelledby="cost-price-trial-title" aria-describedby="cost-price-trial-description">
+  {{ csrf_field() }}
+  <header class="cost-price-trial-header">
+    <h2 id="cost-price-trial-title">售价试算</h2>
+    <p id="cost-price-trial-description">
+      {% if price_trial_record_id %}使用当前型号已保存的成本，不含尚未保存的改动。{% else %}使用所有已有型号已保存的成本，不受当前筛选影响。{% endif %}
+      结果只供比较，不会更改正式售价。两种结果均在最后一步向上取到分。
+    </p>
+  </header>
+  <fieldset class="cost-price-trial-options" data-price-trial-options disabled>
+    <legend>本次关注的公式</legend>
+    <label class="cost-price-trial-option">
+      <input type="radio" name="cost-price-trial-formula" value="before" checked>
+      <span><strong>先扣后算</strong><small>（明细合计 − 废料抵减）÷ 0.8 × 1.1</small></span>
+    </label>
+    <label class="cost-price-trial-option">
+      <input type="radio" name="cost-price-trial-formula" value="after">
+      <span><strong>先算后扣</strong><small>明细合计 ÷ 0.8 × 1.1 − 废料抵减</small></span>
+    </label>
+  </fieldset>
+  <div class="cost-price-trial-preference">
+    <button type="button" class="linear-button subtle" data-price-trial-save disabled>设为我的试算默认</button>
+    <small data-price-trial-default></small>
+  </div>
+  {% if not price_trial_record_id %}
+  <div class="cost-price-trial-search combobox">
+    <label for="cost-price-trial-query">查找型号</label>
+    <input id="cost-price-trial-query" type="search" maxlength="240" placeholder="输入完整或部分型号"
+           autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list"
+           aria-expanded="false" aria-controls="cost-price-trial-matches"
+           aria-describedby="cost-price-trial-search-status" data-price-trial-query>
+    <div id="cost-price-trial-matches" class="combobox-dropdown" role="listbox" aria-label="匹配型号"
+         data-price-trial-candidates hidden></div>
+  </div>
+  <p id="cost-price-trial-search-status" class="cost-price-trial-status" role="status" data-price-trial-search-status></p>
+  {% endif %}
+  <div data-price-trial-result hidden>
+    <div class="data-grid cost-price-trial-grid" data-resizable-grid data-grid-key="costing-price-trial">
+      <div class="data-table-scroll cost-price-trial-table" data-grid-scroll role="region" aria-label="售价试算结果" tabindex="0">
+        <table class="data-table data-grid-table" data-column-storage-scope="{{ g.user.id }}">
+          <caption>已保存的成本及试算结果（元/件）</caption>
+          <colgroup>
+            <col data-col="code" data-default-width="185">
+            <col data-col="subtotal" data-default-width="170">
+            <col data-col="scrap_credit" data-default-width="150">
+            <col data-col="before" data-default-width="165">
+            <col data-col="after" data-default-width="165">
+          </colgroup>
+        <thead><tr>
+          <th scope="col">型号</th><th scope="col">明细合计</th><th scope="col">废料抵减</th>
+          <th scope="col" data-price-trial-column="before">先扣后算</th>
+          <th scope="col" data-price-trial-column="after">先算后扣</th>
+        </tr></thead>
+        <tbody data-price-trial-rows></tbody>
+        </table>
+      </div>
+      <span class="data-grid-visually-hidden" aria-live="polite" data-column-resize-status></span>
+    </div>
+    <p class="cost-price-trial-hint">拖动表头右缘可调列宽。“—”表示没有可显示的金额。</p>
+  </div>
+  <p class="cost-price-trial-status" role="status" aria-live="polite" tabindex="-1" data-price-trial-status></p>
+  <div class="cost-price-trial-actions">
+    <div class="cost-price-trial-pagination" data-price-trial-pagination hidden>
+      <button type="button" class="linear-button subtle" data-price-trial-prev>上一页</button>
+      <span data-price-trial-page></span>
+      <button type="button" class="linear-button subtle" data-price-trial-next>下一页</button>
+    </div>
+    {% if not price_trial_record_id %}<button type="button" class="linear-button subtle" data-price-trial-back hidden>返回全部型号</button>{% endif %}
+    <button type="button" class="linear-button subtle" data-price-trial-retry hidden>重试</button>
+    <button type="button" class="linear-button subtle" data-price-trial-close autofocus>关闭</button>
+  </div>
+</dialog>
