@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-25",
+  "version": "unreleased",
+  "title": "支持编辑已有 API Key 的权限",
+  "entries": [
+    "管理员可在内部 API Key 列表中为有效密钥增加或撤销权限，无需更换密钥。所有使用该密钥的程序从下次请求起使用新权限。",
+    "系统记录操作人和权限增减项。已有密钥不会自动获得新权限，到期时间保持不变。"
+  ],
+  "impact": {"data": "none", "api": "compatible", "operations": "quick-update"}
+}

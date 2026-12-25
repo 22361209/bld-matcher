@@ -27,6 +27,7 @@ from app.platform.api_keys import (
     delete_internal_api_key,
     internal_api_key_status,
     list_internal_api_keys,
+    update_internal_api_key_scopes,
 )
 
 
@@ -150,6 +151,13 @@ class SQLiteAdminRepository:
             scopes=scopes,
             expires_at=expires_at,
             commit=False,
+        )
+
+    def update_api_key_scopes(
+        self, key_id: int, scopes: Iterable[str], *, expected_revision: str, actor: str
+    ) -> bool:
+        return update_internal_api_key_scopes(
+            self.connection, key_id=key_id, scopes=scopes, expected_revision=expected_revision, actor=actor
         )
 
     def delete_api_key(self, *, actor: str, key_id: int | None) -> bool:

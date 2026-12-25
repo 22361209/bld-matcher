@@ -70,6 +70,14 @@
   overflow-wrap: anywhere;
 }
 
+.api-key-editor .workbench-form {
+  max-width: none;
+}
+
+.api-key-editor h2 {
+  overflow-wrap: anywhere;
+}
+
 .api-key-scope-fieldset {
   min-width: 0;
   margin: 0;
@@ -87,6 +95,7 @@
 
 .api-key-scope-grid {
   display: grid;
+  margin-top: 10px;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px 12px;
 }
@@ -123,6 +132,51 @@
 
 .api-key-rotation.due {
   color: #9a4f14;
+}
+
+.api-key-table {
+  min-width: 0;
+  table-layout: auto;
+}
+
+.api-key-table th,
+.api-key-table code,
+.api-key-table td[data-label="到期时间"],
+.api-key-table td[data-label="创建时间"],
+.api-key-table td[data-label="最近使用"] {
+  white-space: nowrap;
+}
+
+.api-key-table .command-actions {
+  flex-wrap: nowrap;
+}
+
+@media (max-width: 960px) {
+  .api-key-table thead {
+    display: none;
+  }
+
+  .api-key-table,
+  .api-key-table tbody,
+  .api-key-table tr {
+    display: block;
+  }
+
+  .api-key-table td[data-label] {
+    display: grid;
+    grid-template-columns: 76px minmax(0, 1fr);
+    padding-block: 4px;
+    border: 0;
+  }
+
+  .api-key-table td[data-label]::before {
+    content: attr(data-label);
+    color: var(--linear-muted);
+  }
+
+  .api-key-table td:last-child {
+    display: block;
+  }
 }
 
 @media (max-width: 720px) {

@@ -22,37 +22,56 @@
         </section>
       {% endif %}
 
-      <section class="workbench-split">
+      <section class="{{ 'workbench-form-section api-key-editor' if editing_key else 'workbench-split' }}">
         <article class="workbench-section">
-          <h2>生成 API Key</h2>
-          <p class="note">新 Key 默认仅可查看 API 基本信息与接口文档。请按需勾选业务权限，已有 Key 的授权保持不变。标注“需”的范围请同时勾选。下载询价或合同文件需同一 Key 持有 artifacts:read。</p>
-          <p class="note">调用时使用 <code>Authorization: Bearer &lt;key&gt;</code>。</p>
-          <form action="{{ url_for('generate_internal_api_key_route') }}" method="post" class="workbench-form">
+          {% if editing_key %}
+            <h2>编辑权限 · {{ editing_key.name }} <code>{{ editing_key.preview }}</code></h2>
+            <p class="note">勾选以授予权限，取消勾选以撤销权限。保存后，所有使用这把 Key 的程序从下次请求起按新权限访问。密钥和有效期不变。</p>
+          {% else %}
+            <h2>生成 API Key</h2>
+            <p class="note">新 Key 默认仅可查看 API 基本信息与接口文档。已有 Key 可在下方列表中编辑权限。</p>
+            <p class="note">调用时使用 <code>Authorization: Bearer &lt;key&gt;</code>。</p>
+          {% endif %}
+          <form action="{{ url_for('update_internal_api_key_scopes_route', key_id=editing_key.id) if editing_key else url_for('generate_internal_api_key_route') }}" method="post" class="workbench-form">
             {{ csrf_field() }}
-            <label>
-              <span>Key 名称</span>
-              <input name="name" value="{{ status.name or 'OpenClaw' }}" placeholder="例如 OpenClaw">
-            </label>
-            <fieldset class="api-key-scope-fieldset">
-              <legend>Scopes</legend>
+            {% if editing_key %}
+              <input type="hidden" name="revision" value="{{ editing_key.revision }}">
+            {% else %}
+              <label>
+                <span>Key 名称</span>
+                <input name="name" value="{{ status.name or 'OpenClaw' }}" placeholder="例如 OpenClaw">
+              </label>
               <input type="hidden" name="scope_selection_present" value="1">
+            {% endif %}
+            <fieldset class="api-key-scope-fieldset">
+              <legend>权限范围（Scopes）</legend>
+              {% if scope_error %}<p class="message error" role="alert">{{ scope_error }}</p>{% endif %}
+              <p class="note">至少选择一项。标注“需”的权限请同时勾选。下载询价或合同文件需同一 Key 持有 artifacts:read。</p>
               <div class="api-key-scope-grid">
                 {% for scope, label in scope_labels.items() %}
                   <label class="api-key-scope-option">
-                    <input type="checkbox" name="scopes" value="{{ scope }}" {% if scope in default_scopes %}checked{% endif %}>
+                    <input type="checkbox" name="scopes" value="{{ scope }}" {% if scope in selected_scopes %}checked{% endif %}>
                     <span><strong>{{ label }}</strong><code>{{ scope }}</code></span>
                   </label>
                 {% endfor %}
               </div>
             </fieldset>
-            <label>
-              <span>到期日期（可选）</span>
-              <input type="date" name="expires_at">
-            </label>
-            <button class="linear-button primary" type="submit">生成 API Key</button>
+            {% if editing_key %}
+              <div class="form-actions">
+                <button class="linear-button primary" type="submit" data-confirm="确认修改 “{{ editing_key.name }}”（{{ editing_key.preview }}）的权限？所有使用此 Key 的程序将按新权限访问。">保存权限</button>
+                <a class="linear-button subtle" href="{{ url_for('internal_api_key', _anchor='api-key-list') }}">取消</a>
+              </div>
+            {% else %}
+              <label>
+                <span>到期日期（可选）</span>
+                <input type="date" name="expires_at">
+              </label>
+              <button class="linear-button primary" type="submit">生成 API Key</button>
+            {% endif %}
           </form>
         </article>
 
+        {% if not editing_key %}
         <article class="workbench-section">
           <h2>当前状态</h2>
           <dl class="api-key-status">
@@ -68,9 +87,11 @@
             <button class="linear-button danger" type="submit" data-confirm="确认删除全部 API Key？所有调用方会立刻失去访问权限，且不能恢复。" {% if not keys %}disabled{% endif %}>删除全部 API Key</button>
           </form>
         </article>
+        {% endif %}
       </section>
 
-      <section class="data-section">
+      {% if not editing_key %}
+      <section class="data-section" id="api-key-list">
         <div class="data-section-header">
           <div>
             <h2>API Key 列表</h2>
@@ -79,13 +100,13 @@
         </div>
         {% if keys %}
           <div class="data-table-scroll">
-            <table>
+            <table class="data-table api-key-table">
               <thead>
                 <tr>
                   <th>名称</th>
                   <th>Key</th>
                   <th>轮换建议</th>
-                  <th>Scopes</th>
+                  <th>权限范围</th>
                   <th>到期时间</th>
                   <th>创建人</th>
                   <th>创建时间</th>
@@ -96,9 +117,9 @@
               <tbody>
                 {% for key in keys %}
                   <tr>
-                    <td>{{ key.name }}</td>
-                    <td><code>{{ key.preview }}</code></td>
-                    <td>
+                    <td data-label="名称">{{ key.name }}</td>
+                    <td data-label="Key"><code>{{ key.preview }}</code></td>
+                    <td data-label="轮换建议">
                       {% if key.rotation_due %}
                         <strong class="api-key-rotation due">建议轮换</strong>
                       {% elif key.active %}
@@ -107,19 +128,24 @@
                         <span class="api-key-rotation">不适用</span>
                       {% endif %}
                     </td>
-                    <td>
+                    <td data-label="权限范围">
                       <span class="api-key-scope-list">
                         {% for scope in key.scopes %}
                           {{ scope_labels.get(scope, scope) }}{% if not loop.last %}、{% endif %}
                         {% endfor %}
                       </span>
                     </td>
-                    <td>{{ key.expires_at or "长期有效" }}</td>
-                    <td>{{ key.created_by or "暂无" }}</td>
-                    <td>{{ key.created_at or "暂无" }}</td>
-                    <td>{{ key.last_used_at or "暂无" }}</td>
+                    <td data-label="到期时间">{{ key.expires_at or "长期有效" }}</td>
+                    <td data-label="创建人">{{ key.created_by or "暂无" }}</td>
+                    <td data-label="创建时间">{{ key.created_at or "暂无" }}</td>
+                    <td data-label="最近使用">{{ key.last_used_at or "暂无" }}</td>
                     <td>
                       <div class="command-actions">
+                        {% if key.usable %}
+                          <a class="linear-button subtle compact" href="{{ url_for('internal_api_key', edit_id=key.id) }}">编辑权限</a>
+                        {% else %}
+                          <span class="note">{{ "已过期" if key.expired else "已停用" }}</span>
+                        {% endif %}
                         <form action="{{ url_for('delete_internal_api_key_route') }}" method="post">
                           {{ csrf_field() }}
                           <input type="hidden" name="key_id" value="{{ key.id }}">
@@ -178,6 +204,7 @@
 - 读取 API 的稳定错误码和响应体后再决定下一步；权限不足、字段校验失败或资源不存在时不得自行绕过或降级到网页、数据库或旧接口。
 - API Key 删除、过期或权限不足时停止调用并提示管理员重新配置；不得尝试猜测、替换或索取其他 Key。</pre>
       </section>
+      {% endif %}
 {% endblock %}
 
 {% block page_scripts %}
