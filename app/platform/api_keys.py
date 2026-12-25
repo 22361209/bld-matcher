@@ -13,6 +13,7 @@ from app.platform.clock import now_text
 from app.matcher import compact_text
 
 from .api_principal import ALL_API_SCOPES, DEFAULT_API_SCOPES, ApiPrincipal
+from .record_revision import EditConflict, record_revision, revision_time
 
 
 def _hash_api_token(token: str) -> str:
@@ -61,6 +62,11 @@ def _scopes_from_row(row: sqlite3.Row) -> frozenset[str]:
     except (json.JSONDecodeError, TypeError):
         raw = []
     return frozenset(scope for scope in raw if isinstance(scope, str) and scope in ALL_API_SCOPES)
+
+
+def _scope_revision(row: sqlite3.Row) -> str:
+    # Normal API traffic changes last_used_at, not the authorization being edited.
+    return record_revision({key: row[key] for key in ("id", "name", "scopes", "expires_at", "updated_at")})
 
 
 def internal_api_key_status(conn: sqlite3.Connection) -> dict:
@@ -127,6 +133,7 @@ def list_internal_api_keys(
                 "rotation_due": rotation_due,
                 "rotation_due_at": rotation_due_at.strftime("%Y-%m-%d") if rotation_due_at else "",
                 "scopes": sorted(_scopes_from_row(row)),
+                "revision": _scope_revision(row),
                 "expires_at": row["expires_at"],
                 "created_by": row["created_by"],
                 "created_at": row["created_at"],
@@ -184,6 +191,37 @@ def create_internal_api_key(
     if commit:
         conn.commit()
     return token
+
+
+def update_internal_api_key_scopes(
+    conn: sqlite3.Connection, *, key_id: int, scopes: Iterable[str], expected_revision: str, actor: str
+) -> bool:
+    row = conn.execute(
+        "SELECT id, name, scopes, expires_at, updated_at FROM internal_api_keys WHERE id = ? AND active = 1",
+        (key_id,),
+    ).fetchone()
+    if not row or _scope_revision(row) != expected_revision:
+        raise EditConflict("API Key 已失效或权限已变更。请刷新列表后重新核对。")
+    expiry = _parse_expiry(row["expires_at"])
+    if expiry is not None and expiry <= datetime.now():
+        raise EditConflict("API Key 已过期，无法修改权限。")
+    before = _scopes_from_row(row)
+    after = normalize_scopes(scopes)
+    if before == after:
+        return False
+    conn.execute(
+        "UPDATE internal_api_keys SET scopes = ?, updated_at = ? WHERE id = ?",
+        (json.dumps(sorted(after)), revision_time(row["updated_at"]), key_id),
+    )
+    log_event(
+        conn,
+        "Update internal API key scopes",
+        "internal_api_key",
+        row["name"],
+        json.dumps({"id": key_id, "added": sorted(after - before), "removed": sorted(before - after)}),
+        actor=actor,
+    )
+    return True
 
 
 def delete_internal_api_key(

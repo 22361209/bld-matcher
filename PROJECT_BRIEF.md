@@ -159,7 +159,7 @@ BLD 改号按忽略大小写的有效型号同步更新报价和客户商品，�
 
 机器与 AI API：
 
-- [业务 API](docs/api/business-v1.md) 提供独立授权的包装、原号追加、双语选项、成本单、零件、供应商、材料单价、管件调价及手工合同。旧 Key 和应急令牌不扩权。机器合同需同时授予 contracts:generate 和 contracts:issue。报价转合同仍走网页。
+- [业务 API](docs/api/business-v1.md) 提供独立授权的包装、原号追加、双语选项、成本单、零件、供应商、材料单价、管件调价及手工合同。已有 Key 不会自动获得新权限，应急令牌保留原权限。机器合同需同时授予 contracts:generate 和 contracts:issue。报价转合同仍走网页。
 - OpenClaw 工具默认调用 v1，文件使用 /api/v1/inquiries/workbook 上传内容，下载校验同一 Key 的 artifact。旧消费者可显式选择 --legacy。
 
 - 新应用使用 `/api/v1`；`GET /api/v1` 返回平台能力，`GET /api/v1/openapi.json` 返回 OpenAPI 3.1 合同。
@@ -170,7 +170,7 @@ BLD 改号按忽略大小写的有效型号同步更新报价和客户商品，�
 - `/api/internal/*` 是兼容接口，继续可用但不再扩展新能力；旧 `/api/quotes` 已移除，报价 API 只保留 `/api/v1/quotes`（ADR 0013）。
 
 - 客户端和旧接口兼容说明在 `OPENCLAW_API.md`。
-- 管理员菜单里有“内部 API Key”页面，可生成多条 Key 并按条删除；删除会立即使 Key 失效且不可恢复。完整 Key 只在创建响应显示一次，数据库只保留哈希和遮罩后缀，历史明文字段会在迁移时清空并删除。
+- 管理员可在“内部 API Key”页面生成、逐条编辑有效 Key 的权限或删除 Key。编辑权限保留原 Key 和到期时间，下一次请求生效，增减项记入操作日志。删除立即生效且不可恢复。完整 Key 只在创建响应显示一次，数据库只保留哈希和遮罩后缀，历史明文字段会在迁移时清空并删除。
 - `/api/internal/*` 必须带 `Authorization: Bearer <key>`，不允许匿名调用；`.env` 的 `INTERNAL_API_TOKEN` 仅作为应急 fallback。
 - `/api/internal/inquiry/numbers`：号码数组或文字号码查询；默认仅分析，传 `export: true` 才生成新 Excel，输出到 `outputs/openclaw/`。
 - `/api/internal/inquiry/file`：传本机 Excel 路径或上传文件；默认仅分析，传 `export: true` 才在原文件基础上追加结果列。

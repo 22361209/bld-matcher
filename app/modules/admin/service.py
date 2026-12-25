@@ -238,6 +238,17 @@ class AdminService:
             unit_of_work.commit()
         return token, ApiKeyPage(status=status, keys=keys)
 
+    def update_api_key_scopes(
+        self, key_id: int, scopes: Iterable[str], *, expected_revision: str, actor: str
+    ) -> bool:
+        with self.unit_of_work_factory() as unit_of_work:
+            unit_of_work.repository.begin_write()
+            changed = unit_of_work.repository.update_api_key_scopes(
+                key_id, scopes, expected_revision=expected_revision, actor=actor
+            )
+            unit_of_work.commit()
+        return changed
+
     def delete_api_key(self, *, actor: str, key_id: int | None) -> bool:
         with self.unit_of_work_factory() as unit_of_work:
             changed = unit_of_work.repository.delete_api_key(actor=actor, key_id=key_id)

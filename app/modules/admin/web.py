@@ -2,10 +2,9 @@ from __future__ import annotations
 
 import logging
 
-from flask import flash, g, make_response, redirect, render_template, request, url_for
+from flask import flash, g, redirect, render_template, request, url_for
 
 from app.matcher import matcher_rules, matcher_strategies
-from app.platform.api_principal import API_SCOPE_LABELS, DEFAULT_API_SCOPES
 from app.platform.permissions import PERMISSION_DEFINITIONS, permission_groups
 from app.platform.record_revision import EditConflict
 from app.security import actor_name, can, permission_required
@@ -51,16 +50,6 @@ def _user_permission_overrides() -> dict[str, str]:
         definition.key: request.form.get(f"permission_{definition.key}", "inherit")
         for definition in PERMISSION_DEFINITIONS
         if definition.assignable
-    }
-
-
-def _api_key_template_context(page, *, generated_token: str = "") -> dict[str, object]:
-    return {
-        "status": page.status,
-        "keys": page.keys,
-        "generated_token": generated_token,
-        "scope_labels": API_SCOPE_LABELS,
-        "default_scopes": DEFAULT_API_SCOPES,
     }
 
 
@@ -253,46 +242,6 @@ def register(app) -> None:
         else:
             flash("角色已删除。", "success")
         return redirect(url_for("users", view="role-list"))
-
-    @app.get("/internal-api-key")
-    @permission_required("manage_users")
-    def internal_api_key():
-        return render_template("internal_api_key.html", **_api_key_template_context(get_admin_service().api_keys()))
-
-    @app.post("/internal-api-key/generate")
-    @permission_required("manage_users")
-    def generate_internal_api_key_route():
-        name = request.form.get("name", "OpenClaw")
-        scopes = request.form.getlist("scopes") if request.form.get("scope_selection_present") == "1" else None
-        expires_at = request.form.get("expires_at", "").strip()
-        try:
-            token, page = get_admin_service().create_api_key(
-                actor=actor_name(),
-                name=name,
-                scopes=scopes,
-                expires_at=expires_at,
-            )
-        except ValueError as exc:
-            flash(str(exc), "error")
-            return redirect(url_for("internal_api_key"))
-        flash("Internal API Key 已生成。请立即复制；离开本页后无法再次查看完整 Key。", "success")
-        response = make_response(
-            render_template(
-                "internal_api_key.html",
-                **_api_key_template_context(page, generated_token=token),
-            )
-        )
-        response.headers["Cache-Control"] = "no-store"
-        return response
-
-    @app.post("/internal-api-key/delete")
-    @permission_required("manage_users")
-    def delete_internal_api_key_route():
-        key_id_text = request.form.get("key_id", "").strip()
-        key_id = int(key_id_text) if key_id_text.isdigit() else None
-        changed = get_admin_service().delete_api_key(actor=actor_name(), key_id=key_id)
-        flash("Internal API Key 已删除。" if changed else "当前没有可删除的 Internal API Key。", "success")
-        return redirect(url_for("internal_api_key"))
 
     @app.get("/logs")
     @permission_required("view_logs")

@@ -1100,6 +1100,13 @@
       "rule": "/internal-api-key"
     },
     {
+      "endpoint": "update_internal_api_key_scopes_route",
+      "methods": [
+        "POST"
+      ],
+      "rule": "/internal-api-key/<int:key_id>/scopes"
+    },
+    {
       "endpoint": "delete_internal_api_key_route",
       "methods": [
         "POST"
