@@ -61,6 +61,28 @@ class PriceTrialWebTests(WebAppTestBase):
         self.assertEqual(client.post("/login", data={"username": name, "password": "viewer-password"}).status_code, 302)
         return client
 
+    def test_fuzzy_search_candidates_can_be_selected_without_filtering_full_trial(self):
+        page = self.client.get("/costs").get_data(as_text=True)
+        self.assertIn('aria-controls="cost-price-trial-matches"', page)
+        self.assertIn('class="combobox-dropdown" role="listbox"', page)
+        self.assertNotIn("data-price-trial-show", page)
+        left = self.make_sheet("XTRIAL-137-L", "60")
+        right = self.make_sheet("XTRIAL-137-R", "70")
+        candidates = self.client.get("/costs/plans/models", query_string={"q": "trial-137"}, headers=HEADERS)
+        self.assertEqual(candidates.status_code, 200)
+        hits = candidates.json["models"]
+        self.assertEqual([item["code"] for item in hits], [left["code"], right["code"]])
+        self.assertEqual([item["id"] for item in hits], [left["id"], right["id"]])
+        chosen = self.client.get(TRIAL, query_string={"record_id": hits[1]["id"]}, headers=HEADERS)
+        self.assertEqual(chosen.status_code, 200)
+        self.assertEqual(chosen.json["rows"], [{
+            "code": right["code"], "subtotal": "70", "scrap_credit": "2", "before": "93.5", "after": "94.25",
+        }])
+        again = self.client.get(TRIAL, headers=HEADERS)
+        self.assertGreaterEqual(again.json["total"], 2)
+        last = self.client.get(TRIAL, query_string={"page": again.json["pages"]}, headers=HEADERS)
+        self.assertIn(right["code"], [row["code"] for row in last.json["rows"]])
+
     def test_single_and_preference_never_change_saved_money_history_or_export(self):
         record = self.make_sheet("QA-SALE-ONE")
         saved = self.service.get(record["id"])
@@ -105,6 +127,7 @@ class PriceTrialWebTests(WebAppTestBase):
         viewer = self.viewer(False)
         anonymous = self.web.app.test_client()
         self.assertNotIn("data-cost-price-trial-open", viewer.get("/costs").get_data(as_text=True))
+        self.assertEqual(viewer.get("/costs/plans/models?q=trial", headers=HEADERS).status_code, 403)
         for client, status in [(viewer, 403), (anonymous, 401)]:
             self.assertEqual(client.get(TRIAL, headers=HEADERS).status_code, status)
             self.assertEqual(client.post(TRIAL + "/default", json={"formula": "after"}, headers=HEADERS).status_code, status)
